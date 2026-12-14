@@ -14,7 +14,7 @@ End to end: TS source -> HIR -> LIR -> LLVM IR -> object -> linked executable th
 
 Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U1a to U8; docs/questions-pending.md CS1 to CS12, IG1 to IG5, EE1), waiting on the user.
 
-- Race freedom (D133, user requirement): prove no two concurrently pending activities can modify the same object or binding; otherwise compile error naming both writers and the object. Shape questions R1 to R5 to the user first; then a unit in the slice plan before self-hosting (tsnc's own source must pass). Not needed by U1 (no async).
+- Race freedom (D133, user requirement): concurrently pending async activities must provably commute (same state and observable behaviour in every scheduler order); otherwise compile error naming both activities and the object. Shape questions R1 to R4 to the user first; then a unit in the slice plan before self-hosting (tsnc's own source must pass). Not needed by U1 (no async).
 - D110: specify the combined colour state of cycle collection during a full trace in docs/ir.md (every combination of the two scopes' states). Not needed by the slice (trace runs to completion there) but needed before the incremental tracer (D90).
 - LLVM frame-map finish: owned by the LLVM agent; clang-format done, rebuild and suites running on edamame.
 - llvm-bindings dispose loop: 18 MiB RSS growth left after basic finalizers (was 162 MiB); find what holds it.
