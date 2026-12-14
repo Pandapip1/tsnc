@@ -221,6 +221,29 @@ These answer docs/ir.md section 16 (Q1 to Q21) and N19 to N21. They are requirem
 - **D113 (IR Q19).** Targets without guaranteed tail calls: each backend is fixed in our LLVM fork as upstreamable patches. The order of targets (32-bit ARM, RISC-V, others) goes to the user as a question when that work starts.
 - **D114 (IR Q20).** x86-64 PIC tail calls across shared libraries are fixed in the LLVM fork directly, upstreamable. No GOT stub.
 
+## Decisions on the codegen slice questions (user, 2026-12-14)
+
+Questions in docs/questions-pending.md (branch `codegen-plan`).
+
+- **D115 (CS1).** "Everything needed to selfhost." The slice language is whatever tsnc's own source uses (compiler, tsm, runtime and the TS 6.0.3 fork it runs), measured mechanically by scanning those sources for syntax kinds and built-ins used. The slice ends with tsnc compiling itself. If the set includes generators or async functions, the coroutine frame-map fork (D29) is on the critical path.
+- **D116 (CS2).** Generic code first: owned parameters first, borrow inference in U2, speculation and the rest in U8.
+- **D117 (CS3).** Liveness tables come first in their final format with every location live; U7 narrows them. The slice is not done until U7 lands.
+- **D118 (CS4).** One LLVM module per executable: runtime bitcode is linked into the program's module, then linked with the C shim and libuv through the system `c++` driver.
+- **D119 (CS5).** Every executable enforces the leak census in every build: survivors print as a per-allocation-site report on stderr and the process exits with status 70.
+- **D120 (CS6).** The realm is static in the image: immortal static cells (not the recommendation). The rule for pointers from static cells to heap cells (heap counts and the census) is written in docs/ir.md; any real choice it raises goes to the user.
+- **D121 (CS7).** Size-classed 64 KiB pages; inline slots exactly as the shape says.
+- **D122 (CS8).** Runtime ABI: typed TS tables in `packages/runtime`, with the compiled bodies checked against them.
+- **D123 (CS9).** The C shim maps pages from the OS.
+- **D124 (CS10).** Cycle collection triggers on ORC's adaptive threshold plus event-loop turn boundaries.
+- **D125 (CS11).** Number to string uses Dragonbox (not Ryu, the recommendation).
+- **D126 (CS12).** A construct not yet implemented is a compile error "not yet implemented: <construct>". The user explicitly approved this as an exception to principle 3 (no fences): it rejects valid input only until the unit that implements the construct lands.
+- **D127 (IG1).** `ResumeSig = {func, resume, live: {v, ty}[]}`, sorted by (func, resume), in `LModule.resumePoints`; the twin's parameters are derived from the union, not stored.
+- **D128 (IG2).** One global string table passed beside the modules; `IntrinsicDef.name` keeps plain string names there, and the runtime lowering is resolved by name.
+- **D129 (IG3).** HIRₛ gets an entry resume point and a per-block `entry` resume link, so H11 is checked at function entry and block starts.
+- **D130 (IG4).** `BindingId` indexes the module-wide `HModule.bindings`.
+- **D131 (IG5).** `boxInt32`, `boxF64` and `boxBool` results are static borrows like `valueConst`, with retains folded away; there is no "immediate" ownership category.
+- **D132 (EE1).** tsnc's early-error pass owns each early error; a TS diagnostic at the same span (table code or ambiguous code) becomes a note under it; the gap check fails when a table code fires without a tsnc error.
+
 ## Open questions for the user
 
 None at the moment.
