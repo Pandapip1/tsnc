@@ -101,10 +101,27 @@ describe("package.json", () => {
       assert.equal(parsed.kind, "ok");
       if (parsed.kind === "ok") {
         assert.equal(serializeManifest(parsed.value), text);
-        assert.deepEqual(parsed.value.manifest.extra("tsm"), { future: true });
+        assert.equal(parsed.value.manifest.get("tsm")?.extra("future"), true);
         assert.equal(parsed.value.manifest.get("name"), "x");
       }
     }
+  });
+
+  test("the tsm field round-trips with its profiles and unknown keys", () => {
+    const text = JSON.stringify(
+      {
+        name: "x",
+        tsm: {
+          later: [1],
+          profile: { dev: { "opt-level": "z", debug: 2, other: null }, fast: { inherits: "release", intl: false } },
+        },
+      },
+      null,
+      2,
+    );
+    const parsed = parseManifest(`${text}\n`);
+    assert.equal(parsed.kind, "ok");
+    if (parsed.kind === "ok") assert.equal(serializeManifest(parsed.value), `${text}\n`);
   });
 
   test("every form npm accepts for workspaces and license is accepted", () => {

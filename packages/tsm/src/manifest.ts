@@ -15,6 +15,7 @@ import {
   type JsonValue,
   type StringMap,
 } from "./json.js";
+import { tsmCodec, type TsmField, type TsmFieldError } from "./profile.js";
 import { err, ok, type Result } from "./result.js";
 
 export type ModuleType = "module" | "commonjs";
@@ -54,6 +55,7 @@ export type ManifestFields = {
   readonly type: ModuleType;
   readonly engines: StringMap;
   readonly files: readonly string[];
+  readonly tsm: TsmField;
 };
 
 export type ManifestFieldName = keyof ManifestFields;
@@ -64,7 +66,8 @@ export type ManifestDocument = { readonly format: JsonFormat; readonly manifest:
 
 export type ManifestError =
   | JsonObjectError
-  | { readonly kind: "invalid-field"; readonly field: ManifestFieldName };
+  | { readonly kind: "invalid-field"; readonly field: ManifestFieldName }
+  | { readonly kind: "invalid-tsm"; readonly error: TsmFieldError };
 
 const isExports = (value: JsonValue): value is Exports =>
   value === null ||
@@ -89,7 +92,7 @@ export const isWorkspaces = (value: JsonValue): value is Workspaces =>
 const isModuleType = (value: JsonValue): value is ModuleType =>
   value === "module" || value === "commonjs";
 
-export const manifestSchema: Schema<ManifestFields, WrongShape> = {
+export const manifestSchema: Schema<ManifestFields, WrongShape | TsmFieldError> = {
   name: guarded(isString),
   version: guarded(isString),
   private: guarded(isBoolean),
@@ -107,15 +110,18 @@ export const manifestSchema: Schema<ManifestFields, WrongShape> = {
   type: guarded(isModuleType),
   engines: guarded(isStringMap),
   files: guarded(isStringArray),
+  tsm: tsmCodec,
 };
 
 export const parseManifest = (text: string): Result<ManifestDocument, ManifestError> => {
   const document = parseJsonObject(text);
   if (document.kind === "err") return document;
   const manifest = Fields.decode(manifestSchema, document.value.record);
-  return manifest.kind === "err"
-    ? err({ kind: "invalid-field", field: manifest.error.field })
-    : ok({ format: document.value.format, manifest: manifest.value });
+  if (manifest.kind === "err") {
+    const { field, error } = manifest.error;
+    return err(error.kind === "wrong-shape" ? { kind: "invalid-field", field } : { kind: "invalid-tsm", error });
+  }
+  return ok({ format: document.value.format, manifest: manifest.value });
 };
 
 export const serializeManifest = (document: ManifestDocument): string =>
