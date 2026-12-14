@@ -187,7 +187,7 @@ D167: `loadRef` is `loadRaw` then `retain` (owned), and `storeRef` consumes its 
 - **B. Template sequences:** a `lop` lowering holds a list of template LOps (`loadRaw` then `retain`). `storeRef` still needs a consuming store, so B needs A's `storeRawOwned` too. Cost: sequences in templates, and the same L16 exception.
 - **C. Runtime functions** `loadRef`/`storeRef` (through D169's `runtime` lowering), written with intrinsics that keep L16 as it is: the reference lives in a counted box cell, and the raw memory holds the box's address as `raw`. Cost: one cell per raw-held reference and a call per access; no L16 exception.
 
-Recommendation: **C**: it keeps L16 exact, and raw-held references are rare (libuv handles, handle scopes).
+Recommendation: **C**: it keeps L16 exact, and raw-held references are rare (libuv handles, handle scopes). C partly revisits D167, which chose conversion at the boundary over runtime functions (IA5 C over IA5 A); if D167 stands as written, **A**.
 
 ### IA13. Which `ref` rows exist, and the TS spelling of `cell` (D157)
 
