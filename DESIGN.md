@@ -77,6 +77,7 @@ These answer Q1 to Q20 of the first version of this document (git history has th
 - **D23. Mangling:** Itanium C++ mangling. How package names and versions map into it (so two versions of one package can coexist) is still open (N10).
 - **D24. C++ exports (C++ only, not C, since C does not fit Itanium mangling):** every normally exported function becomes a C++-callable symbol, with C++ headers generated automatically. For types C++ can't express directly, the runtime library **libtsm** provides C++ definitions (classes, enums, constructors, destructors).
 - **D25. What crosses the boundary:** C++ primitive types plus napi_value handles (our own Node-API implementation).
+- **D26. C++ exports trust the type hints:** the C++ signature uses the hinted types as exact native types, with no guards at the boundary (a fibonacci function is exported as int64 to int64, not JS value to JS value; `fibonacci([])` is possible in JS but not through the C++ export). Inside the program, JS semantics and guards stay as decided (D7); this applies only to C++ entry points. How TS types map to C++ types is open (N11).
 
 ## Open questions for the user
 
@@ -160,13 +161,24 @@ Two versions of one package must coexist in one process, so the version must be 
 
 Recommendation: **B** with A's escape scheme and D for module paths: readable, matches cargo, and swappable shared libraries within a compatible range.
 
-### N11. How TS types map to C++ in exported signatures (D24, D25)
+### N11. How TS types map to C++ types at exports (D24, D25, D26)
 
-- Primitives: the `tsnc:intrinsics` types (i8 to u64, f32, f64, `Ptr<T>`) map to `std::int8_t` ... `double` and `T*`; `number` to `double`; `boolean` to `bool`.
-- Strings: **A.** a libtsm class `tsm::String` (refcounted handle: copy retains, destructor releases; UTF-8 and UTF-16 views); **B.** `std::string` copied as UTF-8. Recommendation: **A** (no copy; ropes and Latin-1 stay internal).
-- Byte buffers (`Uint8Array`, `ArrayBuffer`): **A.** `std::span<std::uint8_t>` borrowed for the call; **B.** a libtsm `tsm::Bytes` handle that keeps the buffer alive. Recommendation: **A** for parameters, **B** for return values.
-- Classes and interfaces: **A.** a generated C++ class per exported TS class or interface, a refcounted handle with getters, setters and methods that call back into the compiled code; **B.** a generated plain C++ struct copied by value, only for interfaces whose fields are all primitives; **C.** napi_value. Recommendation: **A** for classes, **B** for all-primitive data interfaces, **C** for `any`, `unknown` and unions.
-- Ownership: libtsm handle classes are RAII (copy retains, move transfers, destructor releases), so C++ callers cannot leak or double free. Recommendation: this rule.
+The boundary trusts the hints (D26), so each mapping is exact and unguarded. Callers inside the program still go through the JS-semantics version; the export is a separate entry point.
+
+- **`number`:**
+  - **A.** Always `double`. Simple and exact to JS. Cost: fibonacci becomes double to double, not the int64 the user's example shows.
+  - **B.** `std::int64_t` when the compiler proves the function integral (integral inputs give integral results in the safe-integer range, by range analysis), else `double`. Cost: a signature changes when the body changes; the proof can fail on correct integer code.
+  - **C.** Only explicit `tsnc:intrinsics` types (`i64`, `i32`, `f64`, ...) give integer C++ types; plain `number` is `double`. Cost: exported integer functions must be annotated with intrinsic types.
+  - What happens when an int64 result would exceed the safe-integer range inside the export: wrap, saturate, or `std::terminate`.
+  - Recommendation: **C** with `std::terminate` on overflow: explicit, stable signatures, nothing guessed.
+- **`boolean`:** `bool`. **`bigint`:** `std::int64_t`/`std::uint64_t` only with an intrinsic type, else a `tsm::BigInt` handle.
+- **Strings:** **A.** `tsm::String` (refcounted RAII handle, UTF-8 and UTF-16 views); **B.** `std::string` (UTF-8 copy); **C.** `std::string_view` for parameters, `tsm::String` for results. Recommendation: **C**.
+- **Arrays `T[]`:** **A.** `std::span<T>` borrowed for parameters, `std::vector<T>` for results (copies), when `T` maps to a primitive; **B.** a `tsm::Array<T>` RAII handle (no copy, element access through the handle); **C.** A for primitive `T`, B otherwise. Typed arrays map to `std::span` of their element type. Recommendation: **C**.
+- **Objects:** **A.** a generated C++ class per exported TS class or interface (RAII handle; getters, setters, methods); **B.** a plain C++ struct copied by value for interfaces whose fields all map to primitives; **C.** both, by that rule. Recommendation: **C**.
+- **Unions:** string-literal unions to a generated `enum class`; `T | undefined` and optional parameters to `std::optional<T>`; discriminated unions of object types to `std::variant` of their mapped types; any other union to napi_value. Recommendation: these rules.
+- **Functions** (callbacks): `std::function` of the mapped signature, or a `tsm::Function<Sig>` handle. Recommendation: `tsm::Function<Sig>` (keeps the closure alive by refcount).
+- **No usable hint** (`any`, `unknown`, implicit any): **A.** napi_value; **B.** a compile error asking for a hint on exported functions. Recommendation: **A**.
+- Ownership: libtsm handle classes are RAII (copy retains, move transfers, destructor releases), so C++ callers cannot leak or double free.
 
 ### N12. JS exceptions thrown into C++ callers (D10, D24)
 
