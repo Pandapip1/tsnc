@@ -203,6 +203,8 @@ Tests such as `assert.throws(SyntaxError, () => eval("..."))` catch `EvalUnsuppo
 - **B. Leave them as failures.** Cost: about a third of eval tests show as real failures that no compiler change can fix.
 - **C. Make `EvalUnsupportedError` uncatchable (it ends the program).** Cost: it is then not a JS exception, against "throw a custom exception".
 
+Also: does `$262.evalScript` count as eval (so its 33 tests are xfail)? It runs a script string at runtime, which is eval in all but name. Recommendation: yes.
+
 Recommendation: **A**.
 
 ### N15. tsm command details (cargo-like)
@@ -210,3 +212,30 @@ Recommendation: **A**.
 - `tsm new @scope/name`: **A.** reject scoped names; **B.** create the directory `name` with `"name": "@scope/name"` in package.json. Recommendation: **B**.
 - Finding package.json for `build`, `run`, `test`: **A.** current directory only; **B.** walk up parent directories like cargo, stopping at the first package.json (and resolving to the workspace root for workspace-wide commands). Recommendation: **B**.
 - Flags: add cargo's `--manifest-path`, `-p <package>`, `--release` (selects the release profile, N8) when tsm is wired to tsnc. Recommendation: yes, together with N8.
+
+### N16. What `tsm new` creates
+
+- **A. Like cargo: `package.json` (name, version, private, `type: module`), `src/main.ts`, `tsconfig.json`, `.gitignore`, and `git init`.**
+- **B. `package.json` and `src/main.ts` only;** tsnc needs no tsconfig (its options come from the `tsm` field).
+- **C. A and a `tsm` field with the default profiles (N8).**
+
+Recommendation: **C** once N8 is answered; until then nothing.
+
+### N17. How the workspace depends on our TypeScript fork (D1)
+
+The fork Pandapip1/TypeScript has branch `ours` at the v6.0.3 commit, with no patches yet. The workspace currently uses npm's `typescript@6.0.3` (the same release).
+
+- **A. A git dependency on the fork (`github:Pandapip1/TypeScript#<commit>`).** Cost: npm downloads the whole repository archive (100+ MB) and runs its build on install, on a disk-short, loaded Mac.
+- **B. Build the fork's package once per change and attach the tarball to a release on the fork (made as PandapipBot); depend on that tarball URL with its integrity hash.** Cost: one build per fork change; a release on a public fork is visible to others.
+- **C. npm's `typescript@6.0.3` until the fork carries its first patch, then B.** Cost: a temporary state the rules discourage.
+
+Recommendation: **B**.
+
+### N18. The main thread's [[CanBlock]] (test262 `CanBlockIsTrue` / `CanBlockIsFalse`)
+
+Node's main thread can block (`Atomics.wait` works), so tests flagged `CanBlockIsFalse` do not apply to it by the spec; the runner reports them as "inapplicable", not excluded.
+
+- **A. CanBlock true on every thread, like Node.** The 2 `CanBlockIsFalse` tests are inapplicable.
+- **B. False on the main thread** (it runs the event loop), like browsers. The 7 `CanBlockIsTrue` tests are inapplicable there and run in workers.
+
+Recommendation: **A** (Node compatibility).
