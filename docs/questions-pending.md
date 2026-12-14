@@ -133,7 +133,7 @@ Recommendation: **A** (principle 6).
 
 ### EE9. How tsnc compiles a Script-goal file
 
-From the early-error pass, after D174 (Node's goal rules). Node never runs a classic Script: a file is ESM or CommonJS, and CommonJS is parsed as the body of Node's wrapper function (so top-level `return`, `new.target` and `arguments` are legal, and `import`, `export`, `import.meta` are errors). test262's non-module tests are Script goal, so under Node's rules alone a script test that checks a Script-goal error (top-level `return`, `new.target`) would be accepted as CommonJS. Six gap-check failures wait on this.
+From the early-error pass, after D174 (Node's goal rules). Node never runs a classic Script: a file is ESM or CommonJS, and CommonJS is parsed as the body of Node's wrapper function (so top-level `return`, `new.target` and `arguments` are legal, and `import`, `export`, `import.meta` are errors). test262's non-module tests are Script goal, so under Node's rules alone a script test that checks a Script-goal error (top-level `return`, `new.target`) would be accepted as CommonJS. Forty gap-check failures wait on this: 34 script-goal tests, and 6 module-linking tests whose imported `_FIXTURE.js` files have no ESM syntax, so Node's rules make them CommonJS (the harness must give test262 fixtures the Module goal too).
 
 - **A. A goal option on the tsnc command line,** `--goal=script|module|commonjs`, defaulting to Node's rules; the test262 harness passes `script`. Cost: one more option, used only by the harness and embedders.
 - **B. A file extension meaning Script** (for example `.script.js`). Cost: an invented convention Node does not have.

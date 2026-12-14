@@ -34,6 +34,10 @@ Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U
 - Build the shim for illumos and Solaris: needs a cross toolchain (nixpkgs addition or sysroot).
 - Build the shim for x86_64-pc-windows-msvc: needs an MSVC SDK (xwin or a Windows runner).
 - Run the shim tests on Apple embedded OSes (iOS, tvOS, watchOS, visionOS) on a simulator or device runner.
+- Early errors `early-errors` cb34606 (49/49): accepted negatives 40 of 8989 (all wait on EE9), unowned table codes 0, 74 valid rejected (known TS parser rejections). In review. RegExp checker `early-errors-regexp` 2818067 held on D149.
+- TS fork Pandapip1/TypeScript `ours`: 3 parser fixes (let+newline d19ef5c786, let in for heads 1e50959912, sloppy octal 10a985e765); workspace on `ours-npm` 9617d1c. Still: the 74 known rejections (TS1260, TS1005, TS18030); scanner rejects Unicode 16/17 identifiers.
+- Upstream the three TS parser fixes (needs approval; octal errors were made unconditional on purpose in TS PR #51837).
+- census.md is stale on main and `census:check` fails: regenerate and find which merge changed sources without regenerating (the hook is opt-in).
 - D110: specify the combined colour state of cycle collection during a full trace in docs/ir.md (every combination of the two scopes' states). Not needed by the slice (trace runs to completion there) but needed before the incremental tracer (D90).
 - Done: LLVM frame maps, Pandapip1/llvm-project `ours` = `coro-frame-maps` e603d6083d (tag 23.1.5 + patch), `coro-frame-maps-main` 2b22520aa2; all suites green on both (Coroutines 166/177, Transforms, Bitcode, Verifier, X86, AArch64, 0 failures). Nix packaging question pending from the LLVM agent.
 - Upstream the CoroSplit frame-map patch (needs approval to send).
