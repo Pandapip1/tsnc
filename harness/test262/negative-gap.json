@@ -18,7 +18,7 @@
       "packages/tsnc/src/negative-codes.ts"
     ],
     "typescript": "6.0.3",
-    "sha256": "f8a194ddaf8900ba63669cb48f1840d3dfe83f2d9287fc608ed55dc124e2b1ee"
+    "sha256": "193a954a0ee4cb5ad6be683584883e9ef03dcc5b801919e63e16de1dc4d7a88c"
   },
   "decisions": {
     "D145": "valid tests of proposals listed under 'Proposed language features' in test262's features.txt are correct rejections: positives.proposalRejections",
@@ -344,35 +344,6 @@
     "variants": 11027,
     "falsePositives": [
       {
-        "test": "test/language/statements/for-in/head-lhs-let.js",
-        "variant": "sloppy",
-        "fatalCodes": [
-          "ES:sec-for-in-and-for-of-statements"
-        ]
-      },
-      {
-        "test": "test/language/statements/for-in/identifier-let-allowed-as-lefthandside-expression-not-strict.js",
-        "variant": "sloppy",
-        "fatalCodes": [
-          "ES:sec-for-in-and-for-of-statements"
-        ]
-      },
-      {
-        "test": "test/language/statements/for-in/let-block-with-newline.js",
-        "variant": "sloppy",
-        "fatalCodes": [
-          "ES:sec-declarations-and-the-variable-statement",
-          "ES:sec-ecmascript-language-statements-and-declarations"
-        ]
-      },
-      {
-        "test": "test/language/statements/for-in/let-identifier-with-newline.js",
-        "variant": "sloppy",
-        "fatalCodes": [
-          "ES:sec-ecmascript-language-statements-and-declarations"
-        ]
-      },
-      {
         "test": "test/language/statements/for-of/dstr/array-elem-init-in.js",
         "variant": "sloppy",
         "fatalCodes": [
@@ -384,36 +355,6 @@
         "variant": "strict",
         "fatalCodes": [
           "TS1005"
-        ]
-      },
-      {
-        "test": "test/language/statements/for-of/let-block-with-newline.js",
-        "variant": "sloppy",
-        "fatalCodes": [
-          "ES:sec-declarations-and-the-variable-statement",
-          "ES:sec-ecmascript-language-statements-and-declarations"
-        ]
-      },
-      {
-        "test": "test/language/statements/for-of/let-identifier-with-newline.js",
-        "variant": "sloppy",
-        "fatalCodes": [
-          "ES:sec-ecmascript-language-statements-and-declarations"
-        ]
-      },
-      {
-        "test": "test/language/statements/labeled/let-block-with-newline.js",
-        "variant": "sloppy",
-        "fatalCodes": [
-          "ES:sec-declarations-and-the-variable-statement",
-          "ES:sec-ecmascript-language-statements-and-declarations"
-        ]
-      },
-      {
-        "test": "test/language/statements/labeled/let-identifier-with-newline.js",
-        "variant": "sloppy",
-        "fatalCodes": [
-          "ES:sec-ecmascript-language-statements-and-declarations"
         ]
       },
       {
