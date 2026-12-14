@@ -6,14 +6,20 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
-### ST6. How the barrier knows a static cell is already in the remembered set
+### ST6. The remembered set: membership and removal
 
-D146 adds a static cell to the remembered set on the first store of a heap reference into it (docs/ir.md 24.2). The barrier needs to know whether the cell is already there.
+D146 adds a static cell to the remembered set on the first store of a heap reference into it (docs/ir.md 24.2). Two parts are open.
 
-- **A. Reuse the header's `buffered` bit** (3.2, bit 1). Static cells are never ORC candidates, so for them the bit is free; it means "in the remembered set". Cost: one bit with two meanings, told apart by the `static` bit.
-- **B. A separate set** (a hash set keyed by address, or an index into the image's list of writable static cells). Cost: a lookup on every store of a heap reference into a static cell.
+Part 1, how the barrier knows a cell is already in the set:
+- **A. Reuse the header's `buffered` bit** (3.2, bit 1): static cells are never ORC candidates, so for them the bit is free. Cost: one bit with two meanings, told apart by the `static` bit, against principle 14 (exact types, no ambiguous fields).
+- **B. A bitmap over the image's list of writable static cells,** one bit per cell, indexed by the cell's position in that list. Cost: the list must exist at run time (ST7 C) and the barrier computes the index from the cell's address within its image's static section.
+- **C. A hash set keyed by address.** Cost: a lookup on every store of a heap reference into a static cell.
 
-Recommendation: **A**.
+Part 2, whether a cell leaves the set:
+- **D. Never:** the set only grows, bounded by the number of writable static cells. Cost: every root walk and sweep scans every static cell that was ever written, including ones whose heap references are all gone.
+- **E. The sweep removes a cell** in which it finds no heap reference after clearing dead edges. Cost: bookkeeping in the sweep; a cell written again is added again.
+
+Recommendation: **B and E**. B keeps one meaning per bit (principle 14), and E keeps the walk proportional to what currently holds heap references.
 
 ### ST7. D150's `tsnc_staticroots` section beside D146's remembered set
 
@@ -23,17 +29,58 @@ D150 (IG6 E) accepted a `tsnc_staticroots` section listing each image's writable
 - **B. Keep the section** for an image-wide check: at exit, a debug build verifies that every writable static cell holding a heap reference is in the remembered set. Cost: a section and a check whose only job is to test the barrier.
 - **C. Keep the section as ST6's index** (ST6 B, the remembered set as a bitmap over the section's list). Cost: depends on ST6 B.
 
-Recommendation: **A**.
+Recommendation: **C** if ST6 is answered B, otherwise **A**.
 
 ### RC1. What "handles both outcomes" requires (D143)
 
-D143 allows `Promise.race`, timeouts and cancellation when the code handles both outcomes. docs/ir.md section 25 states what follows from D133, D138 and D143 regardless: only the outcome of an order-dependent point may differ by order, the losers' later effects must still commute with what follows, and the code after the point is checked once per outcome. What "handles" adds is open.
+D143 allows `Promise.race`, timeouts and cancellation when the code handles both outcomes. docs/ir.md section 25 states what D143 settles: only the outcome of an order-dependent point may differ, and the code after the point is checked once per possible outcome, symbolically. What "handles" adds is open.
 
-- **A. No outcome goes unhandled:** under every possible outcome, the code after the point completes without an unhandled rejection or an uncaught exception that the other outcomes do not also produce, and D138 holds under each outcome. Different states and outputs per outcome are allowed (a timeout may print "timed out"). Cost: a race whose loser rejects later with no handler is a compile error, which is what Node reports as an unhandled rejection anyway.
-- **B. A plus an explicit branch on the outcome:** the outcome value must reach a test that distinguishes every outcome (a tagged result, `if (r === TIMEOUT)`). Cost: a syntactic requirement; code that treats both winners the same way (`await Promise.race([a, b])` where both give the same kind of value) is rejected unless it adds a branch it does not need.
-- **C. Any use is handling:** order-dependent points are allowed with no further check beyond section 25.2. Cost: a race whose losing side is never awaited and rejects goes unnoticed until run time.
+- **A. No outcome goes unhandled:** under every possible outcome, the code after the point completes without an unhandled rejection or an uncaught exception that the other outcomes do not also produce, and D138 holds under each outcome. Different states and outputs per outcome are allowed (a timeout may print "timed out"). Cost: a race whose loser rejects later with no handler is a compile error, which Node reports as an unhandled rejection anyway.
+- **B. A plus an explicit branch on the outcome:** the outcome value must reach a test that distinguishes every outcome (a tagged result, `if (r === TIMEOUT)`). Cost: a syntactic requirement; code that treats both winners the same way is rejected unless it adds a branch it does not need.
+- **C. Any use is handling:** no check beyond section 25.2. Cost: a race whose losing side rejects unobserved goes unnoticed until run time.
 
 Recommendation: **A**.
+
+### RC2. Which constructs D143's exception covers
+
+D143 names `Promise.race`, timeouts and cancellation. docs/ir.md 25.1 counts a race (a timeout is a race with a timer) and the observation of a cancellation. The exception must not become a way around D133 for any read-write race.
+
+- **A. Exactly what D143 names:** `Promise.race`, and cancellation through `AbortSignal` (`aborted`, the `abort` event, `throwIfAborted`). Cost: a hand-written cancellation flag and `Promise.any` are ordinary activities under D133 and D138, so they must commute.
+- **B. A plus `Promise.any`,** which differs from `race` only in ignoring rejections. Cost: one more construct than D143 names.
+- **C. A plus any flag the program designates as a cancellation channel** (for example a field of a declared type). Cost: a designation mechanism, close to the order declarations D141 rules out.
+- **D. Any read of a location another activity may write.** Cost: overrides D133 for every read-write race; RC1 A would then legalise them all.
+
+Recommendation: **A**; B only if the user wants `Promise.any` treated as a race.
+
+### RC3. The losing activities' later effects
+
+A race decides only which settlement is seen first. The losers keep running (JS cannot stop them) and their later effects land after the point. A common pattern is a timeout around a fetch that also fills a cache: when the timeout wins, the fetch still completes later and writes the cache while the code after the timeout may read or write it.
+
+- **A. Losers' later effects must commute** with the code after the point, like any other pair (D138). Cost: rejects the timeout-plus-cache pattern and any loser that writes state the winner's path also touches.
+- **B. A loser's later completion is itself an order-dependent point:** the order between its effects and the code after the race may differ, and the code is checked under each order, with RC1's handling required for each. Cost: more outcomes to check; programs may then differ in state by when the loser lands, which D143 allows only because the user approved races.
+- **C. Losers' later effects are not checked.** Cost: any race whose loser writes shared state passes, which is a race D133 exists to reject.
+
+Recommendation: **B**: it allows the common pattern while every difference still traces back to a race outcome the code handles.
+
+### EL2. In a compiled loop-and-wait, when completions become heap cells
+
+D144 compiles a fan-out to loop-and-wait where the deferred continuations do no I/O. During the wait, completions arrive in arrival order. docs/ir.md 19.5 promises reproducible collection inside such a region only if nothing allocates in arrival order during the wait.
+
+- **A. As they arrive:** each completion is turned into its result cells (strings, buffers, objects) by the libuv callback when it arrives. Cost: allocation order inside the wait follows arrival order, so collection inside the region varies between runs; 19.5's region promise does not hold.
+- **B. After the wait, in issue order:** completions are held outside the heap (libuv buffers, raw memory) until the wait ends, then turned into cells in issue order. Cost: completed data waits in raw memory for the slowest request; peak memory grows by the raw data held.
+
+Recommendation: **B**, since it is what makes the region reproducible; with A, 19.5 drops the region promise.
+
+### EI1. Identifier and RegExp Unicode data when Intl is turned off
+
+D149 takes identifier (ID_Start, ID_Continue) and RegExp Unicode data from the system ICU. D21 makes Intl a compile option, on by default, with ICU the one sanctioned C dependency behind that option. With Intl off, D149 has no data source. This ties to the user's possible revisit of EE8 (D149).
+
+- **A. ICU is always linked; Intl-off only hides the Intl API.** Cost: ICU stops being optional; D21's "Intl off" no longer removes the C dependency.
+- **B. Intl off: non-ASCII identifiers and RegExp property escapes are an error** ("needs Unicode data; Intl was disabled at compile time"), as D21 does for Intl uses. Cost: valid programs fail with Intl off.
+- **C. Revisit EE8 toward pinned UCD tables** (EE8 A) for identifiers and RegExp in every build; ICU serves only Intl. Cost: a second source of Unicode data beside ICU, which can disagree with Intl's ICU version.
+- **D. Intl off: pinned UCD tables; Intl on: ICU.** Cost: two data sources and two behaviours depending on a build option (principle 7).
+
+Recommendation: **C**, since it also removes D149's dependence on the host's ICU version; otherwise **A**.
 
 ### WIN1. Minimum Windows version for the shim's page mapping
 
@@ -139,7 +186,7 @@ The question texts, options and costs of these are in git history (this file bef
 | R3. The soundness boundary | D140 |
 | R4. Declaring an order | D141 (placement superseded by D134) |
 | R5. Which orders count as possible | D142 |
-| R6. Order-dependent constructs | D143 (definition: docs/ir.md section 25 and RC1) |
+| R6. Order-dependent constructs | D143 (definition: docs/ir.md section 25; open parts RC1 to RC3) |
 | EL1. Deterministic scheduling instead of an event loop | D144 |
 | EE2. Span matching for TypeScript diagnostics | D172 |
 | EE3. test262 tests for proposals | D145 |
@@ -147,7 +194,7 @@ The question texts, options and costs of these are in git history (this file bef
 | EE5. A file's goal | D174 |
 | EE6. Sloppy or strict for JS input | D147 |
 | EE7. `await` in a class field initializer | D148 |
-| EE8. Which Unicode data tsnc uses | D149 (the user may revisit it) |
+| EE8. Which Unicode data tsnc uses | D149 (the user may revisit it; see EI1) |
 | MAC1. Minimum macOS version | D175 |
 | NIX1. The patched LLVM in the flake | D176 |
 | NIX2. LLVM targets | D177 |
