@@ -134,35 +134,35 @@ With the version absent from symbols, two versions of package `foo` in one proce
 
 Both problems are raised as N19 below. The decision is not changed.
 
+## Decisions on the IR review and N19 to N21 (user, 2026-12-14)
+
+These answer docs/ir.md section 16 (Q1 to Q21) and N19 to N21. They are requirements; docs/ir.md is revised to match.
+
+- **D47 (IR Q1).** HIR and LIR are separate types over a shared skeleton.
+- **D48 (IR Q2).** Phi nodes in HIR (the optimisation IR); block arguments in LIR (where refcount balance is checked). This is the coordinator's reading of the user's "block args for refcount checks; phi nodes for opti". Multi-result ops: a tuple type plus extract.
+- **D49 (IR Q3).** Immutable IR with structural sharing.
+- **D50 (IR Q4).** Two-word object header; inline caches with 4 entries.
+- **D51 (IR Q5).** A handler per block in HIR; LIR stays invoke-style.
+- **D52 (IR Q6).** Flat closures with boxes.
+- **D53 (IR Q7).** Resume points after effects; self-describing deopt frames.
+- **D54 (IR Q8).** Deopt resumes in the compiled generic twin.
+- **D55 (IR Q9).** Invalidation uses static invalidation sets: the compiler works out at compile time which code can break each assumption and checks only right after that code; no epoch words checked everywhere. Repeated deopts: deopt sites are checked at compile time; deopt overhead exists only in code size; no runtime counters, flags or policy. Any conflict with D27 (stack maps) or D56 goes back to the user.
+- **D56 (IR Q10).** A deopt bundle on every call to a speculated function, so LLVM may inline anything.
+- **D57 (IR Q11).** tsnc lowers TS-only constructs itself (enums, namespaces, parameter properties, legacy decorators), matching tsc exactly, with full hints.
+- **D58 (IR Q12).** Boxes for contracted bindings; contracts as static data records.
+- **D59 (IR Q13).** eval is compiled ahead of time whenever the compiler can work out what the argument parses to, not only literals (with `mystr` known to hold only alphanumerics, `eval('"' + mystr + '"')` is the string `mystr`). JIT only otherwise. The check that `eval` is the real eval stays.
+- **D60 (IR Q14).** An ORC resource tracker per eval compilation, a (source, contract) cache, runtime symbols only.
+- **D61 (IR Q15).** A direct entry plus a generic entry with 4 argument registers, all `tailcc`.
+- **D62 (IR Q16).** The LLVM fork emits C-identifier section names on ELF.
+- **D63 (IR Q17).** `ptr addrspace(1)` for refcounted values. To prove: -O2 code quality, and the 64-bit address space on 32-bit targets.
+- **D64 (IR Q18).** JS catch blocks can catch foreign C++ exceptions. The catch receives an Error-like wrapper (name = the C++ type, message = `what()`); rethrowing it rethrows the original C++ exception unchanged.
+- **D65 (IR Q19).** Both Windows targets: x86_64-pc-windows-msvc (funclets) and x86_64-w64-windows-gnu (Itanium over SEH).
+- **D66 (IR Q20).** A C++ export's result is checked against its hint at compile time. If the compiler cannot prove the result has the hinted type, that is a compile error. No runtime check.
+- **D67 (IR Q21).** One generated intrinsics table.
+- **D68 (N19).** Package versions are separated with ELF symbol versioning. musl's loader is believed to ignore symbol versions: verify against current musl, and if true, fix musl's loader in our fork (upstreamable patch, upstreaming in the backlog). A static link with two versions of one package is a link-time error.
+- **D69 (N20).** All N20 proposals accepted: `src/lib.ts` builds a library (shared by default, static on request) and `src/main.ts` a binary; `tsm test` builds each `test/**/*.ts` as a binary in the dev profile and runs it, exit status decides; output in `target/<profile>/`; tsnc uses the nearest `tsconfig.json` above the input, error if none; one table keyed by TS diagnostic code maps checker errors to JS early-error types; new projects reference tsnc by a `file:` path until it is published, then a caret range; `tsm new @scope/name` creates directory `name` with the full name in package.json.
+- **D70 (N21).** Same behaviour as tsc: type errors are warnings by default, and fatal when the tsconfig makes them fatal.
+
 ## Open questions for the user
 
-### N19. Two versions of one package on Linux loaders and in static links (D36)
-
-D36 relies on the loader to separate versions. glibc and musl bind symbols in one flat namespace, and a static link has one namespace too.
-
-- **A. tsm unifies every package to one version per output** (like a flat npm install would need); a project whose lockfile has two versions of a package fails to build with a clear error naming both dependents. Cost: rejects valid npm dependency trees.
-- **B. On ELF targets, link each package library with symbol versioning, the version node named after the package version.** Works on glibc. Cost: musl lacks symbol versioning; does nothing for static links.
-- **C. Only Spicule, macOS and Windows support multiple versions; on glibc/musl and in static links, A applies.** Cost: behaviour differs per platform.
-- **D. Put the version back into the mangled name only when a lockfile actually holds two versions of a package.** Cost: a package's symbol names depend on the rest of the dependency tree.
-
-Recommendation: none yet; this is a direct consequence of D36 and you asked to see it first. If one must be picked, **A** keeps one behaviour everywhere.
-
-### N20. tsm and tsnc details raised by the CLI work (D33, D34, D41, D42)
-
-- **Library entry:** how tsm picks a library and its `--crate-type`. Recommendation: cargo's rule: `src/lib.ts` builds a library (shared by default, D22), `src/main.ts` a binary; static on request through the profile or a flag.
-- **`tsm test`:** how tests are found and built. Recommendation: `test/**/*.ts` (npm's and node:test's usual place) each built as a binary in the dev profile and run; exit status decides.
-- **Build output location:** cargo's `target/<profile>/<name>`, or npm-like `dist/`. Recommendation: `target/<profile>/`, since profiles are cargo-like.
-- **tsconfig for tsnc:** nearest `tsconfig.json` above the input, like tsc, error if none. Recommendation: keep.
-- **Early errors from the TS checker in test262 negative tests** (for example duplicate `let`): which TS diagnostic codes map to which JS early-error type. Recommendation: one table keyed by TS code, grown as test262 shows the need.
-- **tsnc version in new projects:** a `file:` path to this repo for now; a caret range once tsnc is published. Recommendation: that.
-- **`tsm new @scope/name`:** currently rejected, which rejects a valid npm name. Options: directory `name` with the full name in package.json; directory `scope/name`; or `--name` separate from the directory. Recommendation: directory `name`.
-
-### N21. Do TypeScript type errors stop compilation?
-
-Types are hints and a program never behaves differently from JS because of its types (decision "Types"), yet the tsnc driver currently treats checker errors as fatal.
-
-- **A. Checker errors are warnings; only syntax errors and JS early errors (the N20 table) are fatal.** Matches JS semantics and tsc's default (`noEmitOnError` is off: tsc still emits JS with type errors).
-- **B. Checker errors are fatal, like a strict build.** Cost: valid JS that TS rejects cannot be compiled, against full JS semantics.
-- **C. A by default, B through a profile setting.**
-
-Recommendation: **A**; C only if you want strict builds, and then as a profile setting (D34), not a separate mode.
+None open. New ones are added here as they appear.
