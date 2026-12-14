@@ -1,23 +1,28 @@
 # Status
 
-Updated 2026-12-13.
+Updated 2026-12-14.
 
 ## Percent done
 
-Setup 85%. Compiler 0%: the first pipeline items wait on N4, N5 and N9.
+Setup 95%. Compiler 0%: IR code waits on the user's review of docs/ir.md (D35).
+
+## Milestone: IR draft ready for review
+
+`docs/ir.md` on branch `ir-draft` (9f02dfe): both IRs (types, op sets with effects, verifier rules, text forms), NaN-box layout, shapes and inline caches, desugaring, Perceus and the refcount-balance rule, stack-map deopt, coroutine frame-map format v1 for the LLVM fork, LLVM lowering, Node-API, C++ export thunks, eval contracts (D45, D46). Its section 16 holds 21 questions (Q1 to Q21) with options, costs and recommendations. Three LLVM behaviours are marked "to prove on llvm-proof".
 
 ## Landed
 
-- `main`: nix dev shell, DESIGN.md (user decisions D1 to D21, open questions N1 to N9), BACKLOG.md, this file.
-- `harness` 318a70a: test262 runner, differential runner, compare, fixed-point check, Node stand-in; verified (Array.prototype.map 429/429, seed corpus 5/5, fixed point catches a 1-byte difference).
-- `llvm-proof` 19e6d91 `[UNTESTED]`: LLVM binding native-emit proof, not built yet.
+- `main`: DESIGN.md decisions D1 to D46, open N19; BACKLOG.md ordered.
 
-## Running
+## In review or running
 
-- Workspace, TypeScript 6.0.3 fork, tsm skeleton (branch `workspace`).
-- LLVM proof build, llvm-bindings fork fixes (branch `llvm-proof`).
-- Harness update for xfail and stderr first line (branch `harness`).
+- `workspace` 127ce4e: npm workspaces, tsnc frontend, typed package.json/lockfile library (12/12 tests); fourth re-review running.
+- `harness` b10ef13: test262 runner, differential runner, compare, fixed-point check; eval real; self-check 6/6 (slice 65/65, corpus 8/8); re-review running.
+- `tsm-cli`: tsnc driver (rustc-style flags, JSON diagnostics, D33), tsm new/build/run/test, profiles (D34, D41, D42); in progress.
+- LLVM: fork Pandapip1/llvm-bindings, 12 branches merged into `ours`; ORC (D45) being added; build and tests on edamame (Mac disk below the 3 GB floor).
 
 ## Waiting on the user
 
-- DESIGN.md N1 to N9.
+- docs/ir.md review and its Q1 to Q21.
+- DESIGN.md N19 (two versions of a package on glibc/musl and in static links).
+- Approval of the frame-map format (docs/ir.md section 12) before forking LLVM for D29.
