@@ -151,6 +151,63 @@ From U1a. D163 puts `IntrinsicDef` in `packages/intrinsics` (tsnc imports it); D
 
 Recommendation: **A**: one source for each enum, and tsnc still owns `LOp`.
 
+### IA9. Which conversion turns an `i64` into a `raw` pointer and back
+
+From U1a (`u1a-intrinsics` 0851560). D162 allows `conv` to and from `raw` in intrinsic modules, but LIR's `conv` ops (5.3) have no pointer-integer conversion; the U1a draft uses `bitcast`, which LLVM does not allow between an integer and a pointer.
+
+- **A. Two new `conv` ops, `ptrToInt` and `intToPtr`,** lowered to LLVM `ptrtoint` and `inttoptr`, allowed only between `raw` and `int 64` in intrinsic modules (L11, D162). Cost: two ops added to 5.3 and their typing rules.
+- **B. `bitcast` between `raw` and `int 64`,** lowered to `ptrtoint`/`inttoptr` when the kinds differ. Cost: one op with two lowerings depending on operand kinds (principle 14).
+
+Recommendation: **A**.
+
+### IA10. How `i1` reads under "integers signed" (D166)
+
+D166 makes integers signed. As a signed 1-bit integer, true is -1; as a truth value, it is 1.
+
+- **A. `i1` is 0 or 1 in TS,** as LLVM's `zext` and JS booleans read it; the signed rule applies from `i8` up. Cost: an exception to D166's wording for one width.
+- **B. `i1` is 0 or -1,** following the signed rule. Cost: every comparison result reads as -1 in TS code, unlike any boolean.
+
+Recommendation: **A**.
+
+### IA11. How a `js` value is represented in the Node build of `tsnc:intrinsics`
+
+Section 14.1 says the Node build implements each intrinsic on a simulated heap, and D170 says e2e programs that call `liveCells()` also run under Node. Neither says what a `js` operand is in the Node build, which the tagging and header rows need.
+
+- **A. A NaN-boxed word (D30) on the simulated heap:** a `js` value is a `bigint` holding the 64-bit encoding, cells live in the simulated heap, and the tagging and header rows work on the encoding exactly as compiled code does. e2e programs run under Node call only rows with no `js` operands (`liveCells`), so they never mix real Node values with simulated ones. Cost: runtime code under Node cannot hand a simulated value to real Node code or the reverse.
+- **B. Native Node values:** tag tests use `typeof`, and header, shape and raw rows throw under Node. Cost: the runtime's heap code cannot be tested under Node at all.
+- **C. Both, as two Node builds:** A for runtime tests, B for programs. Cost: two builds of one module (principle 7).
+
+Recommendation: **A**.
+
+### IA12. `loadRef` and `storeRef` against one-op templates (D164, D167) and L16
+
+D167: `loadRef` is `loadRaw` then `retain` (owned), and `storeRef` consumes its reference. D164: a `lop` lowering holds one template LOp. `loadRef` therefore needs two ops, and `storeRef` has no op at all: `storeRaw` never stores an RC value (L16), because references enter and leave the heap only through barriered stores. The template's type subset also needs `ref` (D157).
+
+- **A. Two new LIR ops for intrinsic modules only:** `loadRawOwned` (a `loadRaw` whose RC result is owned, so Perceus and the balance rule count it) and `storeRawOwned` (consumes an RC value into memory that is not a cell: C memory, libuv handles, handle-scope lists). L16 is amended to allow `storeRawOwned`; whether the address points into a cell cannot be checked, so it rests on the runtime's code. Cost: two ops and an L16 exception whose precondition is unchecked.
+- **B. Template sequences:** a `lop` lowering holds a list of template LOps (`loadRaw` then `retain`). `storeRef` still needs a consuming store, so B needs A's `storeRawOwned` too. Cost: sequences in templates, and the same L16 exception.
+- **C. Runtime functions** `loadRef`/`storeRef` (through D169's `runtime` lowering), written with intrinsics that keep L16 as it is: the reference lives in a counted box cell, and the raw memory holds the box's address as `raw`. Cost: one cell per raw-held reference and a call per access; no L16 exception.
+
+Recommendation: **C**: it keeps L16 exact, and raw-held references are rare (libuv handles, handle scopes).
+
+### IA13. Which `ref` rows exist, and the TS spelling of `cell` (D157)
+
+Rows such as `boxRef`, `unboxRef`, `kindTest` and `loadShape` take or return a `ref` with a kinds list (5.1). D165 makes one row per op and width; nothing says what varies for kinds.
+
+- **A. One row per op and kinds list the runtime uses,** generated from a list of kinds sets (`unboxRefString`, `unboxRefObject`), with `Cell<K>` in TS as an opaque branded type over a union of `CellKind` literals. Cost: the kinds sets are listed by hand in the table's source.
+- **B. One generic row per op** with the kinds taken from the TS type argument at each call (`unboxRef<"stringFlat8" | "stringFlat16">(v)`). Cost: the frontend reads type arguments as semantics in intrinsic modules, and the table no longer lists every row.
+
+Recommendation: **A**, which keeps D165's one-row-per-variant shape.
+
+### IA14. C rows: names, `size_t` and functions that do not return
+
+D168 lowers a C call through `{k: "c", symbol}`. Three parts are open.
+
+- Names: **A.** the row is named after the C symbol (`tsm_exit`, `uv_run`); **B.** a TS-style name mapped to the symbol. Cost of B: a second name per function.
+- `size_t`: **C.** always `i64`, with 32-bit targets zero-extending as D104 does for addresses; **D.** a target-sized `usize` machine type. Cost of D: a machine type whose width depends on the target; cost of C: conversions at every C call on 32-bit targets.
+- Functions that do not return (`tsm_exit`): **E.** a result kind `never`, lowered to the call followed by `unreachable` (a LIR `trap` terminator after it); **F.** no result, and the code after the call stays reachable. Cost of F: the verifier and Perceus see paths that never run, and must release values on them.
+
+Recommendation: **A, C and E**.
+
 ## Answered
 
 The question texts, options and costs of these are in git history (this file before plan-d134). Each answer is a DESIGN.md record.

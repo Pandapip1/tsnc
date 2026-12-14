@@ -41,7 +41,7 @@ Program: `console.log(1 + 2); console.log("a" + "b");` and a runtime written in 
 
 | Part | Owns | Implements | Blocked by |
 | --- | --- | --- | --- |
-| U1a intrinsics table | `packages/intrinsics/` (new workspace): the typed table (D98), the generated `tsnc:intrinsics` declaration file, the Node implementation on a simulated heap (section 14.1) | D8, D67, D98, D128 (plain string names in the global table), D157 (`ref` as the intrinsic-only HIR type `cell`), D163 (the package owns `IntrinsicDef`, `MachineType`, `CellKind`), D164 (template LOp lowerings), D165 (`<op><bits>` rows), D166 (TS declaration types), D167 (`loadRef`/`storeRef` at the raw boundary), D168 (`{k:"c"}` lowerings), D169 (`liveCells` through the runtime lowering); groups: integer and float arithmetic, raw loads and stores, pointer arithmetic, tagging (3.1), header and shape access (3.2), C calls | IA8 (who owns the template LOp type and the variant enums) |
+| U1a intrinsics table | `packages/intrinsics/` (new workspace): the typed table (D98), the generated `tsnc:intrinsics` declaration file, the Node implementation on a simulated heap (section 14.1) | D8, D67, D98, D128 (plain string names in the global table), D157 (`ref` as the intrinsic-only HIR type `cell`), D163 (the package owns `IntrinsicDef`, `MachineType`, `CellKind`), D164 (template LOp lowerings), D165 (`<op><bits>` rows), D166 (TS declaration types), D167 (`loadRef`/`storeRef` at the raw boundary), D168 (`{k:"c"}` lowerings), D169 (`liveCells` through the runtime lowering); groups: integer and float arithmetic, raw loads and stores, pointer arithmetic, tagging (3.1), header and shape access (3.2), C calls | IA8 to IA14 |
 | U1b frontend to HIR₀ | `packages/tsnc/src/hir-build/` (scope analysis 7.1, lowering 7.2 for the U1 subset, hints 7.3) | D47, D49, D51, D52, D57 (only what U1 needs), D126, D130 (module-wide `BindingId`), D147 (strictness by file kind), D157, D158 (`isEmpty`), D174 (file goal by Node's rules); constants, `binary`, `globalLoad`, `getProp`, `call`, functions, `if`/`while`/`for`, `let`/`const` as SSA, intrinsic imports (H13, 21.6) | EI1 (non-ASCII identifiers when Intl is off) |
 | U1c HIR₀ to LIR-pre | `packages/tsnc/src/lir-build/` (9.1, 9.3, 9.4, 9.5) | D48, D61 (direct and generic entries, `tailcc`), D97, D116, D122, D155 (RC `select` lowers to a branch with an owned block parameter; no RC intrinsic results); generic ops become `invoke` of runtime functions | none |
 | U1d Perceus | `packages/tsnc/src/ownership/` (10.3; borrow inference 10.2 lands in U2, D116) | D2, D3, D116 (owned parameters first), D131 (`box*` results are static borrows), D155; balance check L13 runs after it | none |
@@ -170,6 +170,7 @@ The incremental tracer (D90, D112) once D110's combined colour state is written 
 | ST6 the remembered set: membership and removal | U1f, U1g |
 | ST7 the `tsnc_staticroots` section beside the remembered set | U1e |
 | IA8 owner of the template LOp type and variant enums | U1a |
+| IA9 to IA14 pointer conversion, `i1`, `js` in the Node build, `loadRef`/`storeRef`, `ref` rows, C rows | U1a |
 | EI1 Unicode data when Intl is off | U1b, U11 |
 | EL2 when completions become heap cells in a loop-and-wait | U13 |
 | RC1, RC2, RC3 order-dependent constructs | U17 (after self-hosting) |
