@@ -169,25 +169,26 @@ D166 makes integers signed. As a signed 1-bit integer, true is -1; as a truth va
 
 Recommendation: **A**.
 
-### IA11. How a `js` value is represented in the Node build of `tsnc:intrinsics`
+### IA11. The TS value of a `js` operand in the Node build
 
-Section 14.1 says the Node build implements each intrinsic on a simulated heap, and D170 says e2e programs that call `liveCells()` also run under Node. Neither says what a `js` operand is in the Node build, which the tagging and header rows need.
+Section 14.1 already settles that the Node build implements every intrinsic on a simulated heap, so a `js` value there is a D30 encoding over simulated cells. What is open is how that encoding is held as a TS value. D166 declares `js` as `unknown` in the generated declarations, so runtime code never inspects it directly.
 
-- **A. A NaN-boxed word (D30) on the simulated heap:** a `js` value is a `bigint` holding the 64-bit encoding, cells live in the simulated heap, and the tagging and header rows work on the encoding exactly as compiled code does. e2e programs run under Node call only rows with no `js` operands (`liveCells`), so they never mix real Node values with simulated ones. Cost: runtime code under Node cannot hand a simulated value to real Node code or the reverse.
-- **B. Native Node values:** tag tests use `typeof`, and header, shape and raw rows throw under Node. Cost: the runtime's heap code cannot be tested under Node at all.
-- **C. Both, as two Node builds:** A for runtime tests, B for programs. Cost: two builds of one module (principle 7).
+- **A. A `bigint` holding the 64-bit D30 encoding.** Cost: bigint arithmetic in the Node build for every tag test and box/unbox; values are compared with `===` on bigints, which is exact.
+- **B. A frozen wrapper object** `{ bits: bigint }`. Cost: an allocation per value in the Node build, and identity comparison breaks unless every value is interned.
+- **C. Two `number`s** (high and low 32 bits) in a tuple. Cost: an allocation per value and two-part comparisons.
 
 Recommendation: **A**.
 
 ### IA12. `loadRef` and `storeRef` against one-op templates (D164, D167) and L16
 
-D167: `loadRef` is `loadRaw` then `retain` (owned), and `storeRef` consumes its reference. D164: a `lop` lowering holds one template LOp. `loadRef` therefore needs two ops, and `storeRef` has no op at all: `storeRaw` never stores an RC value (L16), because references enter and leave the heap only through barriered stores. The template's type subset also needs `ref` (D157).
+D167: `loadRef` is `loadRaw` then `retain` (owned), and `storeRef` consumes its reference. D164: a `lop` lowering holds one template LOp. `loadRef` therefore needs two ops, and `storeRef` has no op at all: L16 says `storeRaw` never stores an RC value, because references enter and leave the heap only through barriered stores. The template's type subset also needs `ref` (D157).
 
-- **A. Two new LIR ops for intrinsic modules only:** `loadRawOwned` (a `loadRaw` whose RC result is owned, so Perceus and the balance rule count it) and `storeRawOwned` (consumes an RC value into memory that is not a cell: C memory, libuv handles, handle-scope lists). L16 is amended to allow `storeRawOwned`; whether the address points into a cell cannot be checked, so it rests on the runtime's code. Cost: two ops and an L16 exception whose precondition is unchecked.
-- **B. Template sequences:** a `lop` lowering holds a list of template LOps (`loadRaw` then `retain`). `storeRef` still needs a consuming store, so B needs A's `storeRawOwned` too. Cost: sequences in templates, and the same L16 exception.
-- **C. Runtime functions** `loadRef`/`storeRef` (through D169's `runtime` lowering), written with intrinsics that keep L16 as it is: the reference lives in a counted box cell, and the raw memory holds the box's address as `raw`. Cost: one cell per raw-held reference and a call per access; no L16 exception.
+- **A. Two new LIR ops for intrinsic modules only:** `loadRawOwned` (a `loadRaw` whose RC result is owned, so Perceus and the balance rule count it) and `storeRawOwned` (consumes an RC value into raw memory). L16 is read with "heap" meaning cells, as 19.1 defines heap counts (references held in heap cells): memory that is not a cell (C memory, libuv handles, handle-scope lists) is outside the heap, so storing a counted reference there needs no barrier, and the reference counts as held from outside the heap, like a frame's (19.1 roots). The precondition, that the address is not inside a cell, is unchecked: `raw` is untyped, so it rests on the runtime's code. Cost: two ops and an L16 reading whose precondition no verifier checks.
+- **B. Template sequences:** a `lop` lowering holds a list of template LOps (`loadRaw` then `retain`). `storeRef` still needs A's `storeRawOwned`, with the same reading of L16. Cost: sequences in templates, and the same unchecked precondition.
 
-Recommendation: **C**: it keeps L16 exact, and raw-held references are rare (libuv handles, handle scopes). C partly revisits D167, which chose conversion at the boundary over runtime functions (IA5 C over IA5 A); if D167 stands as written, **A**.
+A box-cell scheme (the raw memory holding a counted box's address) is not an option: putting the box's address into raw memory needs either an op that turns an owned `ref` into `raw` without releasing it (an exception to L13, since the owned count disappears from `Own`), and getting the box back needs `raw` to `ref` (forbidden by L15) or an RC-typed `loadRaw` of a reference never stored through an RC op. It moves the exception instead of removing it.
+
+Recommendation: **A**, with its unchecked precondition stated in L16.
 
 ### IA13. Which `ref` rows exist, and the TS spelling of `cell` (D157)
 
