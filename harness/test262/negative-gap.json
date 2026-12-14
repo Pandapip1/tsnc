@@ -16,7 +16,7 @@
       "packages/tsnc/src/negative-codes.ts"
     ],
     "typescript": "6.0.3",
-    "sha256": "e278b941482c5ed0d89197f261f7e05cf3d4f59167fafeabacb066a4138fb29f"
+    "sha256": "1f5640cf34fda461c2c469d8b1e9fccf222596619e1131fd09cea3069f94e926"
   },
   "pending": {
     "EE3": "proposal syntax (import.source, import.defer, import phase modifiers) is rejected as not part of ECMA-262; its false positives cite ES:sec-meta-properties or ES:sec-imports",
