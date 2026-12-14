@@ -244,6 +244,11 @@ Questions in docs/questions-pending.md (branch `codegen-plan`).
 - **D131 (IG5).** `boxInt32`, `boxF64` and `boxBool` results are static borrows like `valueConst`, with retains folded away; there is no "immediate" ownership category.
 - **D132 (EE1).** tsnc's early-error pass owns each early error; a TS diagnostic at the same span (table code or ambiguous code) becomes a note under it; the gap check fails when a table code fires without a tsnc error.
 
+## Requirement: proven freedom from races (user, 2026-12-14)
+
+- **D133.** The user: "we should prove no races. If we can't prove no races, compile error. Note that a race happens when two things can modify the same underlying object. A bunch of http requests being sent off in arbitrary order e.g. is not a race, whereas two async functions setting x = 2 and x = 3 at the same time is."
+  tsnc proves that no two concurrently pending activities can both modify the same object or binding. Activities include async functions, promise continuations, event callbacks, timers, generators driven from different tasks, and anything else whose relative order depends on scheduling or I/O timing. A program it cannot prove race-free is a compile error, with a diagnostic naming both writers and the object. Order-independent effects are not races (for example separate requests completing in any order, each writing its own result). The shape of the analysis, whether read-write pairs count, the soundness boundary (eval, C++ host calls, Node-API addons) and any way to declare an ordering are open questions (R1 to R5 in docs/questions-pending.md). tsnc's own source must pass it, since the slice self-hosts (D115).
+
 ## Open questions for the user
 
 None at the moment.
