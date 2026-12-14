@@ -9,7 +9,9 @@
   ],
   "scripts": {
     "build": "tsc -b",
-    "test": "tsc -b && node --test \"packages/*/dist/test/*.test.js\""
+    "test": "tsc -b && node --test \"packages/*/dist/test/*.test.js\"",
+    "census": "node --stack-size=30000 --experimental-import-meta-resolve tools/lang-census/census.ts",
+    "census:check": "node --stack-size=30000 --experimental-import-meta-resolve tools/lang-census/census.ts --check"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
