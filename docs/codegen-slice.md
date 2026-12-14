@@ -6,7 +6,7 @@ Pipeline: TS source -> HIR₀ -> LIR-pre -> Perceus -> LIR -> LLVM IR (llvm-bind
 
 This plan stays inside DESIGN.md (D1 to D133) and docs/ir.md. Every shape choice they do not settle is a question in [questions-pending.md](questions-pending.md), cited here by its id (IGn, STn, CS13, Rn). A unit marked "blocked by" a question does not start until the user answers it. Answered questions are cited by their decision (D115 to D132).
 
-**Scope (D115).** The slice is everything needed to self-host: the language, built-ins and Node APIs that tsnc's own source uses, measured by `tools/lang-census`, which follows the module graph with Node's own resolution from the real entry points (the `bin` of packages/tsnc and packages/tsm, and every source file of packages/intrinsics and packages/runtime), so every npm dependency they reach is included (TypeScript, tsm's dependencies, and llvm-bindings once tsnc imports it). Its output is committed as [tools/lang-census/census.md](../tools/lang-census/census.md). `npm run census:check` regenerates it and fails on any difference; it runs as its own CI job and before every commit that changes a package's sources or dependencies (it takes minutes, too long for `npm test`'s 5-minute budget alongside the other suites). A construct the census newly finds joins the unit that owns it. The slice ends with tsnc compiling itself (U18).
+**Scope (D115).** The slice is everything needed to self-host: the language, built-ins and Node APIs that tsnc's own source uses, measured by `tools/lang-census`, which follows the module graph with Node's own resolution from the real entry points (the `bin` of packages/tsnc and packages/tsm, and every source file of packages/intrinsics and packages/runtime), so every npm dependency they reach is included (TypeScript, tsm's dependencies, and llvm-bindings once tsnc imports it). Its output is committed as [tools/lang-census/census.md](../tools/lang-census/census.md). `npm run census:check` regenerates it and fails on any difference (after `npm run build`). It runs in CI as its own workflow, `.github/workflows/census.yml`, on every push and pull request, and in the pre-commit hook `.githooks/pre-commit` when a commit touches package sources, manifests, the lockfile or the census itself; `npm run hooks:install` enables the hook in a clone. It takes minutes (22 s of CPU), too long for `npm test`'s 5-minute budget alongside the other suites. A construct the census newly finds joins the unit that owns it. The slice ends with tsnc compiling itself (U18).
 
 ## Rules every unit follows
 
@@ -24,7 +24,7 @@ This plan stays inside DESIGN.md (D1 to D133) and docs/ir.md. Every shape choice
 
 | Item | Where | Needed by |
 | --- | --- | --- |
-| IR code merged with D127 to D131 applied, and IG6 to IG9 answered | branch `ir` (f3cd651 under review) | every unit |
+| IR code merged with D127 to D131 applied, IG6 to IG10 answered, and MERGE1 answered (H18 and H19) | branch `ir` (f3cd651 under review) | every unit |
 | llvm-bindings fork: `ours` c29bf17 built with `NAPI_EXPERIMENTAL` and basic finalizers (D105, D108); proof 24/24 on Linux. The dispose loop still grows 18 MiB (down from 162 MiB); being investigated | Pandapip1/llvm-bindings `ours`, proof on `llvm-proof` | U1 (U1e can start; the dispose growth must be fixed before U18) |
 | LLVM coroutine frame-map fork (D29, D62, D104), owned by the LLVM agent | Pandapip1/llvm-project `coro-frame-maps` | U13: on the critical path, since the census finds generators and async functions in the self-host set |
 | LLVM 23 through nix (`llvmPackages_23`, D20 shared libLLVM) | flake.nix | U1 |
@@ -138,7 +138,7 @@ Ordered by how much of the self-host set needs each one; the counts live in cens
 | U13 coroutines and async | generator functions, `yield`, `yield*`, async functions, `await`, top-level `await`, `Promise` and its combinators | `hir-build/` (`yield`/`await` terminators), `lir-build/` (9.6), `llvm/` (coroutines, frame maps), `packages/runtime/src/coroutines/`, `packages/runtime/src/jobs/` (job queue, libuv loop) | D11, D29, D86 (deopt in coroutines comes with U8), D111 (frame slots in heap counts at suspend and resume), frame maps read by the collector (12.2) | U6, U12 (`Promise`); the LLVM frame-map fork | EL1 (the job queue's shape) |
 | U14 Node subset | every Node built-in module in census.md's module graph, and every Node API in its "Node APIs" and "Possible built-ins on untyped receivers" tables | `packages/runtime/src/node/` | each API as Node v26 behaves, on libuv | U10, U13 | none |
 | U15 Node-API host | the compiler loads the llvm-bindings addon | `packages/runtime/src/napi/`, our napi header | D9 (addon built from source to bitcode, LTO), D31 (raw 64-bit `napi_value`, handle-scope release lists), D105/D108 finalizers | U13 | none |
-| U16 solver (in the slice only if SM1 says so) | needed by the race analysis if R1 is B or C | `packages/tsnc/src/smt/` | D78, D82, D93, D94, D95; proof (e2e): a program with a commuting pair that only the solver can prove (two increments of one counter from two tasks) compiles, runs as Node does, zero census; a query over budget gives the same `unknown` on every run | U7 | SM1, R1 |
+| U16 solver (in the slice only if SM1 says so) | needed by the race analysis if R1 is B or C | `packages/tsnc/src/smt/` | D82, D93, D94, D95, for the race analysis only; D78's eval narrowing stays after the slice (SM1 A); proof (e2e): a program with a commuting pair that only the solver can prove (two increments of one counter from two tasks) compiles, runs as Node does, zero census; a query over budget gives the same `unknown` on every run | U7 | SM1, R1 |
 | U17 race analysis (place set by SM1) | every pair of concurrent activities in the self-host set (census.md's race table) | `packages/tsnc/src/hir-pass/races/` | D133: commutativity of concurrent activities or a compile error naming both activities and the object; proof (e2e): two async functions writing `x = 2` and `x = 3` must fail to compile with a diagnostic naming both functions and `x`; two tasks writing to separate objects, and `Promise.all` over independent fetch-like tasks, compile, run as Node does, zero census; tsnc's own source passes | U7, U13, U16 if R1 needs it | SM1, R1 to R6, EL1 |
 | U18 self-hosting | the whole self-host set | `harness/fixed-point/` (exists), CI | D13: stage 1 (Node-run tsnc builds tsnc, tsm, TypeScript and the dependencies), stage 2 and stage 3 byte-identical; the self-built compiler passes everything the Node-run one does; D133 holds on tsnc's own source (if SM1 puts it in the slice); proof: stage 2 and stage 3 byte-identical, every stage's own test suites and e2e tests pass, and every stage's executables exit with a zero census | U8 to U15, and U16, U17 per SM1 | SM1 |
 
@@ -175,6 +175,9 @@ The incremental tracer (D90, D112) once D110's combined colour state is written 
 | ST2 realms created at run time | test262 step 2 |
 | CS13 RegExp engine | U11 |
 | SM1 SMT in the slice | U16, U17, U18 |
+| MAC1 minimum macOS | U1h (macOS link) |
+| NIX1, NIX2 patched LLVM in the flake | U13 (frame-map fork) |
+| MERGE1 merging `ir` before H18/H19 | every unit (prerequisite) |
 | RT1 built-ins reached before they land | every unit's run-time behaviour |
 | MOD1 computed `require`/`import()` | U10 |
 | LC1 `liveCells()` under Node | U1i |
