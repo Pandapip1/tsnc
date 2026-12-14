@@ -165,6 +165,30 @@ Their result type is `value`, an RC type, so the balance rule needs each to be o
 
 Recommendation: **A**.
 
+### IG6. LModule has no table of static cells
+
+`staticCell { sym }` (5.3) names a cell in the image: a string literal, a static shape or a template object. `LModule` (21.1, and `lir.ts` at f3cd651) has no table that says what each symbol holds, so LLVM emission has nothing to emit for it. Facts that bind the answer: the header's `static` bit marks a cell as immortal and not counted by the census (3.2); `liveCells()` counts only non-static cells (19.6); `staticCell` results are borrows valid everywhere (10.3, 10.4); `retain`/`release` test the `static` bit and skip (13.2); static shapes keep mutable transition tables and IC back-pointers, both weak (6.2, D79).
+
+- **A. One typed table.** `LModule.staticCells: StaticCell[]`, indexed by a new `StaticCellId`; `staticCell` takes `cell: StaticCellId` instead of a symbol, and the symbol is derived at emission. `StaticCell = { k: "string"; s: StringId } | { k: "shape"; shape: ShapeId } | { k: "templateObject"; cooked: (StringId | null)[]; raw: StringId[] }`. Layout: the normal two-word header (rcword with only the `static` bit set, count 0, site id 0; shape word pointing at a static shape), then the kind's own fields. Static cells point only at other static cells, so they are never traced and never get heap counts; the barrier skips them by the `static` bit. Strings and template objects go in a read-only section, `linkonce_odr` keyed by content so equal literals fold across modules; shapes go in a writable section (their transition tables and back-pointer lists change at run time). Cost: a new id type and a change to the op in 5.3.
+- **B. The same table, keyed by symbol.** `staticCell` keeps `sym`, and `LModule.staticCells` maps each symbol to its contents. Cost: two names for one cell (symbol and contents), checked to agree; the symbol is a string inside the IR.
+- **C. No table; derive from existing tables.** String cells from `LModule.strings`, shapes from `LModule.shapes`, template objects from a new template-site table, with symbols made by a naming rule. Cost: `staticCell` still carries a symbol string that must match the rule, and the verifier cannot check it against a typed source.
+
+Recommendation: **A**. Mutable static objects (`ProtoRef.staticObject`, a prototype in the image) would point at heap cells once JS adds properties; they are left out until CS6 is answered (CS6 recommends building the realm at startup, which leaves no mutable static cells).
+
+### IG7. L15 rejects RC results from `select` and `intrinsic`
+
+L15 (5.7) lists the only producers of RC types; `select` is not listed, and `intrinsic` is covered only if "call results" includes it. Section 21.11 does not mention either. At f3cd651, `verifyLir.ts` takes the list literally (`RC_PRODUCERS` has neither `select` nor `intrinsic`), so both are L15 errors. But `balance.ts` at the same commit gives `select` an `alias` result (borrows both operands) and every `intrinsic` result `owned`. The verifier and the balance check disagree, and the doc settles neither.
+
+`select`:
+- **A. Allowed; the result is a borrow of both operands,** valid while both are owned or valid borrows; Perceus keeps both operands alive until the result's last use, and a consuming use gets a `retain`. Cost: a borrow with two sources in 10.3 and 10.4.
+- **B. Forbidden on RC types** (L4): lowering writes a branch with an owned block parameter instead, and LLVM turns it back into a `select` after retains and releases fold. Cost: more blocks in LIR.
+
+`intrinsic`:
+- **C. Never an RC result in LIR.** An intrinsic whose result is `js` or `ref` lowers, at HIR to LIR, to the LIR op or runtime call that produces it (`loadRaw` then `retain` for a reference held through a raw pointer, section 14.1; `callRuntimeNT`/`invoke` for runtime lowerings), so L15 stays exact and no op turns a raw word into a reference. Cost: such intrinsics need a `lop` or `runtime` lowering, never `llvm`.
+- **D. Allowed, with a declared convention:** `IntrinsicDef.result` gains `conv: "owned" | "borrowed"`, L15 lists `intrinsic`, and L15's "no op turns a `raw` or integer into a `ref` or `value`" gets an exception for intrinsics (only in intrinsic modules, L11). Cost: an exception to the rule that makes interior pointers impossible (D104).
+
+Recommendation: **B** and **C**. Both keep L15's list exact and need no new ownership kinds; the branch's `alias` and `owned` cases in `balance.ts` go away.
+
 ## Early errors
 
 ### EE1. tsnc's own early errors overlap TypeScript's diagnostics

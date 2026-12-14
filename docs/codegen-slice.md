@@ -42,7 +42,7 @@ Program: `console.log(1 + 2); console.log("a" + "b");` and a runtime written in 
 | U1b frontend to HIR₀ | `packages/tsnc/src/hir-build/` (scope analysis 7.1, lowering 7.2 for the U1 subset, hints 7.3) | D47, D49, D51, D52, D57 (only what U1 needs); constants, `binary`, `globalLoad`, `getProp`, `call`, functions, `if`/`while`/`for`, `let`/`const` as SSA, intrinsic imports (H13, 21.6) | CS1, IG4 |
 | U1c HIR₀ to LIR-pre | `packages/tsnc/src/lir-build/` (9.1, 9.3, 9.4, 9.5) | D48, D61 (direct and generic entries, `tailcc`), D97; generic ops become `invoke` of runtime functions | CS2, CS8 |
 | U1d Perceus | `packages/tsnc/src/ownership/` (10.3; borrow inference 10.2 per CS2) | D2, D3; balance check L13 runs after it | IG5, CS2 |
-| U1e LLVM emission | `packages/tsnc/src/llvm/` (13.1, 13.2 without coroutines, 13.3 landing pads, 13.4, 13.5 `tsnc_liveness`, 13.6) | D10, D38, D61, D63 (`ptr addrspace(1)`, non-integral), D97, D105, D108 | none beyond prerequisites |
+| U1e LLVM emission | `packages/tsnc/src/llvm/` (13.1, 13.2 without coroutines, 13.3 landing pads, 13.4, 13.5 `tsnc_liveness`, 13.6) | D10, D38, D61, D63 (`ptr addrspace(1)`, non-integral), D97, D105, D108 | IG6 |
 | U1f runtime core | `packages/runtime/` (new workspace): allocator and pages, header and rcword (3.2, D88 site ids), retain/release slow paths, count overflow side table (D109), free with release of children by trace layout, heap counts through the barrier's always-on half (19.3), shapes and transitions (6.1), flat strings (D12), the global object and `console.log` for numbers and strings | D4, D6, D12, D50, D88, D109 | CS6, CS7, CS8, CS9 |
 | U1g collector | `packages/runtime/src/collector/` and the compiler side of `tsnc_liveness` in `packages/tsnc/src/liveness/` | D4, D89, D110: one algorithm, two scopes. Cycle-collection scope over ORC's candidate buffer (trial deletion, collect-white rule 12.3); full trace as the 19.2 phase machine, run to completion at exit and by `liveCellsAfterCollection()`. D91 BDD tables and the allocation-site map (19.4). D92 intrinsics. Exit census (D4, D84) with a per-site report of survivors | CS3, CS5, CS10 |
 | U1h startup and linking | `packages/runtime/shim/` (C), `packages/tsnc/src/link/`, the code-generation step in `packages/tsnc/src/compile.ts` (replacing "code generation is not implemented") | D20, D39's order (initialise, run, final collection, census), libuv loop (event-loop decision); tsm `build`/`run` use it | CS4, CS6 |
@@ -160,4 +160,6 @@ Coroutines (D11, D29, D86, D111) after the LLVM fork lands; the incremental trac
 | IG3 H11 links | U8 |
 | IG4 BindingId scope | U1b |
 | IG5 box* ownership | U1d |
+| IG6 static cells | U1d, U1e |
+| IG7 RC results of `select` and `intrinsic` | U1c, U1d |
 | EE1 early-error overlap | test262 step 3 |
