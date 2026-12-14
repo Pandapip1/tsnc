@@ -6,15 +6,15 @@ What tsnc's self-host set uses (D115). The set is every file reached from the re
 
 | group | files |
 | --- | ---: |
-| compiler | 7 |
+| compiler | 19 |
 | intrinsics | 0 |
 | runtime | 0 |
 | tsm | 11 |
 | typescript | 1 |
 | npm dependencies | 135 |
-| harness | 95 |
+| harness | 96 |
 
-Coroutine features in the self-host set: generator function, async function, yield, await.
+Coroutine features in the self-host set: generator function, async function, yield, await, for await.
 
 ## Module graph
 
@@ -29,7 +29,7 @@ Node built-in modules imported by the self-host set:
 - inspector (1)
 - module (2)
 - os (8)
-- path (22)
+- path (24)
 - path/win32 (1)
 - perf_hooks (1)
 - process (1)
@@ -46,18 +46,19 @@ None.
 Dynamic `require`/`import` with a computed specifier. The graph cannot follow them; each may load any module:
 
 - require at node_modules/@npmcli/config/lib/index.js:292
-- require at node_modules/typescript/lib/typescript.js:8405
+- require at node_modules/typescript/lib/typescript.js:8406
 
 Specifiers that did not resolve:
 
-- source-map-support (require at node_modules/typescript/lib/typescript.js:8384)
+- source-map-support (require at node_modules/typescript/lib/typescript.js:8385)
 
 Calls that start code from a path (`new Worker`, `child_process.fork`, `spawn`, `exec`, `execFile` and their sync forms). The census lists them and does not follow them; each may run any file, so the code each one starts is an unknown part of the self-host set:
 
 - spawn at node_modules/@npmcli/promise-spawn/lib/index.js:43
-- spawn at packages/tsm/src/main.ts:143
+- spawn at packages/tsm/src/main.ts:150
+- spawn at packages/tsm/src/main.ts:177
 
-Harness graph (not in the self-host set): 95 files, 1 dynamic sites, 0 unresolved.
+Harness graph (not in the self-host set): 110 files, 2 dynamic sites, 1 unresolved.
 
 ## Write sites that concurrent activities could race on (D133)
 
@@ -65,13 +66,13 @@ An upper bound on the places that can write shared state, without points-to: eve
 
 | group | async functions | awaits | Promise combinators | write targets | write targets in async functions | call sites | implicit-call sites | upper bound |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| compiler | 0 | 0 | 0 | 98 | 0 | 142 | 282 | 522 |
+| compiler | 0 | 0 | 0 | 667 | 0 | 1458 | 2330 | 4455 |
 | intrinsics | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | runtime | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| tsm | 16 | 27 | 0 | 182 | 51 | 398 | 571 | 1151 |
-| typescript | 5 | 6 | 3 | 39421 | 13 | 75169 | 98046 | 212636 |
+| tsm | 22 | 40 | 0 | 231 | 71 | 489 | 711 | 1431 |
+| typescript | 5 | 6 | 3 | 39435 | 13 | 75205 | 98099 | 212739 |
 | npm dependencies | 51 | 73 | 1 | 7940 | 297 | 7362 | 17315 | 32617 |
-| harness | 17 | 34 | 1 | 2638 | 60 | 2588 | 6203 | 11429 |
+| harness | 26 | 57 | 4 | 2709 | 99 | 2743 | 6479 | 11931 |
 
 ## Built-ins by object (self-host set)
 
@@ -79,23 +80,23 @@ This is U12's list. Uses resolved by the type checker, grouped by object, with e
 
 | object | uses | members |
 | --- | ---: | --- |
-| Array | 3141 | [computed], at, concat, every, fill, filter, find, flat, flatMap, forEach, from, includes, indexOf, isArray, join, lastIndexOf, length, map, pop, prototype, push, reduce, reverse, shift, slice, some, sort, splice, unshift |
-| Map | 1699 | [computed], clear, delete, entries, forEach, get, has, keys, set, size, values |
+| Array | 3355 | [computed], at, concat, every, fill, filter, find, flat, flatMap, forEach, from, includes, indexOf, isArray, join, lastIndexOf, length, map, pop, prototype, push, reduce, reverse, shift, slice, some, sort, splice, unshift |
+| Map | 1707 | [computed], clear, delete, entries, forEach, get, has, keys, set, size, values |
 | Object | 1135 | [computed], assign, constructor, create, defineProperties, defineProperty, entries, freeze, fromEntries, getOwnPropertyDescriptor, getOwnPropertyNames, getPrototypeOf, hasOwn, hasOwnProperty, keys, prototype, setPrototypeOf, values |
-| String | 706 | charAt, charCodeAt, codePointAt, concat, endsWith, fromCharCode, fromCodePoint, includes, indexOf, lastIndexOf, length, localeCompare, match, normalize, padEnd, padStart, prototype, repeat, replace, replaceAll, slice, split, startsWith, substr, substring, toLowerCase, toString, toUpperCase, trim, trimEnd, trimLeft |
-| Set | 551 | add, clear, delete, forEach, has, keys, size, values |
-| Math | 412 | LOG10E, abs, ceil, floor, log, max, min, pow, random, round, sign |
-| RegExp | 260 | exec, index, lastIndex, source, test |
-| JSON | 208 | parse, stringify |
-| Error | 182 | message |
-| Number | 127 | MAX_SAFE_INTEGER, MAX_VALUE, NEGATIVE_INFINITY, POSITIVE_INFINITY, isFinite, isSafeInteger, parseInt, toFixed, toString |
+| String | 760 | charAt, charCodeAt, codePointAt, concat, endsWith, fromCharCode, fromCodePoint, includes, indexOf, isWellFormed, lastIndexOf, length, localeCompare, match, normalize, padEnd, padStart, prototype, repeat, replace, replaceAll, slice, split, startsWith, substr, substring, toLowerCase, toString, toUpperCase, trim, trimEnd, trimLeft |
+| Set | 597 | add, clear, delete, forEach, has, keys, size, values |
+| Math | 416 | LOG10E, abs, ceil, floor, log, max, min, pow, random, round, sign |
+| RegExp | 273 | exec, index, lastIndex, source, test |
+| JSON | 212 | parse, stringify |
+| Error | 185 | message |
+| Number | 131 | MAX_SAFE_INTEGER, MAX_VALUE, NEGATIVE_INFINITY, POSITIVE_INFINITY, isFinite, isSafeInteger, parseInt, toFixed, toString |
 | Symbol | 98 | asyncDispose, asyncIterator, dispose, for, iterator, toStringTag |
-| Boolean | 90 |  |
-| Promise | 73 | all, catch, reject, resolve, then |
+| Boolean | 91 |  |
+| Promise | 74 | all, catch, reject, resolve, then |
 | TypeError | 70 |  |
 | Date | 51 | getHours, getMilliseconds, getMinutes, getSeconds, getTime, now, parse, toISOString, toLocaleString, toLocaleTimeString |
 | Function | 47 | apply, bind, call, name, prototype, toString |
-| parseInt | 31 |  |
+| parseInt | 32 |  |
 | WeakMap | 27 | delete, get, set |
 | Infinity | 26 |  |
 | isNaN | 15 |  |
@@ -115,12 +116,16 @@ This is U12's list. Uses resolved by the type checker, grouped by object, with e
 | RangeError | 3 |  |
 | encodeURI | 3 |  |
 | value | 3 |  |
+| BigInt | 2 | toString |
 | Iterator | 2 | next |
 | Uint32Array | 2 |  |
 | pop | 2 |  |
 | IArguments | 1 | length |
 | URIError | 1 |  |
 | done | 1 |  |
+| find | 1 |  |
+| map | 1 |  |
+| some | 1 |  |
 
 ## Possible built-ins on untyped receivers (self-host set)
 
@@ -229,7 +234,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | enable | 12 | node:AsyncHook, node:ELDHistogram, node:MockTimers, node:SetKeepAliveOptions, node:Tracing |
 | enabled | 2 | node:DebugLogger, node:NotifyWhenWaitingForDisconnectParameterType, node:SetCustomObjectFormatterEnabledParameterType, node:SourceMapsSupport, node:Tracing |
 | encoding | 4 | node:CommonExecOptions, node:CreateReadStreamOptions, node:CreateWriteStreamOptions, node:ExecFileOptions, node:ExecFileOptionsWithBufferEncoding, node:ExecFileOptionsWithStringEncoding, node:ExecFileSyncOptionsWithBufferEncoding, node:ExecFileSyncOptionsWithStringEncoding, node:ExecOptions, node:ExecOptionsWithBufferEncoding, node:ExecOptionsWithStringEncoding, node:ExecSyncOptionsWithBufferEncoding, node:ExecSyncOptionsWithStringEncoding, node:HmacOptions, node:ObjectEncodingOptions, node:OpenDirOptions, node:PrivateKeyInput, node:PublicDecryptOptions, node:PublicKeyInput, node:ReadFileOptions, node:ReadFileOptionsWithBufferEncoding, node:ReadFileOptionsWithStringEncoding, node:ReadFileSyncOptions, node:ReadFileSyncOptionsWithBufferEncoding, node:ReadFileSyncOptionsWithStringEncoding, node:ReadableOptions, node:SpawnSyncOptions, node:SpawnSyncOptionsWithBufferEncoding, node:SpawnSyncOptionsWithStringEncoding, node:StreamOptions, node:TextConsumeOptions, node:TextConsumeSyncOptions, node:TextDecoderCommon, node:TextEncoderCommon, node:UserInfoOptions, node:UserInfoOptionsWithBufferEncoding, node:UserInfoOptionsWithStringEncoding, node:WatchOptions, node:WatchOptionsWithBufferEncoding, node:WatchOptionsWithStringEncoding |
-| end | 591 | node:BoundedChannelCollection, node:BoundedChannelSubscribers, node:CreateReadStreamOptions, node:GetPossibleBreakpointsParameterType, node:Http2ServerResponse, node:PerformanceMeasureOptions, node:PipeOptions, node:PipelineOptions, node:ReadStreamOptions, node:ReadableEventMap, node:Socket, node:StringDecoder, node:TracingChannelCollection, node:TracingChannelSubscribers, node:Utf8Stream, node:Writable, node:WritableStream, node:Writer |
+| end | 592 | node:BoundedChannelCollection, node:BoundedChannelSubscribers, node:CreateReadStreamOptions, node:GetPossibleBreakpointsParameterType, node:Http2ServerResponse, node:PerformanceMeasureOptions, node:PipeOptions, node:PipelineOptions, node:ReadStreamOptions, node:ReadableEventMap, node:Socket, node:StringDecoder, node:TracingChannelCollection, node:TracingChannelSubscribers, node:Utf8Stream, node:Writable, node:WritableStream, node:Writer |
 | endLine | 3 | node:ScriptFailedToParseEventDataType, node:ScriptParsedEventDataType |
 | endOffset | 3 | node:CoverageRange |
 | endsWith | 19 | String |
@@ -371,7 +376,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | only | 1 | node:RunOptions, node:TestOptions |
 | open | 1 | node:DatabaseSync, node:DatabaseSyncOptions, node:FSImplementation, node:ReadStreamEventMap, node:WriteStreamEventMap, node:ZipFile |
 | openSync | 2 | node:ZipFile |
-| operator | 113 | node:AssertionError, node:AssertionErrorOptions |
+| operator | 114 | node:AssertionError, node:AssertionErrorOptions |
 | options | 226 | node:Agent, node:ParseArgsConfig |
 | order | 2 | node:LookupOptions, node:NaptrRecord |
 | origin | 17 | node:AlternativeServiceOptions, node:ClientHttp2SessionEventMap, node:CreateContextOptions, node:ExecutionContextDescription, node:IncomingHttpHeaders, node:OutgoingHttpHeaders, node:ServerHttp2Session, node:URL |
@@ -379,7 +384,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | p | 1 | node:JsonWebKey, node:ScryptOptions |
 | padEnd | 1 | String |
 | padStart | 1 | String |
-| parent | 3564 | node:ClientSessionRequestOptions, node:Module, node:StackTrace |
+| parent | 3567 | node:ClientSessionRequestOptions, node:Module, node:StackTrace |
 | path | 276 | node:BuiltInModule, node:ClientRequest, node:ClientRequestArgs, node:ConnectionOptions, node:Dir, node:DisposableTempDir, node:DynamicLibrary, node:ErrnoException, node:IpcSocketConnectOpts, node:ListenOptions, node:Module, node:QuicSession, node:ReadStream, node:Url, node:WriteStream |
 | pathname | 5 | node:URL, node:URLPattern, node:URLPatternInit, node:URLPatternResult, node:Url, node:UrlObject |
 | paths | 18 | node:Module, node:RequireResolve, node:RequireResolveOptions |
@@ -400,7 +405,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | property | 1 | node:MockTracker |
 | prototype | 1 | AggregateError, Array, ArrayBuffer, AsyncDisposableStack, AsyncGeneratorFunction, BigInt, BigInt64Array, BigUint64Array, Boolean, DataView, Date, DateTimeFormat, DisposableStack, Error, EvalError, FinalizationRegistry, Float16Array, Float32Array, Float64Array, Function, GeneratorFunction, Int16Array, Int32Array, Int8Array, Map, Number, NumberFormat, Object, Promise, RangeError, ReferenceError, RegExp, Set, SharedArrayBuffer, String, SuppressedError, Symbol, SyntaxError, TypeError, URIError, Uint16Array, Uint32Array, Uint8Array, Uint8ClampedArray, WeakMap, WeakRef, WeakSet |
 | publish | 12 | node:Channel |
-| push | 522 | Array, node:Broadcast, node:ClientHttp2StreamEventMap, node:Readable |
+| push | 523 | Array, node:Broadcast, node:ClientHttp2StreamEventMap, node:Readable |
 | q | 1 | node:JsonWebKey |
 | question | 1 | node:Interface |
 | r | 1 | node:RsaOtherPrimesInfo, node:ScryptOptions |
@@ -474,7 +479,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | sub | 9 | Atomics, String |
 | subarray | 2 | BigInt64Array, BigUint64Array, Float16Array, Float32Array, Float64Array, Int16Array, Int32Array, Int8Array, Uint16Array, Uint32Array, Uint8Array, Uint8ClampedArray, node:Buffer |
 | substr | 35 | String |
-| substring | 148 | String |
+| substring | 150 | String |
 | subtype | 1 | node:MIMEType, node:ObjectPreview, node:PropertyPreview, node:RemoteObject |
 | success | 1 | node:LoadNetworkResourcePageResult, node:TestSummary |
 | symbol | 751 | NumberFormatOptionsCurrencyDisplayRegistry, WeakKeyTypes, node:PropertyDescriptor |
@@ -486,7 +491,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | tags | 47 | node:TestComplete, node:TestContext, node:TestDequeue, node:TestEnqueue, node:TestFail, node:TestOptions, node:TestPass, node:TestStart |
 | target | 273 | node:BackupOptions, node:Event, node:MockFunctionCall |
 | test | 28 | RegExp, node:TestContext, node:URLPattern |
-| text | 721 | node:Blob, node:ConsoleMessage, node:ExceptionDetails |
+| text | 723 | node:Blob, node:ConsoleMessage, node:ExceptionDetails |
 | then | 5 | Promise, PromiseLike |
 | time | 3 | node:Console, node:InspectorConsole |
 | timeOrigin | 1 | node:Performance |
@@ -537,35 +542,36 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 
 | Language features | compiler | intrinsics | runtime | tsm | typescript | npm dependencies | harness |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| async function |  |  |  | 16 | 5 | 51 | 17 |
-| await |  |  |  | 27 | 6 | 73 | 34 |
+| async function |  |  |  | 22 | 5 | 51 | 26 |
+| await |  |  |  | 40 | 6 | 73 | 57 |
 | class |  |  |  | 1 | 38 | 43 | 9 |
 | class field |  |  |  | 2 |  | 477 |  |
 | class with extends |  |  |  |  | 10 | 22 | 10 |
 | computed property name |  |  |  |  | 488 | 51 | 2 |
 | debugger |  |  |  |  | 1 |  |  |
-| default parameter |  |  |  |  | 374 | 225 | 19 |
+| default parameter | 1 |  |  |  | 374 | 225 | 19 |
 | destructuring assignment |  |  |  |  | 22 | 3 |  |
-| destructuring binding | 6 |  |  | 12 | 947 | 354 | 127 |
+| destructuring binding | 24 |  |  | 16 | 947 | 354 | 128 |
 | dynamic import |  |  |  |  |  |  | 1 |
 | exponent |  |  |  |  | 2 | 11 |  |
+| for await |  |  |  | 1 |  |  |  |
 | generator function |  |  |  |  | 13 | 19 | 35 |
 | getter |  |  |  |  | 89 | 80 | 3 |
-| import.meta |  |  |  | 2 |  |  | 5 |
+| import.meta |  |  |  | 2 |  |  | 9 |
 | label |  |  |  |  | 15 | 13 | 4 |
 | logical assignment |  |  |  |  |  | 40 |  |
-| nullish coalescing | 15 |  |  | 7 | 568 | 52 | 69 |
-| optional chain | 1 |  |  | 9 |  | 228 | 80 |
+| nullish coalescing | 45 |  |  | 8 | 568 | 52 | 71 |
+| optional chain | 15 |  |  | 10 |  | 228 | 81 |
 | private name |  |  |  | 8 |  | 2183 |  |
-| regexp literal | 1 |  |  |  | 132 | 297 | 77 |
+| regexp literal | 10 |  |  | 1 | 132 | 297 | 77 |
 | require call |  |  |  |  | 9 | 304 | 232 |
 | rest parameter |  |  |  |  | 82 | 28 | 1 |
 | setter |  |  |  |  | 3 | 8 |  |
-| spread | 20 |  |  | 12 | 614 | 257 | 43 |
+| spread | 202 |  |  | 17 | 614 | 257 | 55 |
 | super |  |  |  |  | 19 | 36 | 13 |
 | tagged template |  |  |  |  | 2 |  |  |
-| template literal | 19 |  |  | 42 | 739 | 646 | 188 |
-| top-level await |  |  |  | 1 |  |  | 9 |
+| template literal | 76 |  |  | 48 | 739 | 646 | 204 |
+| top-level await |  |  |  | 1 |  |  | 12 |
 | yield |  |  |  |  | 14 | 20 | 17 |
 | yield* |  |  |  |  | 2 |  | 110 |
 
@@ -576,38 +582,39 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | Array | 1 |  |  | 4 | 39 | 93 | 31 |
 | Array.at |  |  |  |  | 1 |  | 1 |
 | Array.concat |  |  |  |  | 8 | 15 | 5 |
-| Array.every |  |  |  | 5 | 1 | 7 | 3 |
+| Array.every | 6 |  |  | 5 | 1 | 7 | 3 |
 | Array.fill |  |  |  |  |  | 17 |  |
-| Array.filter | 1 |  |  |  | 29 | 27 | 14 |
-| Array.find | 3 |  |  | 4 | 1 |  | 6 |
-| Array.findIndex |  |  |  |  |  |  | 2 |
-| Array.flat |  |  |  |  |  | 1 |  |
-| Array.flatMap | 2 |  |  |  |  | 1 | 11 |
+| Array.filter | 36 |  |  | 2 | 29 | 27 | 25 |
+| Array.find | 7 |  |  | 4 | 1 |  | 6 |
+| Array.findIndex |  |  |  |  |  |  | 3 |
+| Array.flat |  |  |  |  |  | 1 | 1 |
+| Array.flatMap | 60 |  |  |  |  | 1 | 19 |
 | Array.forEach |  |  |  |  | 36 | 24 | 8 |
 | Array.from | 1 |  |  |  | 1 | 10 | 6 |
-| Array.includes | 1 |  |  | 1 | 15 | 24 | 13 |
+| Array.includes | 7 |  |  | 1 | 15 | 24 | 14 |
 | Array.indexOf |  |  |  |  | 13 | 6 | 2 |
 | Array.isArray |  |  |  | 4 | 9 | 45 | 22 |
-| Array.join | 4 |  |  | 5 | 52 | 53 | 18 |
+| Array.join | 6 |  |  | 5 | 52 | 53 | 19 |
 | Array.lastIndexOf |  |  |  |  | 5 |  |  |
-| Array.length | 5 |  |  | 4 | 389 | 176 | 75 |
-| Array.map | 8 |  |  | 4 | 57 | 65 | 30 |
+| Array.length | 16 |  |  | 8 | 389 | 176 | 91 |
+| Array.map | 58 |  |  | 6 | 57 | 65 | 45 |
 | Array.pop |  |  |  |  | 38 | 20 | 1 |
 | Array.prototype |  |  |  |  | 2 |  | 1 |
-| Array.push |  |  |  | 4 | 1181 | 204 | 73 |
-| Array.reduce |  |  |  | 1 |  | 6 | 4 |
+| Array.push | 3 |  |  | 6 | 1181 | 204 | 73 |
+| Array.reduce | 3 |  |  | 1 |  | 6 | 5 |
 | Array.reverse |  |  |  |  | 1 |  | 1 |
 | Array.shift |  |  |  |  | 5 | 15 |  |
-| Array.slice | 1 |  |  | 1 | 21 | 6 | 12 |
-| Array.some |  |  |  | 2 | 8 | 7 | 2 |
-| Array.sort |  |  |  |  | 20 | 7 | 8 |
+| Array.slice | 6 |  |  | 1 | 21 | 6 | 13 |
+| Array.some | 19 |  |  | 2 | 8 | 7 | 2 |
+| Array.sort | 1 |  |  | 1 | 20 | 7 | 13 |
 | Array.splice |  |  |  |  | 6 | 9 | 6 |
 | Array.unshift |  |  |  |  | 29 | 9 | 5 |
 | ArrayBuffer |  |  |  |  |  | 2 |  |
 | ArrayBuffer.isView |  |  |  |  |  | 1 |  |
 | Array[computed] |  |  |  |  | 110 | 151 |  |
-| BigInt |  |  |  |  |  |  | 8 |
-| Boolean |  |  |  | 1 |  | 89 | 1 |
+| BigInt | 1 |  |  |  |  |  | 8 |
+| BigInt.toString | 1 |  |  |  |  |  |  |
+| Boolean |  |  |  | 2 |  | 89 | 1 |
 | Date |  |  |  |  | 7 | 23 | 3 |
 | Date.UTC |  |  |  |  |  |  | 1 |
 | Date.getHours |  |  |  |  | 1 |  |  |
@@ -620,8 +627,8 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | Date.toISOString |  |  |  |  | 1 |  |  |
 | Date.toLocaleString |  |  |  |  |  | 1 |  |
 | Date.toLocaleTimeString |  |  |  |  | 1 |  |  |
-| Error | 1 |  |  | 3 | 32 | 142 | 42 |
-| Error.message | 1 |  |  | 2 | 1 |  | 6 |
+| Error | 2 |  |  | 4 | 32 | 142 | 43 |
+| Error.message | 2 |  |  | 2 | 1 |  | 6 |
 | Error.stack |  |  |  |  |  |  | 1 |
 | Float64Array |  |  |  |  |  | 6 |  |
 | Function |  |  |  |  | 1 |  |  |
@@ -638,35 +645,35 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | Intl.Collator.compare |  |  |  |  | 2 |  |  |
 | Intl.CollatorConstructor.supportedLocalesOf |  |  |  |  | 1 |  |  |
 | Iterator.next |  |  |  |  | 1 | 1 |  |
-| JSON | 6 |  |  | 15 | 59 | 24 | 34 |
-| JSON.parse |  |  |  |  | 7 | 5 | 3 |
-| JSON.stringify | 6 |  |  | 15 | 52 | 19 | 31 |
-| Map |  |  |  | 2 | 492 | 59 | 20 |
+| JSON | 9 |  |  | 14 | 59 | 24 | 35 |
+| JSON.parse | 1 |  |  |  | 7 | 5 | 3 |
+| JSON.stringify | 8 |  |  | 14 | 52 | 19 | 32 |
+| Map | 3 |  |  | 2 | 492 | 59 | 22 |
 | Map.clear |  |  |  |  | 35 | 8 |  |
 | Map.delete |  |  |  |  | 70 | 8 | 1 |
 | Map.entries |  |  |  | 1 | 11 | 2 |  |
 | Map.forEach |  |  |  |  | 72 |  |  |
-| Map.get |  |  |  |  | 273 | 81 | 13 |
-| Map.has |  |  |  |  | 96 | 4 | 5 |
+| Map.get | 5 |  |  |  | 273 | 81 | 15 |
+| Map.has |  |  |  |  | 96 | 4 | 6 |
 | Map.keys |  |  |  |  | 14 | 3 | 5 |
 | Map.set |  |  |  | 2 | 321 | 45 | 6 |
 | Map.size |  |  |  | 1 | 35 | 23 |  |
-| Map.values |  |  |  | 1 | 28 | 11 | 2 |
+| Map.values |  |  |  | 1 | 28 | 11 | 3 |
 | Map[computed] |  |  |  |  | 1 |  |  |
-| Math | 3 |  |  |  | 108 | 95 | 14 |
+| Math | 4 |  |  | 1 | 108 | 95 | 14 |
 | Math.LOG10E |  |  |  |  | 2 |  |  |
 | Math.abs |  |  |  |  | 5 | 6 | 1 |
 | Math.ceil |  |  |  |  | 3 |  | 1 |
 | Math.floor |  |  |  |  | 10 | 5 |  |
 | Math.log |  |  |  |  | 2 |  |  |
-| Math.max | 3 |  |  |  | 35 | 38 | 7 |
+| Math.max | 4 |  |  | 1 | 35 | 38 | 7 |
 | Math.min |  |  |  |  | 49 | 20 | 4 |
 | Math.pow |  |  |  |  |  | 7 |  |
 | Math.random |  |  |  |  |  | 18 |  |
 | Math.round |  |  |  |  | 1 | 1 | 1 |
 | Math.sign |  |  |  |  | 1 |  |  |
 | NaN |  |  |  |  |  |  | 3 |
-| Number |  |  |  |  | 16 | 52 | 28 |
+| Number | 2 |  |  |  | 16 | 52 | 28 |
 | Number.MAX_SAFE_INTEGER |  |  |  |  | 1 | 3 |  |
 | Number.MAX_VALUE |  |  |  |  | 5 |  |  |
 | Number.NEGATIVE_INFINITY |  |  |  |  | 2 |  | 2 |
@@ -674,10 +681,10 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | Number.isFinite |  |  |  |  |  | 4 |  |
 | Number.isInteger |  |  |  |  |  |  | 8 |
 | Number.isSafeInteger |  |  |  |  |  | 12 |  |
-| Number.parseInt |  |  |  |  | 2 |  |  |
+| Number.parseInt | 1 |  |  |  | 2 |  |  |
 | Number.toExponential |  |  |  |  |  |  | 2 |
 | Number.toFixed |  |  |  |  | 3 | 12 |  |
-| Number.toString |  |  |  |  | 13 |  |  |
+| Number.toString |  |  |  |  | 14 |  |  |
 | Object |  |  |  | 16 | 125 | 200 | 84 |
 | Object.assign |  |  |  |  | 1 | 41 | 36 |
 | Object.constructor |  |  |  |  |  | 7 | 1 |
@@ -699,11 +706,11 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | Object.setPrototypeOf |  |  |  |  | 5 |  |  |
 | Object.values |  |  |  | 2 |  | 2 |  |
 | Object[computed] |  |  |  | 6 | 96 | 332 | 6 |
-| Promise |  |  |  | 2 | 5 | 21 | 2 |
-| Promise.all |  |  |  |  | 3 | 1 | 1 |
+| Promise |  |  |  | 3 | 5 | 21 | 8 |
+| Promise.all |  |  |  |  | 3 | 1 | 4 |
 | Promise.catch |  |  |  |  |  | 5 | 1 |
 | Promise.reject |  |  |  |  | 1 | 2 |  |
-| Promise.resolve |  |  |  | 1 |  | 2 |  |
+| Promise.resolve |  |  |  | 1 |  | 2 | 3 |
 | Promise.then |  |  |  |  |  | 30 |  |
 | PropertyDescriptor.configurable |  |  |  |  |  | 2 |  |
 | PropertyDescriptor.writable |  |  |  |  |  | 2 |  |
@@ -711,52 +718,53 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | ReferenceError |  |  |  |  |  |  | 4 |
 | Reflect |  |  |  | 2 |  |  |  |
 | Reflect.get |  |  |  | 2 |  |  |  |
-| RegExp |  |  |  |  | 13 | 40 | 4 |
-| RegExp.exec |  |  |  |  | 24 | 5 | 4 |
+| RegExp | 1 |  |  |  | 13 | 40 | 4 |
+| RegExp.exec | 1 |  |  |  | 24 | 5 | 4 |
 | RegExp.index |  |  |  |  | 5 | 1 |  |
 | RegExp.lastIndex |  |  |  |  | 1 |  | 3 |
 | RegExp.source |  |  |  |  | 5 | 1 |  |
-| RegExp.test |  |  |  |  | 56 | 109 | 18 |
-| Set |  |  |  |  | 223 | 44 | 17 |
-| Set.add |  |  |  |  | 85 | 21 | 5 |
+| RegExp.test | 11 |  |  |  | 56 | 109 | 18 |
+| Set | 23 |  |  |  | 223 | 44 | 20 |
+| Set.add | 3 |  |  |  | 85 | 21 | 5 |
 | Set.clear |  |  |  |  | 5 |  |  |
 | Set.delete |  |  |  |  | 7 |  | 2 |
 | Set.forEach |  |  |  |  | 10 |  |  |
-| Set.has |  |  |  |  | 92 | 37 | 13 |
+| Set.has | 19 |  |  |  | 92 | 37 | 14 |
 | Set.keys |  |  |  |  | 2 |  |  |
-| Set.size |  |  |  |  | 18 | 4 |  |
+| Set.size | 1 |  |  |  | 18 | 4 |  |
 | Set.values |  |  |  |  | 3 |  |  |
-| String | 1 |  |  | 1 | 57 | 116 | 27 |
+| String | 3 |  |  | 1 | 59 | 116 | 27 |
 | String.charAt |  |  |  |  | 5 | 1 |  |
 | String.charCodeAt |  |  |  |  | 8 | 2 | 1 |
 | String.codePointAt |  |  |  |  |  | 3 |  |
 | String.concat |  |  |  |  | 1 |  |  |
-| String.endsWith |  |  |  |  | 1 | 6 | 3 |
-| String.fromCharCode |  |  |  |  | 44 | 9 | 1 |
+| String.endsWith |  |  |  | 1 | 1 | 6 | 6 |
+| String.fromCharCode |  |  |  |  | 46 | 9 | 1 |
 | String.fromCodePoint |  |  |  |  | 3 | 9 | 1 |
-| String.includes |  |  |  |  | 2 | 22 | 5 |
-| String.indexOf | 1 |  |  |  | 6 | 3 | 20 |
-| String.lastIndexOf |  |  |  |  | 1 | 1 |  |
-| String.length | 2 |  |  |  | 102 | 70 | 31 |
-| String.localeCompare |  |  |  |  |  | 2 |  |
+| String.includes | 6 |  |  | 1 | 2 | 22 | 5 |
+| String.indexOf | 2 |  |  |  | 6 | 3 | 20 |
+| String.isWellFormed | 1 |  |  |  |  |  |  |
+| String.lastIndexOf | 4 |  |  | 4 | 1 | 1 |  |
+| String.length | 6 |  |  |  | 102 | 70 | 31 |
+| String.localeCompare |  |  |  |  |  | 2 | 2 |
 | String.match |  |  |  |  | 2 | 8 |  |
 | String.matchAll |  |  |  |  |  |  | 1 |
 | String.normalize |  |  |  |  |  | 3 |  |
 | String.padEnd |  |  |  |  | 2 | 2 |  |
-| String.padStart |  |  |  |  | 14 | 6 | 1 |
+| String.padStart |  |  |  |  | 15 | 6 | 1 |
 | String.prototype |  |  |  |  | 1 |  |  |
 | String.repeat | 3 |  |  |  | 2 | 9 | 6 |
-| String.replace | 1 |  |  |  | 5 | 23 | 8 |
+| String.replace | 1 |  |  | 1 | 5 | 23 | 8 |
 | String.replaceAll |  |  |  | 1 |  |  | 1 |
-| String.slice | 7 |  |  |  | 6 | 23 | 10 |
-| String.split | 1 |  |  | 1 | 5 | 16 | 7 |
-| String.startsWith |  |  |  | 3 | 1 | 17 | 8 |
+| String.slice | 21 |  |  | 4 | 6 | 23 | 10 |
+| String.split | 2 |  |  | 2 | 5 | 16 | 8 |
+| String.startsWith | 4 |  |  | 2 | 1 | 17 | 10 |
 | String.substr |  |  |  |  | 1 | 2 | 10 |
 | String.substring |  |  |  |  | 2 |  | 10 |
-| String.toLowerCase |  |  |  |  | 9 | 17 |  |
+| String.toLowerCase | 1 |  |  |  | 9 | 17 |  |
 | String.toString |  |  |  |  | 1 |  |  |
 | String.toUpperCase |  |  |  |  | 3 | 1 | 1 |
-| String.trim |  |  |  |  | 2 | 23 |  |
+| String.trim |  |  |  |  | 2 | 23 | 1 |
 | String.trimEnd |  |  |  |  | 3 |  | 2 |
 | String.trimLeft |  |  |  |  |  | 1 |  |
 | String.trimStart |  |  |  |  |  |  | 1 |
@@ -788,13 +796,16 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | done |  |  |  |  | 1 |  |  |
 | encodeURI |  |  |  |  | 3 |  |  |
 | encodeURIComponent |  |  |  |  |  | 8 |  |
+| find | 1 |  |  |  |  |  |  |
 | isFinite |  |  |  |  | 5 | 2 | 4 |
 | isNaN |  |  |  |  | 2 | 13 | 2 |
 | length |  |  |  |  |  | 6 |  |
+| map | 1 |  |  |  |  |  |  |
 | parseFloat |  |  |  |  |  |  | 5 |
-| parseInt |  |  |  |  | 22 | 9 | 4 |
+| parseInt |  |  |  |  | 23 | 9 | 4 |
 | pop |  |  |  |  |  | 2 |  |
 | push |  |  |  |  |  | 4 |  |
+| some | 1 |  |  |  |  |  |  |
 | value |  |  |  |  | 2 | 1 |  |
 | valueOf |  |  |  |  |  |  | 1 |
 
@@ -808,17 +819,21 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | "inspector" |  |  |  |  | 4 |  |  |
 | "node:child_process".ChildProcess.kill |  |  |  |  |  |  | 1 |
 | "node:child_process".ChildProcessByStdio.stderr |  |  |  |  |  |  | 1 |
-| "node:child_process".ChildProcessByStdio.stdout |  |  |  |  |  |  | 1 |
+| "node:child_process".ChildProcessByStdio.stdout |  |  |  | 1 |  |  | 1 |
 | "node:child_process".ChildProcessWithoutNullStreams.stderr |  |  |  |  |  | 3 |  |
 | "node:child_process".ChildProcessWithoutNullStreams.stdin |  |  |  |  |  | 1 |  |
 | "node:child_process".ChildProcessWithoutNullStreams.stdout |  |  |  |  |  | 3 |  |
-| "node:child_process".spawn |  |  |  | 2 |  | 3 | 2 |
+| "node:child_process".spawn |  |  |  | 3 |  | 3 | 2 |
+| "node:crypto".Hash.digest |  |  |  |  |  |  | 1 |
+| "node:crypto".Hash.update |  |  |  |  |  |  | 2 |
+| "node:crypto".createHash |  |  |  |  |  |  | 2 |
 | "node:diagnostics_channel" |  |  |  |  |  | 6 |  |
 | "node:diagnostics_channel".channel |  |  |  |  |  | 2 |  |
 | "node:diagnostics_channel".tracingChannel |  |  |  |  |  | 2 |  |
 | "node:fs" |  |  |  |  |  | 9 |  |
+| "node:fs".Dirent.isDirectory |  |  |  |  |  |  | 1 |
 | "node:fs".Dirent.isSymbolicLink |  |  |  |  | 1 |  |  |
-| "node:fs".Dirent.name |  |  |  |  | 1 |  | 6 |
+| "node:fs".Dirent.name |  |  |  |  | 1 |  | 8 |
 | "node:fs".StatsBase.isDirectory |  |  |  |  | 2 | 2 | 2 |
 | "node:fs".StatsBase.isFile |  |  |  |  | 2 | 1 |  |
 | "node:fs".StatsBase.mtime |  |  |  |  | 1 |  |  |
@@ -847,21 +862,22 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | "node:fs".writeFileSync |  |  |  |  | 1 |  | 11 |
 | "node:fs".writeSync |  |  |  |  | 1 |  | 2 |
 | "node:fs/promises" |  |  |  |  |  | 17 |  |
-| "node:fs/promises".access |  |  |  |  |  | 2 |  |
+| "node:fs/promises".access |  |  |  | 2 |  | 2 |  |
 | "node:fs/promises".chmod |  |  |  |  |  | 3 |  |
+| "node:fs/promises".glob |  |  |  | 2 |  |  |  |
 | "node:fs/promises".lstat |  |  |  |  |  | 1 |  |
 | "node:fs/promises".mkdir |  |  |  | 3 |  | 5 |  |
-| "node:fs/promises".readFile |  |  |  | 3 |  | 14 |  |
-| "node:fs/promises".readdir |  |  |  |  |  | 1 |  |
+| "node:fs/promises".readFile |  |  |  | 3 |  | 14 | 7 |
+| "node:fs/promises".readdir |  |  |  |  |  | 1 | 3 |
 | "node:fs/promises".readlink |  |  |  |  |  | 1 |  |
 | "node:fs/promises".realpath |  |  |  |  |  | 1 |  |
 | "node:fs/promises".stat |  |  |  |  |  | 10 |  |
 | "node:fs/promises".unlink |  |  |  |  |  | 3 |  |
-| "node:fs/promises".writeFile |  |  |  | 2 |  | 6 |  |
+| "node:fs/promises".writeFile |  |  |  | 2 |  | 6 | 2 |
 | "node:inspector".Session |  |  |  |  | 2 |  |  |
 | "node:inspector".Session.connect |  |  |  |  | 1 |  |  |
 | "node:inspector".Session.post |  |  |  |  | 2 |  |  |
-| "node:net".Socket.write | 3 |  |  | 2 | 2 |  | 17 |
+| "node:net".Socket.write | 5 |  |  | 2 | 2 |  | 22 |
 | "node:os" |  |  |  |  |  | 6 |  |
 | "node:os".EOL |  |  |  |  | 1 |  |  |
 | "node:os".NetworkInterfaceBase.address |  |  |  |  |  | 1 |  |
@@ -869,7 +885,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | "node:os".networkInterfaces |  |  |  |  |  | 3 |  |
 | "node:os".platform |  |  |  |  | 1 |  |  |
 | "node:os".release |  |  |  |  |  | 2 |  |
-| "node:os".tmpdir |  |  |  |  |  |  | 6 |
+| "node:os".tmpdir |  |  |  |  |  |  | 8 |
 | "node:perf_hooks".Performance.clearMarks |  |  |  |  | 1 |  |  |
 | "node:perf_hooks".Performance.clearMeasures |  |  |  |  | 1 |  |  |
 | "node:perf_hooks".Performance.mark |  |  |  |  | 1 |  |  |
@@ -899,7 +915,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | "node:url".parse |  |  |  |  |  | 3 |  |
 | "node:url".pathToFileURL |  |  |  |  |  |  | 4 |
 | "node:util".TextEncoder.encode | 1 |  |  |  |  |  |  |
-| "node:util".parseArgs | 3 |  |  |  |  |  | 10 |
+| "node:util".parseArgs | 3 |  |  |  |  |  | 12 |
 | "node:vm" |  |  |  |  |  |  | 14 |
 | "node:vm".Module.evaluate |  |  |  |  |  |  | 2 |
 | "node:vm".Module.identifier |  |  |  |  |  |  | 2 |
@@ -924,22 +940,22 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | ErrorConstructor.captureStackTrace |  |  |  |  | 2 | 1 |  |
 | ErrorConstructor.stackTraceLimit |  |  |  |  | 2 |  |  |
 | EventEmitter |  |  |  |  |  | 8 |  |
-| EventEmitter.InternalEventEmitter.on |  |  |  | 2 |  | 2 | 2 |
+| EventEmitter.InternalEventEmitter.on |  |  |  | 4 |  | 2 | 2 |
 | Module |  |  |  |  |  | 2 |  |
 | Module.LoadFnOutput.format |  |  |  |  |  |  | 1 |
 | Module.builtinModules |  |  |  |  |  | 1 | 2 |
-| Module.createRequire |  |  |  | 2 |  |  | 2 |
+| Module.createRequire |  |  |  | 2 |  |  | 4 |
 | Module.registerHooks |  |  |  |  |  |  | 2 |
 | Module.stripTypeScriptTypes |  |  |  |  |  |  | 2 |
 | Stream |  |  |  |  |  | 4 |  |
 | Stream.Readable |  |  |  |  |  | 3 |  |
 | Stream.Readable.from |  |  |  |  |  | 1 |  |
-| Stream.Readable.on |  |  |  |  |  | 4 | 2 |
+| Stream.Readable.on |  |  |  | 1 |  | 4 | 2 |
 | Stream.Writable |  |  |  |  |  | 3 |  |
 | URL.canParse |  |  |  |  |  | 3 |  |
 | URL.parse |  |  |  |  |  | 1 |  |
 | __type.positionals | 1 |  |  |  |  |  | 4 |
-| __type.values | 1 |  |  |  |  |  | 5 |
+| __type.values | 1 |  |  |  |  |  | 6 |
 | console.Console.dir |  |  |  |  |  |  | 1 |
 | console.Console.error |  |  |  |  | 1 | 3 |  |
 | console.Console.log |  |  |  |  | 3 |  | 2 |
@@ -948,16 +964,16 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | gc |  |  |  |  | 2 |  |  |
 | global |  |  |  |  | 2 |  |  |
 | global.AbortController |  |  |  |  |  | 4 |  |
-| global.Buffer |  |  |  |  | 2 | 15 | 12 |
+| global.Buffer |  |  |  | 1 | 2 | 15 | 12 |
 | global.Buffer.equals |  |  |  |  |  |  | 1 |
-| global.Buffer.toString |  |  |  |  | 6 | 4 | 5 |
+| global.Buffer.toString |  |  |  | 1 | 6 | 4 | 5 |
 | global.BufferConstructor.alloc |  |  |  |  |  |  | 1 |
-| global.BufferConstructor.concat |  |  |  |  |  | 4 | 4 |
+| global.BufferConstructor.concat |  |  |  | 1 |  | 4 | 4 |
 | global.BufferConstructor.from |  |  |  |  | 2 | 7 | 4 |
 | global.BufferConstructor.isBuffer |  |  |  |  |  | 4 |  |
-| global.ImportMeta.dirname |  |  |  | 2 |  |  | 1 |
+| global.ImportMeta.dirname |  |  |  | 2 |  |  | 4 |
 | global.ImportMeta.filename |  |  |  |  |  |  | 1 |
-| global.ImportMeta.url |  |  |  |  |  |  | 6 |
+| global.ImportMeta.url |  |  |  |  |  |  | 7 |
 | global.NodeJS.EventEmitter.emit |  |  |  |  |  | 14 |  |
 | global.NodeJS.EventEmitter.listeners |  |  |  |  |  | 2 |  |
 | global.NodeJS.EventEmitter.off |  |  |  |  |  | 1 |  |
@@ -973,9 +989,9 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | global.NodeJS.Process.emitWarning |  |  |  |  |  |  | 2 |
 | global.NodeJS.Process.env |  |  |  |  | 6 | 40 | 4 |
 | global.NodeJS.Process.execArgv |  |  |  |  | 3 |  | 1 |
-| global.NodeJS.Process.execPath |  |  |  | 1 |  | 1 | 5 |
+| global.NodeJS.Process.execPath |  |  |  | 2 |  | 1 | 5 |
 | global.NodeJS.Process.exit |  |  |  |  | 1 |  | 3 |
-| global.NodeJS.Process.exitCode | 2 |  |  | 1 |  |  | 6 |
+| global.NodeJS.Process.exitCode | 3 |  |  | 1 |  |  | 8 |
 | global.NodeJS.Process.getgid |  |  |  |  |  | 1 |  |
 | global.NodeJS.Process.getgroups |  |  |  |  |  | 1 |  |
 | global.NodeJS.Process.getuid |  |  |  |  |  | 1 |  |
@@ -984,13 +1000,13 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | global.NodeJS.Process.nextTick |  |  |  |  | 1 | 2 |  |
 | global.NodeJS.Process.on |  |  |  |  |  |  | 2 |
 | global.NodeJS.Process.pid |  |  |  | 1 | 3 |  |  |
-| global.NodeJS.Process.platform |  |  |  |  | 4 | 24 |  |
+| global.NodeJS.Process.platform | 2 |  |  |  | 4 | 24 |  |
 | global.NodeJS.Process.report |  |  |  |  |  | 4 |  |
-| global.NodeJS.Process.stderr | 2 |  |  | 1 |  | 3 | 4 |
-| global.NodeJS.Process.stdout | 1 |  |  | 1 | 5 | 4 | 13 |
+| global.NodeJS.Process.stderr | 3 |  |  | 1 |  | 3 | 7 |
+| global.NodeJS.Process.stdout | 2 |  |  | 1 | 5 | 4 | 15 |
 | global.NodeJS.Process.version |  |  |  |  |  | 3 |  |
 | global.NodeJS.ProcessReport.getReport |  |  |  |  |  | 1 |  |
-| global.NodeJS.Require.resolve |  |  |  | 1 |  | 1 |  |
+| global.NodeJS.Require.resolve |  |  |  | 1 |  | 1 | 1 |
 | global.NodeJS.Timeout.unref |  |  |  |  |  | 10 |  |
 | global.TextEncoder | 1 |  |  |  |  |  |  |
 | global.URL |  |  |  |  |  | 5 | 5 |
@@ -1009,18 +1025,19 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | isFile |  |  |  |  | 1 |  |  |
 | once |  |  |  |  |  | 1 |  |
 | path |  |  |  |  | 7 | 61 |  |
+| path.ParsedPath.name | 1 |  |  |  |  |  |  |
 | path.ParsedPath.root |  |  |  |  |  | 2 |  |
-| path.basename |  |  |  |  |  | 13 |  |
+| path.basename |  |  |  |  |  | 13 | 2 |
 | path.delimiter |  |  |  |  |  | 5 |  |
-| path.dirname | 3 |  |  | 5 | 3 | 14 | 20 |
+| path.dirname | 3 |  |  | 5 | 3 | 14 | 22 |
 | path.extname |  |  |  |  |  | 1 |  |
 | path.isAbsolute |  |  |  |  |  | 1 |  |
-| path.join |  |  |  | 6 | 2 | 27 | 35 |
-| path.parse |  |  |  |  |  | 2 |  |
-| path.relative |  |  |  | 6 |  | 2 | 4 |
-| path.resolve | 2 |  |  | 5 | 1 | 31 | 21 |
+| path.join |  |  |  | 10 | 2 | 27 | 47 |
+| path.parse | 2 |  |  |  |  | 2 |  |
+| path.relative |  |  |  | 6 |  | 2 | 7 |
+| path.resolve | 2 |  |  | 5 | 1 | 31 | 25 |
 | path.sep |  |  |  |  |  | 9 |  |
-| process | 6 |  |  | 11 | 30 | 144 | 49 |
+| process | 11 |  |  | 12 | 30 | 144 | 56 |
 | stderr |  |  |  |  |  | 1 |  |
 | stdout |  |  |  |  |  | 1 |  |
 
@@ -1028,190 +1045,194 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 
 | Syntax kinds | compiler | intrinsics | runtime | tsm | typescript | npm dependencies | harness |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| AmpersandAmpersandToken | 3 |  |  | 27 | 9966 | 1692 | 355 |
+| AmpersandAmpersandToken | 172 |  |  | 28 | 9973 | 1692 | 364 |
 | AmpersandEqualsToken |  |  |  |  | 90 | 3 |  |
-| AmpersandToken |  |  |  |  | 3929 | 43 |  |
-| ArrayBindingPattern | 2 |  |  | 7 | 86 | 74 | 27 |
-| ArrayLiteralExpression | 37 |  |  | 29 | 3401 | 726 | 226 |
-| ArrowFunction | 44 |  |  | 100 | 9120 | 1077 | 344 |
-| AsExpression | 2 |  |  | 4 |  |  | 38 |
+| AmpersandToken | 6 |  |  |  | 3933 | 43 |  |
+| ArrayBindingPattern | 6 |  |  | 8 | 86 | 74 | 27 |
+| ArrayLiteralExpression | 534 |  |  | 41 | 3401 | 726 | 263 |
+| ArrowFunction | 406 |  |  | 123 | 9121 | 1077 | 401 |
+| AsExpression | 15 |  |  | 4 |  |  | 38 |
 | AsteriskAsteriskToken |  |  |  |  | 2 | 11 |  |
 | AsteriskEqualsToken |  |  |  |  | 2 | 3 | 2 |
 | AsteriskToken |  |  |  |  | 54 | 60 | 161 |
-| AsyncKeyword |  |  |  | 16 | 5 | 51 | 17 |
-| AwaitExpression |  |  |  | 27 | 6 | 73 | 34 |
+| AsyncKeyword |  |  |  | 22 | 5 | 51 | 26 |
+| AwaitExpression |  |  |  | 40 | 6 | 73 | 57 |
+| AwaitKeyword |  |  |  | 1 |  |  |  |
 | BarBarEqualsToken |  |  |  |  |  | 6 |  |
-| BarBarToken | 1 |  |  | 26 | 7218 | 845 | 226 |
-| BarEqualsToken |  |  |  |  | 590 | 7 |  |
-| BarToken |  |  |  |  | 1249 | 14 |  |
-| BinaryExpression | 86 |  |  | 192 | 56659 | 10526 | 3003 |
-| BindingElement | 11 |  |  | 23 | 2176 | 898 | 304 |
-| Block | 26 |  |  | 95 | 35014 | 3917 | 1006 |
-| BreakStatement |  |  |  |  | 1211 | 115 | 114 |
-| CallExpression | 141 |  |  | 386 | 74276 | 6630 | 2431 |
+| BarBarToken | 156 |  |  | 30 | 7218 | 845 | 229 |
+| BarEqualsToken |  |  |  |  | 592 | 7 |  |
+| BarToken | 1 |  |  |  | 1251 | 14 |  |
+| BinaryExpression | 809 |  |  | 235 | 56692 | 10526 | 3052 |
+| BindingElement | 43 |  |  | 29 | 2176 | 898 | 305 |
+| Block | 242 |  |  | 109 | 35031 | 3917 | 1024 |
+| BreakStatement | 1 |  |  |  | 1211 | 115 | 114 |
+| CallExpression | 1430 |  |  | 474 | 74312 | 6630 | 2580 |
 | CaretToken |  |  |  |  | 8 |  |  |
-| CaseBlock | 5 |  |  | 16 | 872 | 27 | 63 |
-| CaseClause | 20 |  |  | 67 | 7666 | 129 | 338 |
-| CatchClause | 1 |  |  | 4 | 38 | 58 | 15 |
+| CaseBlock | 8 |  |  | 16 | 872 | 27 | 63 |
+| CaseClause | 32 |  |  | 70 | 7668 | 129 | 338 |
+| CatchClause | 2 |  |  | 4 | 38 | 58 | 15 |
 | ClassDeclaration |  |  |  | 1 | 3 | 29 | 19 |
 | ClassExpression |  |  |  |  | 45 | 36 |  |
-| ColonToken | 26 |  |  | 37 | 7728 | 913 | 270 |
+| ColonToken | 228 |  |  | 52 | 7729 | 913 | 282 |
 | CommaToken |  |  |  |  | 59 | 1041 | 2 |
 | ComputedPropertyName |  |  |  |  | 488 | 51 | 2 |
-| ConditionalExpression | 26 |  |  | 37 | 7728 | 913 | 270 |
+| ConditionalExpression | 228 |  |  | 52 | 7729 | 913 | 282 |
 | Constructor |  |  |  | 1 | 44 | 59 | 19 |
-| ContinueStatement |  |  |  |  | 423 | 144 | 10 |
+| ContinueStatement | 1 |  |  |  | 423 | 144 | 10 |
 | DeclareKeyword |  |  |  | 1 |  |  |  |
-| DefaultClause | 2 |  |  | 2 | 475 | 16 | 37 |
+| DefaultClause | 3 |  |  | 2 | 475 | 16 | 37 |
 | DeleteExpression |  |  |  |  | 4 | 49 | 14 |
 | DoStatement |  |  |  |  | 19 | 10 | 6 |
-| DotDotDotToken | 1 |  |  |  | 93 | 38 | 13 |
-| ElementAccessExpression | 6 |  |  | 8 | 6803 | 1740 | 344 |
-| EmptyStatement |  |  |  |  | 3 | 1 |  |
-| EndOfFileToken | 7 |  |  | 11 | 1 | 135 | 95 |
-| EqualsEqualsEqualsToken | 43 |  |  | 100 | 8667 | 1514 | 590 |
+| DotDotDotToken | 2 |  |  |  | 93 | 38 | 13 |
+| ElementAccessExpression | 16 |  |  | 8 | 6805 | 1740 | 344 |
+| EmptyStatement |  |  |  |  | 4 | 1 |  |
+| EndOfFileToken | 19 |  |  | 11 | 1 | 135 | 96 |
+| EqualsEqualsEqualsToken | 299 |  |  | 128 | 8671 | 1514 | 614 |
 | EqualsEqualsToken |  |  |  |  | 1653 | 86 | 12 |
-| EqualsGreaterThanToken | 44 |  |  | 100 | 9120 | 1077 | 344 |
-| ExclamationEqualsEqualsToken | 3 |  |  | 17 | 2736 | 621 | 147 |
+| EqualsGreaterThanToken | 406 |  |  | 123 | 9121 | 1077 | 401 |
+| ExclamationEqualsEqualsToken | 64 |  |  | 21 | 2738 | 621 | 150 |
 | ExclamationEqualsToken |  |  |  |  |  | 26 |  |
 | ExportDeclaration |  |  |  |  |  | 3 |  |
-| ExportKeyword | 13 |  |  | 28 |  | 22 | 37 |
+| ExportKeyword | 92 |  |  | 30 |  | 22 | 37 |
 | ExportSpecifier |  |  |  |  |  | 3 |  |
-| ExpressionStatement | 6 |  |  | 23 | 26443 | 3350 | 1655 |
-| FalseKeyword | 2 |  |  | 5 | 3262 | 411 | 160 |
-| FirstAssignment | 3 |  |  | 4 | 15070 | 2700 | 889 |
-| FirstBinaryOperator |  |  |  |  | 884 | 281 | 71 |
-| FirstCompoundAssignment |  |  |  |  | 429 | 139 | 137 |
-| FirstLiteralToken | 31 |  |  | 31 | 50209 | 3334 | 800 |
-| FirstStatement | 91 |  |  | 173 | 22701 | 3208 | 1375 |
+| ExpressionStatement | 19 |  |  | 34 | 26460 | 3350 | 1665 |
+| FalseKeyword | 37 |  |  | 6 | 3262 | 411 | 164 |
+| FirstAssignment | 4 |  |  | 4 | 15077 | 2700 | 891 |
+| FirstBinaryOperator | 5 |  |  |  | 884 | 281 | 71 |
+| FirstCompoundAssignment | 2 |  |  | 1 | 429 | 139 | 137 |
+| FirstLiteralToken | 180 |  |  | 47 | 50234 | 3334 | 810 |
+| FirstStatement | 655 |  |  | 219 | 22708 | 3208 | 1444 |
 | FirstTemplateToken | 1 |  |  | 1 | 88 | 268 | 4 |
 | ForInStatement |  |  |  |  | 37 | 18 |  |
-| ForOfStatement | 1 |  |  | 6 | 1018 | 221 | 61 |
+| ForOfStatement | 2 |  |  | 9 | 1018 | 221 | 62 |
 | ForStatement |  |  |  |  | 394 | 216 | 40 |
-| FunctionDeclaration |  |  |  |  | 11073 | 155 | 117 |
+| FunctionDeclaration |  |  |  |  | 11080 | 155 | 117 |
 | FunctionExpression |  |  |  |  | 330 | 71 | 2 |
 | GetAccessor |  |  |  |  | 89 | 80 | 3 |
-| GreaterThanEqualsToken |  |  |  |  | 441 | 104 | 20 |
+| GreaterThanEqualsToken | 2 |  |  |  | 441 | 104 | 20 |
 | GreaterThanGreaterThanEqualsToken |  |  |  |  | 1 |  |  |
 | GreaterThanGreaterThanGreaterThanToken |  |  |  |  | 5 |  |  |
 | GreaterThanGreaterThanToken |  |  |  |  | 19 | 3 | 1 |
-| GreaterThanToken | 4 |  |  | 4 | 573 | 163 | 73 |
+| GreaterThanToken | 8 |  |  | 4 | 573 | 163 | 78 |
 | HeritageClause |  |  |  |  | 10 | 22 | 10 |
-| Identifier | 952 |  |  | 2201 | 402021 | 45882 | 17604 |
-| IfStatement | 20 |  |  | 68 | 19224 | 2434 | 964 |
-| ImportClause | 14 |  |  | 40 |  | 8 | 62 |
-| ImportDeclaration | 14 |  |  | 40 |  | 8 | 62 |
+| Identifier | 7937 |  |  | 2707 | 402188 | 45882 | 18423 |
+| IfStatement | 289 |  |  | 86 | 19233 | 2434 | 976 |
+| ImportClause | 55 |  |  | 40 |  | 8 | 73 |
+| ImportDeclaration | 55 |  |  | 40 |  | 8 | 73 |
 | ImportKeyword |  |  |  |  |  |  | 1 |
-| ImportSpecifier | 21 |  |  | 96 |  | 8 | 120 |
-| InKeyword | 1 |  |  | 2 | 15 | 12 | 28 |
-| InstanceOfKeyword | 1 |  |  | 2 | 12 | 56 | 29 |
+| ImportSpecifier | 145 |  |  | 103 |  | 8 | 139 |
+| InKeyword | 3 |  |  | 2 | 15 | 12 | 28 |
+| InstanceOfKeyword | 2 |  |  | 2 | 12 | 56 | 29 |
 | LabeledStatement |  |  |  |  | 15 | 13 | 4 |
 | LastBinaryOperator |  |  |  |  | 6 |  |  |
 | LastStatement |  |  |  |  | 1 |  |  |
-| LastTemplateToken | 18 |  |  | 41 | 651 | 378 | 184 |
-| LessThanEqualsToken |  |  |  |  | 285 | 32 | 9 |
+| LastTemplateToken | 75 |  |  | 47 | 651 | 378 | 200 |
+| LessThanEqualsToken | 5 |  |  |  | 285 | 32 | 9 |
 | LessThanLessThanEqualsToken |  |  |  |  | 1 |  |  |
 | LessThanLessThanToken |  |  |  |  | 28 | 7 |  |
-| MetaProperty |  |  |  | 2 |  |  | 5 |
+| MetaProperty |  |  |  | 2 |  |  | 9 |
 | MethodDeclaration |  |  |  | 8 | 1058 | 586 | 131 |
 | MinusEqualsToken |  |  |  |  | 15 | 22 | 10 |
-| MinusToken | 2 |  |  | 1 | 839 | 187 | 108 |
+| MinusToken | 12 |  |  | 2 | 842 | 187 | 109 |
 | NamedExports |  |  |  |  |  | 3 |  |
-| NamedImports | 10 |  |  | 33 |  | 8 | 60 |
-| NewExpression | 1 |  |  | 12 | 891 | 732 | 157 |
-| NullKeyword | 30 |  |  | 16 | 1684 | 295 | 170 |
-| ObjectBindingPattern | 4 |  |  | 5 | 861 | 280 | 100 |
-| ObjectLiteralExpression | 55 |  |  | 122 | 3204 | 1102 | 439 |
+| NamedImports | 42 |  |  | 33 |  | 8 | 70 |
+| NewExpression | 28 |  |  | 15 | 891 | 732 | 163 |
+| NullKeyword | 83 |  |  | 23 | 1684 | 295 | 171 |
+| ObjectBindingPattern | 18 |  |  | 8 | 861 | 280 | 101 |
+| ObjectLiteralExpression | 168 |  |  | 151 | 3205 | 1102 | 476 |
 | OmittedExpression |  |  |  |  | 7 | 4 | 2 |
-| Parameter | 58 |  |  | 144 | 28733 | 2878 | 947 |
-| ParenthesizedExpression | 10 |  |  | 13 | 5606 | 881 | 171 |
+| Parameter | 568 |  |  | 184 | 28744 | 2878 | 1017 |
+| ParenthesizedExpression | 109 |  |  | 15 | 5607 | 881 | 185 |
 | PercentToken |  |  |  |  | 19 | 3 | 3 |
-| PlusToken | 10 |  |  | 2 | 1222 | 755 | 203 |
+| PlusToken | 23 |  |  | 5 | 1224 | 755 | 203 |
 | PostfixUnaryExpression |  |  |  |  | 873 | 338 | 6 |
-| PrefixUnaryExpression | 2 |  |  | 12 | 10178 | 2027 | 396 |
+| PrefixUnaryExpression | 88 |  |  | 15 | 10178 | 2027 | 402 |
 | PrivateIdentifier |  |  |  | 8 |  | 2183 |  |
 | PrivateKeyword |  |  |  | 3 |  |  |  |
-| PropertyAccessExpression | 211 |  |  | 453 | 73984 | 11615 | 4420 |
-| PropertyAssignment | 135 |  |  | 249 | 15088 | 2232 | 990 |
+| PropertyAccessExpression | 1933 |  |  | 557 | 74022 | 11615 | 4637 |
+| PropertyAssignment | 396 |  |  | 303 | 15091 | 2232 | 1083 |
 | PropertyDeclaration |  |  |  | 2 |  | 477 |  |
-| QuestionDotToken | 1 |  |  | 9 |  | 228 | 80 |
+| QuestionDotToken | 15 |  |  | 10 |  | 228 | 81 |
 | QuestionQuestionEqualsToken |  |  |  |  |  | 34 |  |
-| QuestionQuestionToken | 15 |  |  | 7 | 568 | 52 | 69 |
-| QuestionToken | 26 |  |  | 37 | 7728 | 913 | 270 |
+| QuestionQuestionToken | 45 |  |  | 8 | 568 | 52 | 71 |
+| QuestionToken | 228 |  |  | 52 | 7729 | 913 | 282 |
 | ReadonlyKeyword |  |  |  | 2 |  |  |  |
-| RegularExpressionLiteral | 1 |  |  |  | 132 | 297 | 77 |
-| ReturnStatement | 51 |  |  | 160 | 22358 | 2057 | 625 |
+| RegularExpressionLiteral | 10 |  |  | 1 | 132 | 297 | 77 |
+| ReturnStatement | 452 |  |  | 187 | 22365 | 2057 | 646 |
 | SatisfiesExpression |  |  |  | 1 |  |  |  |
 | SetAccessor |  |  |  |  | 3 | 8 |  |
-| ShorthandPropertyAssignment | 23 |  |  | 35 | 4995 | 405 | 178 |
+| ShorthandPropertyAssignment | 73 |  |  | 52 | 4996 | 405 | 191 |
 | SlashToken |  |  |  |  | 19 | 23 | 3 |
-| SourceFile | 7 |  |  | 11 | 1 | 135 | 95 |
-| SpreadAssignment | 6 |  |  | 1 | 176 | 111 | 12 |
-| SpreadElement | 14 |  |  | 11 | 438 | 146 | 31 |
+| SourceFile | 19 |  |  | 11 | 1 | 135 | 96 |
+| SpreadAssignment | 27 |  |  | 1 | 176 | 111 | 14 |
+| SpreadElement | 175 |  |  | 16 | 438 | 146 | 41 |
 | StaticKeyword |  |  |  | 4 | 17 | 31 | 6 |
-| StringLiteral | 156 |  |  | 358 | 17373 | 5348 | 2336 |
+| StringLiteral | 823 |  |  | 442 | 17379 | 5348 | 2441 |
 | SuperKeyword |  |  |  |  | 19 | 36 | 13 |
-| SwitchStatement | 5 |  |  | 16 | 872 | 27 | 63 |
+| SwitchStatement | 8 |  |  | 16 | 872 | 27 | 63 |
 | TaggedTemplateExpression |  |  |  |  | 2 |  |  |
-| TemplateExpression | 18 |  |  | 41 | 651 | 378 | 184 |
-| TemplateHead | 18 |  |  | 41 | 651 | 378 | 184 |
-| TemplateMiddle | 12 |  |  | 13 | 375 | 329 | 78 |
-| TemplateSpan | 30 |  |  | 54 | 1026 | 707 | 262 |
+| TemplateExpression | 75 |  |  | 47 | 651 | 378 | 200 |
+| TemplateHead | 75 |  |  | 47 | 651 | 378 | 200 |
+| TemplateMiddle | 20 |  |  | 18 | 375 | 329 | 87 |
+| TemplateSpan | 95 |  |  | 65 | 1026 | 707 | 287 |
 | ThisKeyword |  |  |  | 7 | 3967 | 3701 | 833 |
-| ThrowStatement | 1 |  |  | 6 | 34 | 220 | 48 |
-| TrueKeyword | 13 |  |  | 7 | 3231 | 319 | 224 |
-| TryStatement | 1 |  |  | 4 | 52 | 60 | 18 |
-| TypeOfExpression | 2 |  |  | 8 | 251 | 290 | 121 |
-| VariableDeclaration | 93 |  |  | 183 | 24557 | 4275 | 1495 |
-| VariableDeclarationList | 92 |  |  | 179 | 24132 | 3613 | 1474 |
-| VoidExpression |  |  |  |  | 8527 | 300 |  |
-| WhileStatement |  |  |  |  | 413 | 52 | 37 |
+| ThrowStatement | 1 |  |  | 7 | 34 | 220 | 49 |
+| TrueKeyword | 52 |  |  | 7 | 3233 | 319 | 232 |
+| TryStatement | 2 |  |  | 4 | 52 | 60 | 18 |
+| TypeOfExpression | 3 |  |  | 8 | 251 | 290 | 121 |
+| VariableDeclaration | 659 |  |  | 232 | 24564 | 4275 | 1565 |
+| VariableDeclarationList | 657 |  |  | 228 | 24139 | 3613 | 1544 |
+| VoidExpression |  |  |  |  | 8528 | 300 |  |
+| WhileStatement | 1 |  |  |  | 414 | 52 | 37 |
 | YieldExpression |  |  |  |  | 16 | 20 | 127 |
 
 ## Erased syntax kinds (types)
 
 | Erased syntax kinds (types) | compiler | intrinsics | runtime | tsm | typescript | npm dependencies | harness |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ArrayType | 28 |  |  | 35 |  |  | 63 |
-| BooleanKeyword | 5 |  |  | 11 |  |  | 5 |
-| ExportKeyword | 26 |  |  | 57 |  |  | 29 |
+| ArrayType | 185 |  |  | 47 |  |  | 100 |
+| BooleanKeyword | 75 |  |  | 15 |  |  | 7 |
+| ExportDeclaration | 3 |  |  |  |  |  |  |
+| ExportKeyword | 49 |  |  | 63 |  |  | 29 |
+| ExportSpecifier | 4 |  |  |  |  |  |  |
 | ExpressionWithTypeArguments |  |  |  |  | 10 | 22 | 11 |
 | FirstLiteralToken |  |  |  | 13 |  |  |  |
-| FirstNode | 15 |  |  | 1 |  |  | 11 |
-| FirstTypeNode |  |  |  | 22 |  |  | 8 |
-| FunctionType | 2 |  |  | 17 |  |  | 6 |
+| FirstNode | 248 |  |  | 1 |  |  | 14 |
+| FirstTypeNode | 4 |  |  | 23 |  |  | 8 |
+| FunctionType | 4 |  |  | 20 |  |  | 8 |
 | HeritageClause |  |  |  |  |  |  | 1 |
-| Identifier | 257 |  |  | 789 | 10 | 28 | 495 |
-| ImportClause | 4 |  |  | 11 |  |  | 27 |
-| ImportDeclaration | 4 |  |  | 11 |  |  | 27 |
-| ImportSpecifier | 6 |  |  | 16 |  |  | 32 |
+| Identifier | 1201 |  |  | 899 | 10 | 28 | 641 |
+| ImportClause | 7 |  |  | 12 |  |  | 27 |
+| ImportDeclaration | 7 |  |  | 12 |  |  | 27 |
+| ImportSpecifier | 7 |  |  | 20 |  |  | 32 |
 | IndexSignature |  |  |  | 6 |  |  |  |
-| IndexedAccessType |  |  |  | 6 |  |  | 3 |
+| IndexedAccessType | 2 |  |  | 5 |  |  | 3 |
 | InterfaceDeclaration |  |  |  |  |  |  | 16 |
 | IntersectionType |  |  |  | 14 |  |  |  |
-| LiteralType | 77 |  |  | 93 |  |  | 88 |
+| LiteralType | 147 |  |  | 106 |  |  | 97 |
 | MappedType |  |  |  | 5 |  |  |  |
-| NamedImports | 4 |  |  | 11 |  |  | 27 |
+| NamedExports | 3 |  |  |  |  |  |  |
+| NamedImports | 6 |  |  | 12 |  |  | 27 |
 | NeverKeyword |  |  |  | 2 |  |  | 2 |
-| NullKeyword | 17 |  |  | 6 |  |  | 11 |
-| NumberKeyword | 19 |  |  | 2 |  |  | 22 |
+| NullKeyword | 35 |  |  | 8 |  |  | 11 |
+| NumberKeyword | 37 |  |  | 2 |  |  | 26 |
 | ObjectKeyword |  |  |  |  |  |  | 6 |
-| Parameter | 2 |  |  | 26 |  |  | 5 |
-| ParenthesizedType |  |  |  | 1 |  |  | 1 |
+| Parameter | 6 |  |  | 30 |  |  | 7 |
+| ParenthesizedType | 1 |  |  | 1 |  |  | 1 |
 | PropertyAccessExpression |  |  |  |  |  | 6 | 7 |
-| PropertySignature | 94 |  |  | 194 |  |  | 160 |
+| PropertySignature | 193 |  |  | 220 |  |  | 218 |
 | QuestionToken |  |  |  | 4 |  |  | 11 |
-| ReadonlyKeyword | 92 |  |  | 205 |  |  | 155 |
-| StringKeyword | 39 |  |  | 163 |  |  | 191 |
-| StringLiteral | 64 |  |  | 86 |  |  | 108 |
+| ReadonlyKeyword | 191 |  |  | 231 |  |  | 213 |
+| StringKeyword | 120 |  |  | 194 |  |  | 244 |
+| StringLiteral | 121 |  |  | 98 |  |  | 117 |
 | TupleType | 1 |  |  | 1 |  |  |  |
-| TypeAliasDeclaration | 28 |  |  | 60 |  |  | 16 |
-| TypeLiteral | 30 |  |  | 87 |  |  | 51 |
-| TypeOperator | 29 |  |  | 46 |  |  | 57 |
+| TypeAliasDeclaration | 65 |  |  | 67 |  |  | 33 |
+| TypeLiteral | 62 |  |  | 97 |  |  | 68 |
+| TypeOperator | 183 |  |  | 56 |  |  | 96 |
 | TypeParameter | 7 |  |  | 46 |  |  | 3 |
-| TypeQuery |  |  |  |  |  |  | 1 |
-| TypeReference | 105 |  |  | 425 |  |  | 229 |
-| UndefinedKeyword | 5 |  |  | 5 |  |  | 8 |
-| UnionType | 32 |  |  | 37 |  |  | 40 |
-| UnknownKeyword | 2 |  |  | 8 |  |  | 22 |
+| TypeQuery |  |  |  |  |  |  | 2 |
+| TypeReference | 666 |  |  | 493 |  |  | 294 |
+| UndefinedKeyword | 8 |  |  | 5 |  |  | 8 |
+| UnionType | 85 |  |  | 42 |  |  | 44 |
+| UnknownKeyword | 3 |  |  | 9 |  |  | 22 |
 | VoidKeyword |  |  |  | 2 |  |  | 11 |
