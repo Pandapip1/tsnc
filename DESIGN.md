@@ -183,6 +183,8 @@ These answer docs/ir.md section 16 (Q1 to Q21) and N19 to N21. They are requirem
 - **D83 (C9).** TS lowering follows the project's tsconfig. D38 reads as "the target's C++ ABI". Catching C++ exceptions (D64) lives in libtsm's C++ part.
 - **D84 (C10).** A `liveCells()` test intrinsic checks that D71 frees data on time.
 
+- **N27 settled by the user's rules (2026-12-14).** Every AI-written commit carries `Assisted-by:` (or `Generated-by:` for wholly generated content), upstream-ready branches included; never `Co-authored-by`.
+
 ## Open questions for the user
 
 ### N22. TS codes that cover both JS early errors and legal JS (D69)
@@ -228,6 +230,3 @@ The LLVM fork patch (Pandapip1/llvm-project `coro-frame-maps` 6ac8392, written b
 - **Interior pointers** in tracked address spaces are recorded as plain slots. **A.** forbid interior pointers in tracked address spaces (the IR never creates them across suspends); **B.** record a base plus offset. Recommendation: **A**, checked by the LIR verifier.
 - **`--gc-sections`:** one frame-map section per object keeps every resume function alive. **A.** accept; **B.** one section per function with `SHF_LINK_ORDER` (ELF) so unused maps are dropped. Recommendation: **B**.
 
-### N27. AI disclosure in upstream patches
-
-LLVM's AI tool policy asks contributors to disclose AI assistance (an `Assisted-by:` trailer). Upstream-ready branches so far carry no AI or project references. Before anything is sent upstream (LLVM, musl, binutils, llvm-bindings, npm, libc-test): **A.** follow each project's own policy (disclose where asked, for example LLVM); **B.** always disclose with `Assisted-by:`; **C.** never. Recommendation: **A**, and B where a project has no policy, since your rules require saying a message was written by an AI agent.
