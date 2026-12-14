@@ -19,6 +19,7 @@ export type DiscoveryError =
 export type TsncResolveError =
   | { readonly kind: "not-installed"; readonly packageDir: string }
   | { readonly kind: "no-bin" }
+  | { readonly kind: "print-failed" }
   | { readonly kind: "io"; readonly error: IoError }
   | { readonly kind: "manifest"; readonly path: string; readonly error: ManifestError };
 
@@ -29,8 +30,7 @@ export type TsmError =
   | { readonly kind: "discovery"; readonly error: DiscoveryError }
   | { readonly kind: "manifest"; readonly path: string; readonly error: ManifestError }
   | { readonly kind: "plan"; readonly packageDir: string; readonly error: PlanError }
-  | { readonly kind: "tsnc"; readonly packageDir: string; readonly error: TsncResolveError }
-  | { readonly kind: "tests-not-defined" };
+  | { readonly kind: "tsnc"; readonly packageDir: string; readonly error: TsncResolveError };
 
 const renderJsonError = (error: JsonObjectError): string => {
   switch (error.kind) {
@@ -83,6 +83,8 @@ const renderArgsError = (error: ArgsError): string => {
       return `${renderCommand(error.command)}: unexpected argument ${JSON.stringify(error.argument)}`;
     case "unknown-flag":
       return `unknown flag --${error.flag}`;
+    case "flag-not-for-command":
+      return `${renderCommand(error.command)} always uses the dev profile and takes no --${error.flag}`;
     case "conflicting-profile":
       return `${renderCommand(error.command)}: --release and --profile cannot be combined`;
   }
@@ -90,8 +92,6 @@ const renderArgsError = (error: ArgsError): string => {
 
 const renderNameError = (error: PackageNameError): string => {
   switch (error.kind) {
-    case "scoped":
-      return `${JSON.stringify(error.name)}: scoped package names are not supported by tsm new yet`;
     case "invalid":
       return `${JSON.stringify(error.name)} is not a valid package name: ${error.reasons.join("; ")}`;
   }
@@ -131,6 +131,12 @@ const renderPlanError = (error: PlanError): string => {
       return 'package.json has no "name"';
     case "tsnc-not-a-dev-dependency":
       return 'package.json must list tsnc in "devDependencies"';
+    case "no-targets":
+      return "nothing to build: the package has neither src/lib.ts nor src/main.ts";
+    case "no-binary":
+      return "nothing to run: the package has no src/main.ts";
+    case "no-output-name":
+      return "tsnc named no output file";
     case "profile":
       return renderProfileError(error.error);
   }
@@ -151,6 +157,8 @@ const renderTsncError = (error: TsncResolveError): string => {
   switch (error.kind) {
     case "not-installed":
       return `tsnc is not installed for ${error.packageDir}; run npm install there`;
+    case "print-failed":
+      return "tsnc could not name the output files";
     case "no-bin":
       return "the installed tsnc package has no tsnc binary";
     case "io":
@@ -176,7 +184,5 @@ export const renderError = (error: TsmError): string => {
       return `${error.packageDir}: ${renderPlanError(error.error)}`;
     case "tsnc":
       return `${error.packageDir}: ${renderTsncError(error.error)}`;
-    case "tests-not-defined":
-      return "tsm test is not defined yet: how tests are found and built is undecided";
   }
 };

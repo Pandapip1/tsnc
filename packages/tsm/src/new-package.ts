@@ -4,9 +4,13 @@ import { serializeManifest, type Manifest, type ManifestFields } from "./manifes
 import { defaultTsmField } from "./profile.js";
 import { err, ok, type Result } from "tsnc/result";
 
-export type PackageNameError =
-  | { readonly kind: "scoped"; readonly name: string }
-  | { readonly kind: "invalid"; readonly name: string; readonly reasons: readonly string[] };
+export type PackageNameError = {
+  readonly kind: "invalid";
+  readonly name: string;
+  readonly reasons: readonly string[];
+};
+
+export const directoryOf = (name: string): string => name.slice(name.lastIndexOf("/") + 1);
 
 export type NewFile = { readonly path: string; readonly contents: string };
 
@@ -25,7 +29,6 @@ const tsconfig = {
 };
 
 const validate = (name: string): Result<string, PackageNameError> => {
-  if (name.startsWith("@")) return err({ kind: "scoped", name });
   const verdict = validateNpmPackageName(name);
   return verdict.validForNewPackages
     ? ok(name)
@@ -48,7 +51,7 @@ export const planNewPackage = (name: string, tsncSpecifier: string): Result<NewP
     manifest: manifestFor(valid.value, tsncSpecifier),
   });
   return ok({
-    directory: valid.value,
+    directory: directoryOf(valid.value),
     files: [
       { path: "package.json", contents: manifest },
       { path: "src/main.ts", contents: 'console.log("Hello, world!");\n' },

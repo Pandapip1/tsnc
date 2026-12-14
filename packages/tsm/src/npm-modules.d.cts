@@ -21,7 +21,7 @@ declare module "@npmcli/config" {
     get(key: "workspace"): readonly string[];
     get(key: "workspaces"): boolean | null;
     get(key: "include-workspace-root"): boolean;
-    get(key: "usage" | "release"): boolean;
+    get(key: "usage" | "release" | "static"): boolean;
     get(key: "profile"): string | null;
   }
   export = Config;

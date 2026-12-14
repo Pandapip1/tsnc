@@ -4,12 +4,14 @@ import { err, ok, type Result } from "tsnc/result";
 
 export type OptLevel = 0 | 1 | 2 | 3 | "s" | "z";
 export type DebugLevel = boolean | 0 | 1 | 2;
+export type Library = "shared" | "static";
 
 export type ProfileFields = {
   readonly inherits: string;
   readonly "opt-level": OptLevel;
   readonly debug: DebugLevel;
   readonly intl: boolean;
+  readonly library: Library;
 };
 
 export type ProfileFieldName = keyof ProfileFields;
@@ -30,6 +32,8 @@ export type TsmFieldError =
 const isOptLevel = (value: JsonValue): value is OptLevel =>
   value === 0 || value === 1 || value === 2 || value === 3 || value === "s" || value === "z";
 
+const isLibrary = (value: JsonValue): value is Library => value === "shared" || value === "static";
+
 const isDebugLevel = (value: JsonValue): value is DebugLevel =>
   isBoolean(value) || value === 0 || value === 1 || value === 2;
 
@@ -38,6 +42,7 @@ export const profileSchema: Schema<ProfileFields, WrongShape> = {
   "opt-level": guarded(isOptLevel),
   debug: guarded(isDebugLevel),
   intl: guarded(isBoolean),
+  library: guarded(isLibrary),
 };
 
 type ProfilesError = Extract<TsmFieldError, { readonly kind: "invalid-profiles" | "invalid-profile" }>;
@@ -75,6 +80,7 @@ export type ResolvedProfile = {
   readonly optLevel: OptLevel;
   readonly debug: 0 | 1 | 2;
   readonly intl: boolean;
+  readonly library: Library;
 };
 
 export type ProfileError =
@@ -88,11 +94,12 @@ type Settings = {
   readonly optLevel: OptLevel;
   readonly debug: DebugLevel;
   readonly intl: boolean;
+  readonly library: Library;
 };
 
 const builtins = {
-  dev: { optLevel: 0, debug: true, intl: true },
-  release: { optLevel: 3, debug: false, intl: true },
+  dev: { optLevel: 0, debug: true, intl: true, library: "shared" },
+  release: { optLevel: 3, debug: false, intl: true, library: "shared" },
 } as const satisfies { readonly [name: string]: Settings };
 
 const builtinOf = (name: string): Settings | undefined =>
@@ -104,6 +111,7 @@ const settingsOf = (profile: Profile | undefined, base: Settings): Settings => (
   optLevel: profile?.get("opt-level") ?? base.optLevel,
   debug: profile?.get("debug") ?? base.debug,
   intl: profile?.get("intl") ?? base.intl,
+  library: profile?.get("library") ?? base.library,
 });
 
 export const resolveProfile = (field: TsmField | undefined, name: string): Result<ResolvedProfile, ProfileError> => {
@@ -129,7 +137,7 @@ export const resolveProfile = (field: TsmField | undefined, name: string): Resul
   const settings = resolve(name, []);
   return settings.kind === "err"
     ? settings
-    : ok({ name, optLevel: settings.value.optLevel, debug: debugNumber(settings.value.debug), intl: settings.value.intl });
+    : ok({ name, optLevel: settings.value.optLevel, debug: debugNumber(settings.value.debug), intl: settings.value.intl, library: settings.value.library });
 };
 
 export const profileFlags = (profile: ResolvedProfile): readonly string[] => [
@@ -145,7 +153,8 @@ const profileOf = (settings: Settings): Profile =>
   Fields.empty<ProfileFields>()
     .with("opt-level", settings.optLevel)
     .with("debug", settings.debug)
-    .with("intl", settings.intl);
+    .with("intl", settings.intl)
+    .with("library", settings.library);
 
 export const defaultTsmField: TsmField = Fields.empty<TsmFields>().with("profile", {
   dev: profileOf(builtins.dev),
