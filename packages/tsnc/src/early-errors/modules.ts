@@ -19,6 +19,7 @@ const modules = clause("sec-module-semantics-static-semantics-early-errors", "Mo
 const moduleGrammar = clause("sec-modules", "Modules");
 const imports = clause("sec-imports-static-semantics-early-errors", "Imports: Early Errors");
 const importGrammar = clause("sec-imports", "Imports");
+const functionDefinitions = clause("sec-function-definitions-static-semantics-early-errors", "Function Definitions: Early Errors");
 const exports = clause("sec-exports-static-semantics-early-errors", "Exports: Early Errors");
 
 type Exported = { readonly name: string; readonly node: ts.Node };
@@ -152,5 +153,22 @@ const moduleErrors = (file: ts.SourceFile, ctx: Context): readonly EarlyError[] 
   ];
 };
 
-export const checkSourceFile = (file: ts.SourceFile, ctx: Context): readonly EarlyError[] =>
-  ctx.goal === "module" ? moduleErrors(file, ctx) : scriptErrors(file, ctx);
+const commonjsParameters: readonly string[] = ["exports", "require", "module", "__filename", "__dirname"];
+
+const commonjsErrors = (file: ts.SourceFile, ctx: Context): readonly EarlyError[] => [
+  ...scopeErrors(file.statements, "top", functionDefinitions, ctx),
+  ...lexicallyDeclaredNames(file.statements, "top")
+    .filter((binding) => commonjsParameters.includes(binding.name))
+    .map((binding) => error(functionDefinitions, ctx.file, binding.node, `'${binding.name}' is a parameter of the CommonJS module wrapper and cannot be declared lexically`)),
+];
+
+export const checkSourceFile = (file: ts.SourceFile, ctx: Context): readonly EarlyError[] => {
+  switch (ctx.goal) {
+    case "module":
+      return moduleErrors(file, ctx);
+    case "script":
+      return scriptErrors(file, ctx);
+    case "commonjs":
+      return commonjsErrors(file, ctx);
+  }
+};

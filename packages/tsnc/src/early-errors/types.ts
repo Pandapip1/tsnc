@@ -9,7 +9,8 @@ export type EarlyError = {
   readonly end: number;
 };
 
-export type Goal = "script" | "module";
+export type { Goal } from "../goal.js";
+import type { Goal } from "../goal.js";
 
 export type Label = { readonly name: string; readonly iteration: boolean };
 

@@ -33,7 +33,7 @@ tsnc behaves like tsc:
 - All other checker errors (type errors) are `warning`. Compilation goes on, so the run ends with the code generation diagnostic.
 - `noEmitOnError: true` in the tsconfig turns type errors into `error` and stops compilation before code generation. It is the only tsconfig option tsnc reads for this; every other option (`strict`, `skipLibCheck`, `target`, ...) only changes which diagnostics the TypeScript checker produces. `noEmit` is forced on, because tsnc never emits JavaScript.
 
-## Early errors (D100, D132)
+## Early errors (D100, D132, D172)
 
 tsnc has its own early-error pass, `packages/tsnc/src/early-errors/`, written against the ECMA-262 draft (tc39/ecma262 main, November 2026), Annex B included. It runs on every non-declaration source file once TypeScript has parsed the program without syntax errors. Its rules are grouped by spec clause:
 
@@ -49,7 +49,7 @@ tsnc has its own early-error pass, `packages/tsnc/src/early-errors/`, written ag
 
 Each early error is an `error` with `code: null`, `negative: {"phase": "parse", "type": "SyntaxError"}`, and a first note naming its clause with a link to `https://tc39.es/ecma262/#<clause id>`. Regular expression patterns are checked by the RegExp parser of the engine running tsnc (ParsePattern), after the pass checks the flags itself.
 
-The pass owns each early error (D132). A TypeScript diagnostic with exactly the same span whose code is in the table below or is one of the ambiguous codes becomes a note under the tsnc error, keeping its TS code (`= note[TS1101]: ...` in the human format) instead of being reported on its own.
+The pass owns each early error (D132). A TypeScript diagnostic whose code is in the table below or is one of the ambiguous codes becomes a note under the innermost tsnc error whose span contains it (D172), keeping its TS code (`= note[TS1101]: ...` in the human format) instead of being reported on its own.
 
 ## Negative tests
 

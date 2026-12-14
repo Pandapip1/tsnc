@@ -248,7 +248,9 @@ export const summaryDiagnostic = (errors: number, warnings: number): Diagnostic 
   return warnings > 0 ? plain("warning", `${plural(warnings, "warning")} emitted`) : null;
 };
 
-export const fromEarlyError = ({ file, error, typescript }: EarlyDiagnostic): Diagnostic => {
+const parseError: Negative = { phase: "parse", type: "SyntaxError" };
+
+export const fromEarlyError = ({ file, error, reach, typescript }: EarlyDiagnostic): Diagnostic => {
   const clauseNote: Child = {
     message: `ECMA-262 ${error.clause.title}: https://tc39.es/ecma262/#${error.clause.id}`,
     code: null,
@@ -265,14 +267,27 @@ export const fromEarlyError = ({ file, error, typescript }: EarlyDiagnostic): Di
     children: [],
     rendered: null,
   }));
+  const stubNote: readonly Child[] =
+    reach === "static"
+      ? []
+      : [
+          {
+            message: "this module is only reached through import(); it compiles to a stub whose import rejects with this SyntaxError",
+            code: null,
+            level: "note",
+            spans: [],
+            children: [],
+            rendered: null,
+          },
+        ];
   const partial = {
     $message_type: "diagnostic",
     message: error.message,
     code: null,
-    level: "error",
+    level: reach === "static" ? "error" : "warning",
     spans: [spanOf(file, error.start, error.end - error.start, true)],
-    children: [clauseNote, ...typescriptNotes],
-    negative: { phase: "parse", type: "SyntaxError" },
+    children: [clauseNote, ...stubNote, ...typescriptNotes],
+    negative: reach === "static" ? parseError : null,
   } as const;
   return { ...partial, rendered: renderHuman(partial) };
 };

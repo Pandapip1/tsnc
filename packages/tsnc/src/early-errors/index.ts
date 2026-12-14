@@ -5,9 +5,11 @@ import { checkLexical } from "./lexical.js";
 import { checkSourceFile, placementErrors } from "./modules.js";
 import { bodyContainsUseStrict, containsUseStrict, carriesNoJavaScript, declaredPrivateNames, isAsync, isStatic, isTypeScriptOnly, jsParameters } from "./semantics.js";
 import { checkStatement, isLoopLabel } from "./statements.js";
-import { clause, type Clause, type Context, type EarlyError, type Goal } from "./types.js";
+import type { SourceKind } from "../goal.js";
+import { clause, type Clause, type Context, type EarlyError } from "./types.js";
 
 const scripts = clause("sec-scripts-static-semantics-early-errors", "Scripts: Early Errors");
+const commonjsWrapper = clause("sec-function-definitions-static-semantics-early-errors", "Function Definitions: Early Errors");
 const modules = clause("sec-module-semantics-static-semantics-early-errors", "Module Semantics: Early Errors");
 const objectInitializer = clause("sec-object-initializer-static-semantics-early-errors", "Object Initializer: Early Errors");
 const classDefinitions = clause("sec-class-definitions-static-semantics-early-errors", "Class Definitions: Early Errors");
@@ -165,28 +167,27 @@ const descend = (node: ts.Node, ctx: Context): readonly EarlyError[] => {
 const visit = (node: ts.Node, ctx: Context): readonly EarlyError[] =>
   carriesNoJavaScript(node) ? [] : [...rulesAt(node, ctx), ...descend(node, ctx)];
 
-const goalOf = (file: ts.SourceFile): Goal => (ts.isExternalModule(file) ? "module" : "script");
-
-export const earlyErrors = (file: ts.SourceFile, options: ts.CompilerOptions): readonly EarlyError[] => {
-  const goal = goalOf(file);
+export const earlyErrors = (file: ts.SourceFile, kind: SourceKind): readonly EarlyError[] => {
+  const goal = kind.goal;
+  const commonjs = goal === "commonjs";
   const ctx: Context = {
     file,
     goal,
-    strict: goal === "module" || options.alwaysStrict !== false || containsUseStrict(file, file.statements),
+    strict: goal === "module" || kind.strictness === "strict" || containsUseStrict(file, file.statements),
     yield: false,
     await: goal === "module",
     awaitToken: true,
-    return: false,
+    return: commonjs,
     parameters: null,
     superProperty: false,
     superCall: false,
-    newTarget: false,
+    newTarget: commonjs,
     arguments: true,
     labels: [],
     breakable: false,
     continuable: false,
     privateNames: new Set(),
-    enclosing: goal === "module" ? modules : scripts,
+    enclosing: goal === "module" ? modules : commonjs ? commonjsWrapper : scripts,
   };
   const errors = [...checkSourceFile(file, ctx), ...file.statements.flatMap((statement) => visit(statement, ctx))];
   return [...errors].sort((a, b) => a.start - b.start || a.end - b.end);
