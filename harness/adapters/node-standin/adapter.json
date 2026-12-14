@@ -1,0 +1,6 @@
+{
+  "build": ["node", "--experimental-vm-modules", "--no-warnings", "harness/adapters/node-standin/build.ts", "--kind", "{kind}", "--module-root", "{moduleRoot}", "{source}", "{output}"],
+  "preludeArgs": ["--prelude", "{prelude}"],
+  "run": ["{output}"],
+  "reportFormat": "node-standin"
+}
