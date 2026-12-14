@@ -16,7 +16,9 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 - docs/ir.md: record D74 to D84; design the liveness-aware tracing collector (D76) and SMT integration (D78, D82) for user review.
 - IR code: HIR/LIR data structures, verifiers, text forms per docs/ir.md (branch `ir`).
 - tsm/tsnc: D69 (library entry, tsm test, target/<profile>, TS code to early-error table, scoped `tsm new`) and D70 (type errors as warnings, as tsc). Branch `tsm-n20`.
-- musl loader ignores symbol versions (verified: v1.2.6 / master 7813e911, ldso/dynlink.c binds the default version only): fork Pandapip1/musl, branch `symbol-versioning`, test in libc-test style (running).
+- Done: musl loader binds by symbol version (Pandapip1/musl `symbol-versioning`/`ours` 85c1e34; libc-test test Pandapip1/libc-test `symbol-versioning` 06d8eb7; suite 14 to 13 FAIL, only diff is the new test).
+- GNU ld 2.46 mislinks a reference to `foo@V` (V the default version) when an earlier-linked library also defines `foo`; the binary crashes. Reproduce, fork binutils, fix, upstream (needs approval).
+- Upstream the libc-test symbol-versioning test (needs approval to send).
 - Upstream the musl symbol-versioning patch (needs approval to send).
 - ELF symbol versioning per package version in tsnc's linking; link-time error for two versions in a static link (D68).
 - LLVM fork: CoroSplit frame maps (D29) with C-identifier section names on ELF (D62); starts after the IR revision.

@@ -208,3 +208,12 @@ Recommendation: **A**.
 ### N24. Should `tsm test` accept `--release` and `--profile`?
 
 D69 says tests build in the dev profile. `cargo test --release` exists. Recommendation: yes, dev by default.
+
+### N25. musl: a required symbol version that no loaded library defines (D68)
+
+Our musl fork (Pandapip1/musl `ours`, 85c1e34) now binds imports by version. When a required version is defined nowhere, it fails as "symbol not found"; glibc fails at load time with "version `V' not found".
+
+- **A. Keep "symbol not found"** (minimal, easiest to upstream).
+- **B. Check each library's verneed at load time** for clearer errors; more code.
+
+Recommendation: **A**, offering B upstream if asked.
