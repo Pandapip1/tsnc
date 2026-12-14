@@ -1837,9 +1837,11 @@ type SourceFile = { id: FileId; path: StringId; importsIntrinsics: boolean };
 
 H13 and L11 check the function's `span.file`. A new HIR op, `{ op: "machineInt"; m: "i1" | "i8" | "i16" | "i32" | "i64"; v: bigint }`, makes machine constants, including the `finally` tag. It is pure.
 
-### 21.7 Effects relative to HIR₀ (D99)
+### 21.7 Effects relative to HIR₀ (D99, D129, D160)
 
 Every HIRₛ instruction with effect W or J carries `after: { func: FuncId; resume: ResumeId }`, the HIR₀ resume point right after it (the callee's own point when inlined). Passes keep it, since it is part of the instruction. H11's dataflow is: the current point is the `after` of the latest W/J instruction, and at a block join all predecessors must agree; every guard's frame state must name the current point.
+
+Every HIRₛ block carries `entry: ResumeLink`, the current point at its start, and `origin: { func; block } | null`, the HIR₀ block it was made from (D129, D160). The entry block names HIR₀'s block-0 start point. A block starts a fresh point, with no agreement from its predecessors, only when its `origin` is the HIR₀ block whose start point its `entry` names and that HIR₀ block is a loop header, a handler or a suspension target; otherwise every predecessor's exit point must equal its `entry`. Blocks a pass creates have `origin: null`.
 
 ### 21.8 Invoke result (D99)
 

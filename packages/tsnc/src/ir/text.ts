@@ -7,6 +7,7 @@ import type { LBlock, LFunc, LInst, LModule, LType } from "./lir.js";
 import {
   assumptionSch,
   bindingSch,
+  blockOriginSch,
   blockKindSch,
   contractSch,
   envLayoutSch,
@@ -136,7 +137,9 @@ const printHFunc = (f: HFunc, c: Ctx): string => {
     lines.push(...tableLines(table("frameStates", frameStateSch, f.frameStates, c, "  ")));
     lines.push(...tableLines(table("virtualObjects", virtualObjectSch, f.virtualObjects, c, "  ")));
     f.graph.blocks.forEach((b, i) => {
-      lines.push(`b${i}: handler=${printHandler(b.extra.handler)} entry=${resumeLinkSch.print(b.extra.entry, c)}`);
+      lines.push(
+        `b${i}: handler=${printHandler(b.extra.handler)} entry=${resumeLinkSch.print(b.extra.entry, c)} origin=${blockOriginSch.print(b.extra.origin, c)}`,
+      );
       lines.push(...b.join.map((phi) => printPhi(phi, c)));
       lines.push(
         ...b.insts.map((inst) => {
@@ -246,6 +249,7 @@ const parseHFunc = (p: Parser): HFunc => {
   while (!p.isPunct("}")) {
     const handler = parseBlockHead(p, blocks.length);
     const entry = field(p, "entry", resumeLinkSch);
+    const origin = field(p, "origin", blockOriginSch);
     const join = parsePhis(p);
     const insts: HInstS[] = [];
     while (!at(p, hTermSSch.bare.starts)) {
@@ -256,7 +260,7 @@ const parseHFunc = (p: Parser): HFunc => {
       const inst = makeInstS({ result, hint, span: S.span.parse(p) }, op, after);
       insts.push(inst ?? p.fail(after === null ? `a resume link on ${op.op}` : `no resume link on ${op.op}`));
     }
-    blocks.push({ join, insts, term: hTermSSch.bare.parse(p), extra: { handler, entry } });
+    blocks.push({ join, insts, term: hTermSSch.bare.parse(p), extra: { handler, entry, origin } });
   }
   p.punct("}");
   const f: HFuncS = { stage, ...base, graph: { blocks }, frameStates, virtualObjects };

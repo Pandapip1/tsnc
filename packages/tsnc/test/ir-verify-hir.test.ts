@@ -168,7 +168,7 @@ const generic = fn(
 );
 
 const withEntries = (body: string, entry = "(func=fn0 resume=r0)"): string =>
-  body.replace(/^(b\d+: handler=\S+)$/gm, `$1 entry=${entry}`);
+  body.replace(/^(b\d+: handler=\S+)$/gm, `$1 entry=${entry} origin=none`);
 const speculated = (body: string, states = "(id=fs0 func=fn0 resume=r1 slots=[value(v=%3)] outer=none)", virtuals = ""): string =>
   fn(0, NORMAL, withEntries(body), specTables(states, virtuals), "speculated");
 
@@ -418,7 +418,7 @@ b2: handler=none
     expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("resume=r1 slots=[value(v=%3)]", "resume=r0 slots=[value(v=%3)]")), "H11", "notCurrent");
   });
   test("H11 entry block not linked to the entry resume point", () => {
-    const text = VALID_SPECULATED.replace("b0: handler=none entry=(func=fn0 resume=r0)", "b0: handler=none entry=(func=fn0 resume=r1)");
+    const text = VALID_SPECULATED.replace("b0: handler=none entry=(func=fn0 resume=r0) origin=none", "b0: handler=none entry=(func=fn0 resume=r1) origin=none");
     expectRule(diagnoseSpeculated(text), "H11", "entryPoint");
   });
   test("H11 predecessors disagree with a block's entry point", () => {
@@ -438,13 +438,13 @@ b2: handler=none
     const spec = fn(
       0,
       NORMAL,
-      `b0: handler=none entry=(func=fn0 resume=r0)
+      `b0: handler=none entry=(func=fn0 resume=r0) origin=none
   %4 = toBoolean a=%1${sp}
   branch cond=%4 then=b1 else=b2
-b1: handler=none entry=(func=fn0 resume=r0)
+b1: handler=none entry=(func=fn0 resume=r0) origin=none
   setProp obj=%1 key=name(s=s"x") val=%3 strict=true after=(func=fn0 resume=r1)${sp}
   jump edge=b2
-b2: handler=none entry=(func=fn0 resume=r1)
+b2: handler=none entry=(func=fn0 resume=r1) origin=none
   %5 = guardKind v=%3 prims={int32} obj=none state=fs0${sp}
   return v=%5`,
       specTables("(id=fs0 func=fn0 resume=r1 slots=[value(v=%3)] outer=none)"),
@@ -452,8 +452,43 @@ b2: handler=none entry=(func=fn0 resume=r1)
     );
     assert.deepStrictEqual(diagnose(g), []);
     expectRule(speculatedAgainst(g, spec), "H11", "joinDisagree");
-    const otherEntry = spec.replace("b2: handler=none entry=(func=fn0 resume=r1)", "b2: handler=none entry=(func=fn0 resume=r0)");
+    const otherEntry = spec.replace("b2: handler=none entry=(func=fn0 resume=r1) origin=none", "b2: handler=none entry=(func=fn0 resume=r0) origin=none");
     expectRule(speculatedAgainst(g, otherEntry), "H11", "joinDisagree");
+  });
+  test("H11 a fresh resume point at a block start needs the matching block map entry (D160)", () => {
+    const g = fn(
+      0,
+      NORMAL,
+      `b0: handler=none
+  jump edge=b1
+b1: handler=none
+  setProp obj=%1 key=name(s=s"x") val=%3 strict=true${sp}
+  %4 = toBoolean a=%1${sp}
+  branch cond=%4 then=b1 else=b2
+b2: handler=none
+  return v=%3`,
+      genericTables("(id=r0 block=b0 after=0 live=[%3]), (id=r1 block=b1 after=0 live=[%3]), (id=r2 block=b1 after=1 live=[%3])"),
+    );
+    const spec = (origin1: string): string =>
+      fn(
+        0,
+        NORMAL,
+        `b0: handler=none entry=(func=fn0 resume=r0) origin=(func=fn0 block=b0)
+  jump edge=b1
+b1: handler=none entry=(func=fn0 resume=r1) origin=${origin1}
+  setProp obj=%1 key=name(s=s"x") val=%3 strict=true after=(func=fn0 resume=r2)${sp}
+  %4 = toBoolean a=%1${sp}
+  branch cond=%4 then=b1 else=b2
+b2: handler=none entry=(func=fn0 resume=r2) origin=(func=fn0 block=b2)
+  return v=%3`,
+        specTables(""),
+        "speculated",
+      );
+    assert.deepStrictEqual(diagnose(g), []);
+    assert.deepStrictEqual(speculatedAgainst(g, spec("(func=fn0 block=b1)")), []);
+    expectRule(speculatedAgainst(g, spec("none")), "H11", "joinDisagree");
+    expectRule(speculatedAgainst(g, spec("(func=fn0 block=b2)")), "H11", "joinDisagree");
+    expectRule(speculatedAgainst(g, spec("(func=fn0 block=b9)")), "H11", "badOrigin");
   });
   test("H11 frame state with a missing virtual object", () => {
     const text = speculated(`b0: handler=none\n  deopt state=fs0`, "(id=fs0 func=fn0 resume=r0 slots=[virtual(obj=3)] outer=none)");

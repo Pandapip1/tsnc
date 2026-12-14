@@ -480,6 +480,7 @@ export const blockKindSch = S.sum("k", c("normal"), c("cleanup"), c("catch"));
 
 export const sourceFileSch = S.rec(f("id", S.id("file", fileId)), f("path", str), f("importsIntrinsics", bool));
 export const envLayoutSch = S.rec(f("id", S.id("envl", envLayoutId)), f("slots", S.list(S.rec(f("binding", S.id("bind", bindingId)), f("name", str)))));
+export const blockOriginSch = S.opt(S.rec(f("func", S.id("fn", funcId)), f("block", S.id("b", blockId))));
 export const resumeLinkSch = S.rec(f("func", func), f("resume", S.id("r", resumeId)));
 
 export const layoutSch = S.rec(

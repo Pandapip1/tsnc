@@ -373,7 +373,8 @@ export type HTermS = HTermCommon | { readonly t: "deopt"; readonly state: FrameS
 export type HTerm = HTermS;
 
 export type HBlockExtra0 = { readonly handler: BlockId | null };
-export type HBlockExtraS = { readonly handler: BlockId | null; readonly entry: ResumeLink };
+export type BlockOrigin = { readonly func: FuncId; readonly block: BlockId };
+export type HBlockExtraS = { readonly handler: BlockId | null; readonly entry: ResumeLink; readonly origin: BlockOrigin | null };
 
 export type HGraph0 = Graph<PhiJoin<HType>, HInst0, HTerm0, HBlockExtra0>;
 export type HGraphS = Graph<PhiJoin<HType>, HInstS, HTermS, HBlockExtraS>;

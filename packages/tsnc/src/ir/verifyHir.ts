@@ -415,7 +415,14 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
       }
       const owner = module.generic[entry.func]!;
       const point = owner.resumePoints[entry.resume]!;
-      const fresh = point.after === 0 && blockStartPoints(owner).includes(point.block);
+      const origin = blk.extra.origin;
+      if (origin !== null && module.generic[origin.func]?.graph.blocks[origin.block] === undefined) report("H11", "badOrigin", where);
+      const fresh =
+        point.after === 0 &&
+        origin !== null &&
+        origin.func === entry.func &&
+        origin.block === point.block &&
+        blockStartPoints(owner).includes(point.block);
       if (bi === 0) {
         if (entry.func !== func.id || point.block !== 0 || point.after !== 0) report("H11", "entryPoint", where);
         return;
