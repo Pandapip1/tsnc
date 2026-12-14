@@ -13,7 +13,8 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 
 ## Next
 
-- Harness: `EvalUnsupportedError` is uncatchable, aborts, xfail (D40); tsnc diagnostics decoder (D33) once tsnc's JSON format exists.
+- Harness: eval tests count normally, no xfail, real eval in the stand-in (D45); tsnc diagnostics decoder (D33) once tsnc's JSON format exists.
+- llvm-bindings fork: ORC JIT (D45).
 - tsm CLI: new (D42), build, run, test with npm-like discovery and flags (D41), profiles in the `tsm` field incl. Intl (D34, D21).
 - tsnc driver: rustc-style flags and JSON diagnostics with LSP ranges (D33).
 - LLVM fork (Pandapip1/llvm-project): CoroSplit emits frame maps for the cycle collector (D29), format from docs/ir.md; upstreamable patch; build on edamame.
@@ -32,7 +33,8 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 9. libuv event loop; Node subset: fs, path, process, timers, Buffer.
 10. Node-API host: our napi header with raw 64-bit napi_value (D31), addons always rebuilt from source to bitcode with LTO (D9).
 11. C++ exports: generated headers, libtsm classes, type mapping (D24, D26, D37), exceptions (D38), tsm::Runtime (D39).
-12. Self-hosting: stages 1 to 3, fixed-point check in CI.
+12. eval and `new Function` through ORC JIT in libtsm, with the frontend compiled into libtsm (D45); measure libtsm size and startup.
+13. Self-hosting: stages 1 to 3, fixed-point check in CI.
 
 ## Later
 
