@@ -1,7 +1,8 @@
 import ts from "typescript";
 import { earlyErrors, type EarlyError } from "./early-errors/index.js";
-import { sourceKindOf, type PackageType } from "./goal.js";
-import { ownedByEarlyErrors } from "./negative-codes.js";
+import { sourceKindOf, type PackageType, type SourceKind } from "./goal.js";
+import { linkingErrors, sourceTextRecord, type Loader, type ModuleRecord } from "./linking.js";
+import { negativeCodes, ownedByEarlyErrors } from "./negative-codes.js";
 
 export type DiagnosticPhase = "config" | "syntactic" | "options" | "global" | "semantic" | "declaration";
 
@@ -11,7 +12,7 @@ export type PhasedDiagnostic = {
 };
 
 export type EarlyDiagnostic = {
-  readonly phase: "early";
+  readonly phase: "early" | "linking";
   readonly file: ts.SourceFile;
   readonly error: EarlyError;
   readonly reach: Reach;
@@ -21,6 +22,9 @@ export type EarlyDiagnostic = {
 export type Reach = "static" | "import-call-only";
 
 export type FrontendDiagnostic = PhasedDiagnostic | EarlyDiagnostic;
+
+export const isSpecDiagnostic = (diagnostic: FrontendDiagnostic): diagnostic is EarlyDiagnostic =>
+  diagnostic.phase === "early" || diagnostic.phase === "linking";
 
 export type FrontendResult =
   | {
@@ -46,27 +50,28 @@ const contains = (file: ts.SourceFile, error: EarlyError, diagnostic: ts.Diagnos
   error.start <= diagnostic.start &&
   diagnostic.start + (diagnostic.length ?? 0) <= error.end;
 
-const owner = (spec: readonly { readonly file: ts.SourceFile; readonly error: EarlyError }[], diagnostic: ts.Diagnostic): number => {
-  if (!ownedByEarlyErrors(diagnostic.code)) return -1;
-  return spec.reduce(
-    (best, { file, error }, index) => {
-      if (!contains(file, error, diagnostic)) return best;
+const owner = (spec: readonly Found[], diagnostic: ts.Diagnostic): number =>
+  spec.reduce(
+    (best, { phase, file, error }, index) => {
+      if (!owns(phase, diagnostic.code) || !contains(file, error, diagnostic)) return best;
       const current = spec[best]?.error;
       return current === undefined || error.end - error.start < current.end - current.start ? index : best;
     },
     -1,
   );
-};
 
-type Found = { readonly file: ts.SourceFile; readonly error: EarlyError; readonly reach: Reach };
+type Found = { readonly phase: "early" | "linking"; readonly file: ts.SourceFile; readonly error: EarlyError; readonly reach: Reach };
+
+const owns = (phase: Found["phase"], code: number): boolean =>
+  phase === "early" ? ownedByEarlyErrors(code) : negativeCodes.get(code)?.phase === "resolution";
 
 export const nestUnderEarlyErrors = (
   spec: readonly Found[],
   typescript: readonly PhasedDiagnostic[],
 ): readonly FrontendDiagnostic[] => {
   const owners = typescript.map(({ diagnostic }) => owner(spec, diagnostic));
-  const nested: readonly EarlyDiagnostic[] = spec.map(({ file, error, reach }, index) => ({
-    phase: "early",
+  const nested: readonly EarlyDiagnostic[] = spec.map(({ phase, file, error, reach }, index) => ({
+    phase,
     file,
     error,
     reach,
@@ -111,6 +116,33 @@ const staticallyReached = (program: ts.Program, host: ts.CompilerHost, options: 
   return step(new Set(), roots.map((root) => program.getSourceFile(root)?.fileName ?? root));
 };
 
+const isRelative = (specifier: string): boolean =>
+  specifier.startsWith("./") || specifier.startsWith("../") || specifier.startsWith("/");
+
+const loaderFor = (
+  program: ts.Program,
+  host: ts.CompilerHost,
+  options: ts.CompilerOptions,
+  parsed: readonly { readonly file: ts.SourceFile; readonly kind: SourceKind }[],
+): Loader => {
+  const modules = new Map(parsed.filter(({ kind }) => kind.goal === "module").map(({ file }) => [file.fileName, sourceTextRecord(file)]));
+  const pathOf = (from: string, specifier: string): string | null => {
+    if (isRelative(specifier)) {
+      const directory = from.slice(0, from.lastIndexOf("/"));
+      const joined = specifier.startsWith("/") ? specifier : `${directory}/${specifier}`;
+      const normal = joined.split("/").reduce<readonly string[]>((parts, part) => (part === ".." ? parts.slice(0, -1) : part === "." ? parts : [...parts, part]), []).join("/");
+      return host.fileExists(normal) ? normal : null;
+    }
+    return ts.resolveModuleName(specifier, from, options, host).resolvedModule?.resolvedFileName ?? null;
+  };
+  return (from, request): ModuleRecord | null => {
+    const path = pathOf(from.fileName, request.specifier);
+    if (path === null) return null;
+    if (request.json) return { kind: "json", fileName: path };
+    return modules.get(program.getSourceFile(path)?.fileName ?? path) ?? null;
+  };
+};
+
 const typeScriptPhases = (program: ts.Program, options: ts.CompilerOptions): readonly PhasedDiagnostic[] => [
   ...phased("options", program.getOptionsDiagnostics()),
   ...phased("global", program.getGlobalDiagnostics()),
@@ -132,15 +164,20 @@ export const createFrontend = (input: FrontendInput): FrontendResult => {
     ...phased("config", program.getConfigFileParsingDiagnostics()),
     ...syntactic.flatMap(({ diagnostics }) => phased("syntactic", diagnostics)),
   ];
-  const spec = syntactic
+  const parsed = syntactic
     .filter(({ file, diagnostics }) => !file.isDeclarationFile && diagnostics.length === 0)
-    .flatMap(({ file }) =>
-      earlyErrors(file, sourceKindOf(file, packageTypeOf(file.fileName, host))).map((error) => ({
-        file,
-        error,
-        reach: reached.has(file.fileName) ? ("static" as const) : ("import-call-only" as const),
-      })),
-    );
+    .map(({ file }) => ({ file, kind: sourceKindOf(file, packageTypeOf(file.fileName, host)) }));
+  const reachOf = (file: ts.SourceFile): Reach => (reached.has(file.fileName) ? "static" : "import-call-only");
+  const early: readonly Found[] = parsed.flatMap(({ file, kind }) =>
+    earlyErrors(file, kind).map((error) => ({ phase: "early" as const, file, error, reach: reachOf(file) })),
+  );
+  const load = loaderFor(program, host, input.options, parsed);
+  const linking: readonly Found[] = parsed.flatMap(({ file, kind }) =>
+    kind.goal === "module" && !early.some((found) => found.file === file)
+      ? linkingErrors(sourceTextRecord(file), load).map((error) => ({ phase: "linking" as const, file, error, reach: reachOf(file) }))
+      : [],
+  );
+  const spec = [...early, ...linking];
   const diagnostics = nestUnderEarlyErrors(spec, parsing.length > 0 ? [] : typeScriptPhases(program, input.options));
   const all: readonly FrontendDiagnostic[] = [...parsing, ...diagnostics];
   return all.length > 0

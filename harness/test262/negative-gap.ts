@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import ts from 'typescript';
 import { fromFrontend } from '../../packages/tsnc/dist/src/diagnostic.js';
 import { ambiguousCodes as ambiguousCodeNumbers, negativeCodes } from '../../packages/tsnc/dist/src/negative-codes.js';
-import { createFrontend } from '../../packages/tsnc/dist/src/frontend.js';
+import { createFrontend, isSpecDiagnostic } from '../../packages/tsnc/dist/src/frontend.js';
 import { modesOf, parseFrontmatter } from './frontmatter.ts';
 
 type Phase = "parse" | "resolution";
@@ -177,12 +177,12 @@ const codesFor = async (
   if (result.kind === "program") return { rejected: false, codes: [], fatalCodes: [], unowned: [] };
   const named = result.diagnostics.map((phased) => ({
     diagnostic: fromFrontend(phased, { noEmitOnError: false }),
-    name: phased.phase === "early" ? `ES:${phased.error.clause.id}` : `TS${phased.diagnostic.code}`,
+    name: isSpecDiagnostic(phased) ? `ES:${phased.error.clause.id}` : `TS${phased.diagnostic.code}`,
   }));
   const codesOf = (list: typeof named): readonly string[] => [...new Set(list.map((entry) => entry.name))].sort();
   const fatal = named.filter((entry) => entry.diagnostic.level === "error");
   const unowned = result.diagnostics.flatMap((phased) =>
-    phased.phase !== "early" && phased.phase !== "syntactic" && phased.phase !== "config" && negativeCodes.get(phased.diagnostic.code)?.phase === "parse"
+    !isSpecDiagnostic(phased) && phased.phase !== "syntactic" && phased.phase !== "config" && negativeCodes.get(phased.diagnostic.code)?.phase === "parse"
       ? [`TS${phased.diagnostic.code}`]
       : [],
   );
@@ -208,6 +208,7 @@ const sourceFiles = async (root: string): Promise<readonly string[]> => {
     "packages/tsnc/src/negative-codes.ts",
     "packages/tsnc/src/frontend.ts",
     "packages/tsnc/src/goal.ts",
+    "packages/tsnc/src/linking.ts",
     "packages/tsnc/src/diagnostic.ts",
     "harness/test262/negative-gap.ts",
     "harness/test262/frontmatter.ts",

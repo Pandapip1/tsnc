@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { negativeCodes, type Negative } from "./negative-codes.js";
-import type { DiagnosticPhase, EarlyDiagnostic, FrontendDiagnostic, PhasedDiagnostic } from "./frontend.js";
+import { isSpecDiagnostic, type DiagnosticPhase, type EarlyDiagnostic, type FrontendDiagnostic, type PhasedDiagnostic } from "./frontend.js";
 
 export type { Negative };
 
@@ -249,8 +249,9 @@ export const summaryDiagnostic = (errors: number, warnings: number): Diagnostic 
 };
 
 const parseError: Negative = { phase: "parse", type: "SyntaxError" };
+const resolutionError: Negative = { phase: "resolution", type: "SyntaxError" };
 
-export const fromEarlyError = ({ file, error, reach, typescript }: EarlyDiagnostic): Diagnostic => {
+export const fromEarlyError = ({ phase, file, error, reach, typescript }: EarlyDiagnostic): Diagnostic => {
   const clauseNote: Child = {
     message: `ECMA-262 ${error.clause.title}: https://tc39.es/ecma262/#${error.clause.id}`,
     code: null,
@@ -287,10 +288,10 @@ export const fromEarlyError = ({ file, error, reach, typescript }: EarlyDiagnost
     level: reach === "static" ? "error" : "warning",
     spans: [spanOf(file, error.start, error.end - error.start, true)],
     children: [clauseNote, ...stubNote, ...typescriptNotes],
-    negative: reach === "static" ? parseError : null,
+    negative: reach === "static" ? (phase === "early" ? parseError : resolutionError) : null,
   } as const;
   return { ...partial, rendered: renderHuman(partial) };
 };
 
 export const fromFrontend = (diagnostic: FrontendDiagnostic, fatality: Fatality): Diagnostic =>
-  diagnostic.phase === "early" ? fromEarlyError(diagnostic) : fromTypeScript(diagnostic, fatality);
+  isSpecDiagnostic(diagnostic) ? fromEarlyError(diagnostic) : fromTypeScript(diagnostic, fatality);
