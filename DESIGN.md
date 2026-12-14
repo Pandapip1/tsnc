@@ -163,6 +163,8 @@ These answer docs/ir.md section 16 (Q1 to Q21) and N19 to N21. They are requirem
 - **D69 (N20).** All N20 proposals accepted: `src/lib.ts` builds a library (shared by default, static on request) and `src/main.ts` a binary; `tsm test` builds each `test/**/*.ts` as a binary in the dev profile and runs it, exit status decides; output in `target/<profile>/`; tsnc uses the nearest `tsconfig.json` above the input, error if none; one table keyed by TS diagnostic code maps checker errors to JS early-error types; new projects reference tsnc by a `file:` path until it is published, then a caret range; `tsm new @scope/name` creates directory `name` with the full name in package.json.
 - **D70 (N21).** Same behaviour as tsc: type errors are warnings by default, and fatal when the tsconfig makes them fatal.
 
+- **D71. Refcounts count future references, not the existence of a reference.** An object must be reclaimable as soon as no code can access it again, even if it is still reachable. Example: globals are always reachable through `window`/`globalThis`; if nothing will access the global object or that global again (directly or by any other route) from some point on, the global is reclaimed at that point. This extends Perceus "drop at last use" to globals, properties and anything reachable, and applies to the cycle collector too: reachable-but-dead data does not count as live. How this fits docs/ir.md (ownership analysis, globals, the cycle collector, the exit census) is worked out in the IR doc; tensions go to the user with options. The obvious one: eval is always available (D45), and indirect eval or `new Function` with an unknown string can name any global.
+
 ## Open questions for the user
 
 None open. New ones are added here as they appear.
