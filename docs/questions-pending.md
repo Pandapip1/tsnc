@@ -610,3 +610,13 @@ From the early-error pass, after D174 (Node's goal rules). Node never runs a cla
 - **C. Compile test262 script tests as CommonJS.** Cost: wrong outcomes for exactly the tests that check Script-goal errors.
 
 Recommendation: **A**.
+
+### IA8. Who owns the template LOp type and the op-variant enums (D163, D164)
+
+From U1a. D163 puts `IntrinsicDef` in `packages/intrinsics` (tsnc imports it); D164 makes a `lop` lowering hold a template LOp. So `packages/intrinsics` cannot import tsnc's `LOp` without a cycle.
+
+- **A. `packages/intrinsics` owns `LopTemplate`:** a closed union of the LIR ops intrinsics lower to (`iarith`, `icmp`, `farith`, `fcmp`, `conv`, `loadRaw`, `storeRaw`) with operand fields as argument indices, plus the variant enums they use (`IArithOp`, `ICmpOp`, `FArithOp`, `FCmpOp`, `ConvOp`, `IntBits`, `FloatBits`). tsnc's `LOp` imports the enums, and tsnc checks at compile time that every filled-in `LopTemplate` is assignable to `LOp`. The template's type fields use a structural subset of `LType` (`int`, `float`, `raw`, later `ref` for `loadRef`). Cost: the variant enums move out of tsnc.
+- **B. A type parameter `IntrinsicDef<T>`:** intrinsics declares its rows with its own string-literal unions; tsnc instantiates `T` from `LOp` with a `satisfies` check. Cost: the enum lists exist twice, kept in step only by that check.
+- **C. `LOp` and every LIR type it uses move to `packages/intrinsics`.** Cost: the LIR op type leaves the compiler package.
+
+Recommendation: **A**: one source for each enum, and tsnc still owns `LOp`.
