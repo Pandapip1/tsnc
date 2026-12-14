@@ -242,11 +242,14 @@ Recommendation: **A**, as the run-time side of D126; it disappears as U12 and D4
 
 D118 links one module per executable. The census lists computed `require`/`import()` sites in the self-host set (census.md, "Module graph"; TypeScript has one computed plugin `require`). At such a site the target is known only at run time.
 
-- **A. Bounded targets compiled ahead of time, unbounded ones through the JIT,** the same rule as eval (D59, D72): the string analysis (and the solver, D78) bounds the specifier; every module it can name is compiled into the image; a site it cannot bound loads the source at run time and compiles it through ORC (D45). Cost: needs the eval JIT for unbounded sites, after the slice.
-- **B. Bounded targets ahead of time; unbounded sites a compile error** until D45 lands (D126). Cost: a fence until the JIT exists.
-- **C. Every module the package could contain** (all files in its directory) compiled in. Cost: large images; still wrong for paths outside the package.
+Both computed sites in the self-host set are unbounded: `typescript.js:8405` loads a plugin by a path from the configuration, and `@npmcli/config/lib/index.js:292` loads a module by a computed name. Both sit inside `try`, so the program goes on when the load throws.
 
-Recommendation: **A**, with B's compile error as the D126 state until the JIT lands.
+- **A. Bounded targets compiled ahead of time, unbounded ones through the JIT,** the same rule as eval (D59, D72): every module a bounded specifier can name is compiled into the image; an unbounded site loads the source at run time and compiles it through ORC (D45). Cost: the JIT (D45) comes after the slice, so both self-host sites wait for it, and U18 waits for D45, against D115's slice.
+- **B. Bounded targets ahead of time; unbounded sites a compile error** until D45 lands (D126). Cost: tsnc cannot compile its own source, so U18 is blocked inside the slice, against D115.
+- **C. Every module the package could contain** compiled in. Cost: large images; wrong for paths outside the package, which is exactly what the plugin path is.
+- **D. Bounded targets ahead of time; an unbounded site throws at run time** a catchable error naming the specifier (`not yet implemented: loading uncompiled module "<spec>"`) until the JIT lands, then becomes A. Both self-host sites are inside `try`, so tsnc and tsm still run; a TypeScript plugin or an npm config module that is not in the image fails to load with that error. Cost: a run-time error where Node would load the module, until D45 (like RT1, it needs the user's OK as D126's run-time side).
+
+Recommendation: **D**, becoming A when D45 lands. It is the only option that lets the slice end with self-hosting (D115) without a fence at compile time.
 
 ### LC1. `liveCells()` when e2e programs also run under Node
 
@@ -272,7 +275,7 @@ Recommendation: **A** for the slice: one engine, one behaviour. C can replace it
 
 D133: every pair of concurrently pending async activities must commute (same state and same observable behaviour in every order the scheduler allows), or compilation fails with a diagnostic naming both activities and the object. The read-write question is dropped: under commutativity a read whose result depends on another activity's write counts exactly when it changes state or output (D133). Two edge cases that commutativity alone does not settle remain, as R5 and R6.
 
-How much of tsnc's own source this touches: tools/lang-census.md's table "Writes that concurrent activities could race on" gives, per group, an upper bound (every write to state that is not a local binding of its own function, in every function, since any function may run as a callback, reaction or timer) and the part of it directly inside async functions.
+How much of tsnc's own source this touches: tools/lang-census/census.md's table "Write sites that concurrent activities could race on" gives, per group, an upper bound on write sites without points-to (syntactic write targets, call sites and sites that may run code implicitly) and the syntactic write targets directly inside async functions.
 
 ### R1. Shape of the analysis
 
@@ -372,7 +375,10 @@ The user: "Consider also not using a 'true' event loop and instead for things th
 Options:
 - **A. Full static scheduling.** The compiler emits loops of issues followed by waits for every async pattern, as in the `Promise.all` case. It reaches every fan-out and fan-in, of fixed or dynamic size. Cost: spawning from continuations, servers, data-dependent timers, eval and C++ hosts cannot be fixed at compile time, so they would be compile errors (a fence, D16 and D45); and it can hang where Node finishes, whenever a deferred continuation issues I/O that another request's completion waits for.
 - **B. One scheduler, issue-order delivery, specialised where the schedule is known.** The runtime scheduler keeps the spec's job queue and Node's phases and delivers I/O completions in issue order, sleeping in libuv until the next one in that order arrives; where the compiler can compute the schedule (fan-out started before its first wait), it inlines the same scheduler as A's loop-and-wait. Cost: the same hang as A; head-of-line delay; a specialisation pass to build and verify.
-- **C. One scheduler, arrival-order delivery, specialised where provably equivalent.** The scheduler keeps the spec's job queue and Node's phases and delivers completions in arrival order, as Node does, so it never hangs where Node finishes; outputs are still the same in every run because D133 makes concurrent activities commute. The compiler inlines A's loop-and-wait form only where the deferred continuations issue no I/O, which is exactly where it cannot change any completion. Cost: the schedule, and with it collection points and `liveCells()` timing, varies between runs of async programs.
+- **C. One scheduler, arrival-order delivery, specialised where provably equivalent.** The scheduler keeps the spec's job queue and Node's phases and delivers completions in arrival order, as Node does, so it never hangs where Node finishes. The compiler inlines A's loop-and-wait form only where the deferred continuations issue no I/O; that condition is sufficient for the inlined form to change no completion, not necessary. Costs:
+  - **It mostly declines the user's idea.** In the user's own example the continuation after `fetch` reads the response body, which is I/O, so the loop-and-wait form does not apply; most real fan-outs read a body, a file or a socket after their first await.
+  - **Outputs can differ between runs.** Arrival order changes when allocations happen, so collection points change (19.5), and with them when `WeakRef.deref` starts returning `undefined` and when FinalizationRegistry callbacks run. A program whose output depends on those differs between runs. D133 does not cover this: it is about concurrent activities' writes, not about the collector.
+  - **It breaks 19.5's promise** that the same program with the same input runs the same increments and frees the same cells at the same points, which D13 and D17 rely on. 19.5 would have to say "the same input and the same I/O arrival order". The self-hosting fixed point (D13) is exposed: TypeScript uses WeakMap and WeakRef, and tsm does async I/O, so a compile could in principle depend on arrival order.
 - **D. Keep the plain event loop.** Arrival order, no specialisation. Cost: as C, without the compiled fan-out.
 
 Sub-question (a), only if B is chosen: event-emitting streams count as **(a1)** sources, delivered in arrival order (cost: their handlers' order varies), or **(a2)** a request per chunk, in issue order (cost: more cases that can hang).
@@ -383,10 +389,14 @@ Interaction with the memory machinery:
 | --- | --- | --- | --- | --- |
 | Leak census (D119) | runs after the last wait | runs when the scheduler is idle | runs when the scheduler is idle | runs when the loop is idle |
 | Cycle collection at turn boundaries (D124) | no turns exist; each wait becomes the boundary | each scheduler step is a boundary, in a fixed order | each scheduler step is a boundary, in arrival order | turn boundaries in arrival order |
-| `liveCells()` timing (D92, 19.5) | deterministic | deterministic for the same inputs | deterministic in compiled fan-outs, varies with I/O timing elsewhere | varies with I/O timing |
+| `liveCells()` timing (D92, 19.5) | deterministic | deterministic for the same inputs | varies with I/O arrival order (19.5 would change) | varies with I/O timing |
 | A program that hangs where Node finishes | possible | possible | never | never |
 
-Recommendation: **C**. It keeps the user's compiled loop-and-wait wherever it cannot change behaviour, never hangs where Node finishes, keeps libuv, and gets its determinism of output from D133 rather than from the schedule. The price is that collection timing in async programs is reproducible only inside compiled fan-outs. It needs D133 (R1) first, and it decides the shape of U13's job queue.
+Recommendation: no option keeps all three of: never hanging where Node finishes, 19.5's determinism, and the user's compiled loop-and-wait for real code.
+- **B** keeps determinism and the user's idea, and can hang where Node finishes when a completion waits on a younger task's continuation.
+- **C** never hangs, but gives up 19.5 for async programs and mostly declines the user's idea.
+
+I recommend **B**, with the hang written down as B's semantics: a program whose request waits on a younger task's continuation must await in an order that does not need it. This is the user's idea, and it keeps the determinism that D13 and D17 rely on. If the user ranks "behaves as Node" above determinism, the answer is C, and 19.5 changes as described. Either way it needs D133 (R1) first and decides the shape of U13's job queue.
 
 ## Early errors
 
@@ -404,13 +414,13 @@ Recommendation: **B**.
 
 ### EE3. test262 tests for proposals that are not in ECMA-262
 
-293 negative variants test proposals (`import.source`, `import.defer`) that are not part of ECMA-262 yet. tsnc rejects the syntax because it does not know it, which the harness counts as a pass for a negative test, for the wrong reason.
+293 negative variants test proposals (`import.source`, `import.defer`) that are not part of ECMA-262 yet. tsnc rejects that syntax, so these negative tests pass, and the positive tests for the same proposals fail.
 
-- **A. Count them as correct rejections.** Cost: the pass is accidental; when the proposals land, the tests flip.
-- **B. Implement the proposals.** Cost: work on syntax that may still change; D16 covers ECMA-262, not proposals.
-- **C. Report them separately** as "proposal, not implemented", neither pass nor fail. Cost: a third result category in the harness.
+- **A. Count them as they come out:** the negative tests pass, the positive ones fail. Rejecting syntax that ECMA-262 does not have is the correct behaviour for an ECMA-262 implementation today, so the passes are not accidental. Cost: when a proposal joins ECMA-262, tsnc must implement it, and until then its positive tests count as failures.
+- **B. Implement the proposals now.** Cost: work on syntax that may still change; D16 covers ECMA-262.
+- **C. Report them separately** as neither pass nor fail. Cost: removes 293 variants from the count, which breaks D16 ("nothing is excluded from test262 up front") and principle 3 (no exemptions).
 
-Recommendation: **C**, so the pass rate counts only what tsnc implements.
+Recommendation: **A**. Every test counts, and each result is correct for what ECMA-262 says today.
 
 ### EE4. Early errors in modules reached only through `import()`
 
@@ -430,4 +440,45 @@ TypeScript 6 with `module: nodenext` treats every file as a module, CommonJS fil
 - **C. The tsconfig decides** (`moduleDetection`). Cost: settings can make tsnc disagree with Node about the same file.
 
 Recommendation: **A**.
+
+## Tooling and process
+
+### MAC1. tsnc's minimum macOS version
+
+The macOS proof fails three link checks on the ld warning "built for newer macOS (27.2) than being linked (14.0)": the objects tsnc emits name the running OS version, while the toolchain links for an older deployment target.
+
+- **A. The toolchain's deployment target:** tsnc emits for the target the linker uses (for example `arm64-apple-macosx14.0` from nix's `MACOSX_DEPLOYMENT_TARGET`). Cost: the minimum follows the toolchain, not a decision.
+- **B. A fixed minimum the user picks,** set in the target triple and passed to the linker. Cost: one more setting to keep with the toolchain.
+- **C. The running OS version.** Cost: binaries do not run on older macOS; the linker warning stays unless the toolchain matches.
+
+Recommendation: **A**.
+
+### NIX1. How the flake gets the patched LLVM
+
+The LLVM fork Pandapip1/llvm-project `ours` is llvmorg-23.1.5 plus e603d6083d (coroutine frame maps, D29). Every option rebuilds LLVM, about 20 minutes on edamame for X86 and AArch64.
+
+- **A. Override `llvmPackages_23`** with the fork as its source. Cost: the flake depends on the fork's repository.
+- **B. A patch file in tsnc,** `nix/llvm/coro-frame-maps.patch`, applied to nixpkgs' LLVM 23.1.5. Cost: the patch is copied from the fork and must be kept in step with it.
+- **C. A or B, plus a binary cache on edamame** (nix-serve or attic) later, so other machines download the build. Cost: a service to run.
+- **D. Build LLVM outside nix.** Cost: the toolchain is no longer reproducible from the flake.
+
+Recommendation: **B** now, **C** later.
+
+### NIX2. Which LLVM targets the build includes
+
+- **A. All targets,** as nixpkgs builds them. Cost: about twice the build time; the cross-object proof covers only the targets tsnc tests.
+- **B. Only tsnc's targets now:** X86 and AArch64, plus what the Windows targets (D65) need. Cost: D113 adds 32-bit ARM and RISC-V later, each a rebuild.
+
+Recommendation: **B**, widened when D113's targets start.
+
+### MERGE1. May `ir` merge before H18 and H19 exist?
+
+H18 (invalidation sets) and H19 (future reads) wait on points-to (IG13). Merging `ir` now leaves two section 4.8 rules unimplemented on main, which needs the user's explicit OK (principle 3: no known gaps).
+
+- **A. Merge now,** with H18 and H19 as backlog items that land with U7 and U8. Cost: main carries a verifier that checks two rules fewer than docs/ir.md says.
+- **B. Wait** until IG13 is answered and H18 and H19 are built. Cost: everything that depends on `ir` (every unit) waits.
+
+Separately, IG10 must be answered before any merge: the `forInAndTdz` test is red until then.
+
+Recommendation: **A**, once IG10 is answered and fixed; it unblocks U1 while H18 and H19 have no user yet (nothing produces `kill` or `guardAssumption` before U7 and U8).
 
