@@ -125,59 +125,127 @@ describe("tsnc CLI", () => {
     }
   });
 
-  test("checker errors that are JS early errors are fatal and carry their negative-test info", async () => {
-    const cases: readonly (readonly [number, string])[] = [
-      [1014, "function f(...a, b) {}"],
-      [1054, "const o = { get a(x: number) { return x; } };"],
-      [1101, "with ({}) {}"],
-      [1102, "function f() { 'use strict'; delete f; }"],
-      [1107, "continue;"],
-      [1155, "const x;"],
-      [1163, "function f() { yield 1; }"],
-      [1190, "for (const x = 1 of []) {}"],
-      [1214, "let let = 1;"],
-      [1215, "var eval = 1;"],
-      [1308, "function g() { await 1; }"],
-      [1359, "async function h() { var await; }"],
-      [1103, "for await (const x of []) {}"],
-      [1113, "switch (0) { default: default: }"],
-      [1114, "a: a: ;"],
-      [1186, "const [...a = 1] = [];"],
-      [1347, "function f(a = 1) { 'use strict'; }"],
-      [17012, "new.foo;"],
-      [18011, "class C { #x = 1; m() { delete this.#x; } }"],
-      [18016, "this.#y;"],
-      [2357, "1++;"],
-      [2364, "1 = 2;"],
-      [2462, "const [...a, b] = [];"],
-      [2487, "for (1 of []) {}"],
-      [2815, "class C { x = arguments; }"],
-      [2392, "class C { constructor() {} constructor() {} }"],
-      [2492, "try {} catch (e) { let e = 1; }"],
-      [2660, "function f() { super.x; }"],
-    ];
-    const topLevel: readonly (readonly [number, string])[] = [
-      [1104, "continue;"],
-      [1105, "break;"],
-      [1116, "l: while (true) { break nolabel; }"],
-      [1108, "return 1;"],
-    ];
-    const input = await source(
-      "early.ts",
-      `export {};\n${topLevel.map(([, code]) => code).join("\n")}\n${cases.map(([, code], index) => `function case${index}() { ${code} }`).join("\n")}\n`,
-    );
+  const clauseOf = (diagnostic: Record<string, unknown>): string | null => {
+    const children = diagnostic["children"];
+    if (!Array.isArray(children)) return null;
+    const notes = children.map(record).map((child) => String(child["message"]));
+    const link = notes.find((message) => message.startsWith("ECMA-262 "));
+    return link === undefined ? null : (/#([a-z0-9-]+)$/.exec(link)?.[1] ?? null);
+  };
+
+  const earlyErrorsByLine = (stderr: string): ReadonlyMap<number, readonly string[]> => {
+    const byLine = new Map<number, string[]>();
+    for (const diagnostic of jsonLines(stderr).map(record)) {
+      const clause = clauseOf(diagnostic);
+      const spans = diagnostic["spans"];
+      if (clause === null || !Array.isArray(spans) || spans.length === 0) continue;
+      assert.equal(diagnostic["level"], "error");
+      assert.equal(diagnostic["code"], null);
+      assert.deepEqual(diagnostic["negative"], { phase: "parse", type: "SyntaxError" });
+      const line = Number(record(spans[0])["line_start"]);
+      byLine.set(line, [...(byLine.get(line) ?? []), clause]);
+    }
+    return byLine;
+  };
+
+  const expectRules = async (name: string, header: string, cases: readonly (readonly [string, string])[]): Promise<void> => {
+    const input = await source(name, `${header}${cases.map(([, code]) => code).join("\n")}\n`);
+    const result = run(project, [input, "--error-format=json"]);
+    assert.equal(result.status, 1);
+    const byLine = earlyErrorsByLine(result.stderr);
+    const offset = header.split("\n").length;
+    cases.forEach(([clause, code], index) => {
+      assert.ok((byLine.get(offset + index) ?? []).includes(clause), `${clause} was not reported for: ${code}`);
+    });
+    assert.equal(jsonLines(result.stderr).map(record).some((diagnostic) => diagnostic["message"] === "code generation is not implemented"), false);
+  };
+
+  test("the early-error pass reports one rule of each family in module code, citing its clause", async () => {
+    await expectRules("early-module.ts", "export {};\n", [
+      ["sec-block-static-semantics-early-errors", "function c0() { { let a; let a; } }"],
+      ["sec-let-and-const-declarations-static-semantics-early-errors", "function c1() { const x; }"],
+      ["sec-for-statement-static-semantics-early-errors", "function c2() { for (let i = 0; ;) { var i; } }"],
+      ["sec-for-in-and-for-of-statements-static-semantics-early-errors", "function c3() { for (let x of []) { var x; } }"],
+      ["sec-continue-statement-static-semantics-early-errors", "function c4() { continue; }"],
+      ["sec-break-statement-static-semantics-early-errors", "function c5() { break; }"],
+      ["sec-switch-statement-static-semantics-early-errors", "function c6() { switch (0) { case 1: let a; case 2: let a; } }"],
+      ["sec-labelled-statements-static-semantics-early-errors", "function c7() { L: function f() {} }"],
+      ["sec-try-statement-static-semantics-early-errors", "function c8() { try {} catch (e) { let e; } }"],
+      ["sec-parameter-lists-static-semantics-early-errors", "function c9(a: number, a: number) {}"],
+      ["sec-function-definitions-static-semantics-early-errors", 'function c10(a = 1) { "use strict"; }'],
+      ["sec-arrow-function-definitions-static-semantics-early-errors", 'const c11 = (a = 1) => { "use strict"; };'],
+      ["sec-method-definitions-static-semantics-early-errors", "const c12 = { m(a: number) { let a; } };"],
+      ["sec-generator-function-definitions", "function* c13(x = yield) {}"],
+      ["sec-async-function-definitions", "async function c14(x = await 1) {}"],
+      ["sec-class-definitions-static-semantics-early-errors", "class C15 { constructor() {} constructor() {} }"],
+      ["sec-delete-operator-static-semantics-early-errors", "function c16() { delete c16; }"],
+      ["sec-update-expressions-static-semantics-early-errors", "function c17() { 1++; }"],
+      ["sec-assignment-operators-static-semantics-early-errors", "function c18() { 1 = 2; }"],
+      ["sec-destructuring-assignment-static-semantics-early-errors", "function c19() { let a, b; [...a, b] = []; }"],
+      ["sec-object-initializer-static-semantics-early-errors", "function c20() { return { __proto__: 1, __proto__: 2 }; }"],
+      ["sec-identifiers-static-semantics-early-errors", "function c21() { let package = 1; }"],
+      ["sec-left-hand-side-expressions-static-semantics-early-errors", "function c22(a: any) { return a?.b`c`; }"],
+      ["sec-primary-expression-regular-expression-literals-static-semantics-early-errors", "function c23() { return /a/gg; }"],
+      ["sec-static-semantics-containsduplicatelabels", "function c24() { a: a: ; }"],
+      ["sec-static-semantics-containsundefinedbreaktarget", "function c25() { x: while (true) { break y; } }"],
+      ["sec-static-semantics-containsundefinedcontinuetarget", "function c26() { while (true) { x: { continue x; } } }"],
+      ["sec-with-statement-static-semantics-early-errors", "function c27() { with ({}) {} }"],
+      ["sec-if-statement-static-semantics-early-errors", "function c28() { if (true) L: function f() {} }"],
+      ["sec-while-statement-static-semantics-early-errors", "function c29() { while (true) L: function f() {} }"],
+      ["sec-module-semantics-static-semantics-early-errors", "export { c0 as dup, c1 as dup };"],
+      ["sec-exports-static-semantics-early-errors", "export { if };"],
+      ["sec-imports-static-semantics-early-errors", 'import { m1, m1 } from "./early-module.js";'],
+    ]);
+  });
+
+  test("the early-error pass reports script rules", async () => {
+    await expectRules("early-script.ts", "", [
+      ["sec-scripts-static-semantics-early-errors", "new.target;"],
+      ["sec-return-statement", "return;"],
+    ]);
+  });
+
+  test("a TypeScript diagnostic at an early error's span becomes a note under it (D132)", async () => {
+    const input = await source("nested.ts", "export {};\nfunction f(eval: number) { return eval; }\n");
     const result = run(project, [input, "--error-format=json"]);
     assert.equal(result.status, 1);
     const diagnostics = jsonLines(result.stderr).map(record);
-    for (const [code] of [...topLevel, ...cases]) {
-      const found = diagnostics.filter((diagnostic) => record(diagnostic["code"] ?? {})["code"] === `TS${code}`);
-      assert.ok(found.length > 0, `TS${code} was not reported`);
-      for (const diagnostic of found) {
-        assert.equal(diagnostic["level"], "error", `TS${code}`);
-        assert.deepEqual(diagnostic["negative"], { phase: "parse", type: "SyntaxError" }, `TS${code}`);
-      }
-    }
-    assert.equal(diagnostics.some((diagnostic) => diagnostic["message"] === "code generation is not implemented"), false);
+    const early = diagnostics.find((diagnostic) => clauseOf(diagnostic) === "sec-identifiers-static-semantics-early-errors");
+    assert.ok(early !== undefined);
+    const children = early["children"];
+    assert.ok(Array.isArray(children));
+    const notes = children.map(record);
+    assert.ok(notes.some((note) => record(note["code"] ?? {})["code"] === "TS1215" && note["level"] === "note"));
+    assert.equal(diagnostics.some((diagnostic) => record(diagnostic["code"] ?? {})["code"] === "TS1215"), false);
+    const human = run(project, [input]);
+    assert.match(human.stderr, /^error: 'eval' cannot be bound in strict mode code\n/m);
+    assert.match(human.stderr, /= note: ECMA-262 Identifiers: Early Errors: https:\/\/tc39\.es\/ecma262\/#sec-identifiers-static-semantics-early-errors\n/);
+    assert.match(human.stderr, /= note\[TS1215\]: /);
+  });
+
+  test("Annex B sloppy-mode forms are not early errors", async () => {
+    const sloppy = join(project, "sloppy");
+    await mkdir(sloppy, { recursive: true });
+    await writeFile(
+      join(sloppy, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { target: "es2025", module: "preserve", allowJs: true, strict: false, alwaysStrict: false, ignoreDeprecations: "6.0" } }),
+    );
+    await writeFile(
+      join(sloppy, "annexb.js"),
+      [
+        "{ function f() {} function f() {} }",
+        "if (true) function g() {}",
+        "L: function h() {}",
+        "try {} catch (e) { var e; }",
+        'var s = "\\07" + 010;',
+        "var o = { __proto__: null };",
+        "({ __proto__: o.a, __proto__: o.b } = {});",
+        "with (o) {}",
+      ].join("\n") + "\n",
+    );
+    const result = run(sloppy, ["annexb.js", "--error-format=json"]);
+    const early = jsonLines(result.stderr).map(record).filter((diagnostic) => clauseOf(diagnostic) !== null);
+    assert.deepEqual(early, []);
   });
 
   test("a syntax error is a parse-phase SyntaxError", async () => {

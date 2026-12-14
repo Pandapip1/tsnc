@@ -24,6 +24,7 @@ const destructuringAssignment = clause(
   "sec-destructuring-assignment-static-semantics-early-errors",
   "Destructuring Assignment: Early Errors",
 );
+const arrowFunctions = clause("sec-arrow-function-definitions", "Arrow Function Definitions");
 const generators = clause("sec-generator-function-definitions", "Generator Function Definitions");
 const asyncFunctions = clause("sec-async-function-definitions", "Async Function Definitions");
 const classDefinitions = clause("sec-class-definitions-static-semantics-early-errors", "Class Definitions: Early Errors");
@@ -141,9 +142,14 @@ const objectLiteralErrors = (node: ts.ObjectLiteralExpression, ctx: Context): re
       const misplacedModifiers = (ts.canHaveModifiers(property) ? ts.getModifiers(property) ?? [] : []).filter(
         (modifier) => !(ts.isMethodDeclaration(property) && modifier.kind === ts.SyntaxKind.AsyncKeyword),
       );
-      const modifierErrors = misplacedModifiers.map((modifier) =>
-        error(objectInitializer, ctx.file, modifier, `'${modifier.getText(ctx.file)}' cannot modify an object literal property`),
-      );
+      const prefixed =
+        (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
+        property.getStart(ctx.file) !== property.name.getStart(ctx.file);
+      const modifierErrors = prefixed
+        ? [error(objectInitializer, ctx.file, property, "only a method can have a prefix such as 'async' in an object literal")]
+        : misplacedModifiers.map((modifier) =>
+            error(objectInitializer, ctx.file, modifier, `'${modifier.getText(ctx.file)}' cannot modify an object literal property`),
+          );
       const cover =
         !pattern && ts.isShorthandPropertyAssignment(property) && property.objectAssignmentInitializer !== undefined
           ? [error(objectInitializer, ctx.file, property, "a shorthand property with an initializer is only allowed in a destructuring pattern")]
@@ -333,6 +339,9 @@ const superErrors = (node: ts.Node, ctx: Context): readonly EarlyError[] => {
 };
 
 const metaPropertyErrors = (node: ts.MetaProperty, ctx: Context): readonly EarlyError[] => {
+  if (node.name.getText(ctx.file).includes("\\")) {
+    return [error(metaProperties, ctx.file, node.name, "a meta property name cannot contain escape sequences")];
+  }
   if (node.keywordToken === ts.SyntaxKind.NewKeyword) {
     if (node.name.text !== "target") return [error(metaProperties, ctx.file, node, `'new.${node.name.text}' is not a meta property`)];
     return ctx.newTarget ? [] : [error(ctx.enclosing, ctx.file, node, "'new.target' is only allowed in functions")];
@@ -370,7 +379,20 @@ export const awaitAllowed = (node: ts.Node, ctx: Context, what: string): readonl
   return [];
 };
 
+const lineTerminatorBefore = (file: ts.SourceFile, from: number, to: number): boolean => /[\n\r\u2028\u2029]/.test(file.text.slice(from, to));
+
+const arrowErrors = (node: ts.ArrowFunction, ctx: Context): readonly EarlyError[] => {
+  const arrow = node.equalsGreaterThanToken;
+  const previous = node.parameters.end;
+  const close = ctx.file.text.lastIndexOf(")", arrow.getStart(ctx.file));
+  const headEnd = close >= previous ? close + 1 : previous;
+  return lineTerminatorBefore(ctx.file, headEnd, arrow.getStart(ctx.file))
+    ? [error(arrowFunctions, ctx.file, arrow, "a line terminator cannot come before '=>'")]
+    : [];
+};
+
 export const checkExpression = (node: ts.Node, ctx: Context): readonly EarlyError[] => {
+  if (ts.isArrowFunction(node)) return arrowErrors(node, ctx);
   if (ts.isIdentifier(node)) return identifierErrors(node, roleOf(node), ctx);
   if (ts.isPrivateIdentifier(node)) return privateIdentifierErrors(node, ctx);
   if (ts.isObjectLiteralExpression(node)) return objectLiteralErrors(node, ctx);

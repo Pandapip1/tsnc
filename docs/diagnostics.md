@@ -10,14 +10,14 @@ Every run that reports errors or warnings ends with one more diagnostic, with no
 | --- | --- | --- |
 | `$message_type` | `"diagnostic"` | always |
 | `message` | string | first line of the TypeScript message |
-| `code` | `{code: "TS2322", explanation: null}` or `null` | TypeScript error number with a `TS` prefix; `null` for tsnc's own diagnostics |
+| `code` | `{code: "TS2322", explanation: null}` or `null` | TypeScript error number with a `TS` prefix; `null` for tsnc's own diagnostics, including early errors |
 | `level` | `"error"`, `"warning"`, `"note"`, `"help"` | TypeScript categories Error, Warning, Message, Suggestion; checker errors are `warning` unless fatal, see below |
 | `spans` | array of span | primary location first; empty for diagnostics without a location |
 | `children` | array of child | the rest of a TypeScript message chain as `note`s, then TypeScript related information |
 | `rendered` | string | the human format, ending in a newline |
 | `negative` | `{phase, type}` or `null` | what a test262 negative test needs, see below |
 
-A child has `message`, `code` (`null`), `level`, `spans`, `children` (always empty) and `rendered` (`null`).
+A child has `message`, `code` (`null`, or the TS code of a TypeScript diagnostic nested under an early error), `level`, `spans`, `children` (always empty) and `rendered` (`null`).
 
 ## Span
 
@@ -33,9 +33,27 @@ tsnc behaves like tsc:
 - All other checker errors (type errors) are `warning`. Compilation goes on, so the run ends with the code generation diagnostic.
 - `noEmitOnError: true` in the tsconfig turns type errors into `error` and stops compilation before code generation. It is the only tsconfig option tsnc reads for this; every other option (`strict`, `skipLibCheck`, `target`, ...) only changes which diagnostics the TypeScript checker produces. `noEmit` is forced on, because tsnc never emits JavaScript.
 
+## Early errors (D100, D132)
+
+tsnc has its own early-error pass, `packages/tsnc/src/early-errors/`, written against the ECMA-262 draft (tc39/ecma262 main, November 2026), Annex B included. It runs on every non-declaration source file once TypeScript has parsed the program without syntax errors. Its rules are grouped by spec clause:
+
+| module | clauses |
+| --- | --- |
+| `lexical.ts` | identifier names, numeric and string literals, regular expression literals, template literals |
+| `expressions.ts` | identifiers, object initializer, left-hand-side expressions, `super`, meta properties, import calls, update, `delete`, `**`, `??`, assignment, destructuring assignment, `yield` and `await` |
+| `statements.ts` | block, `let`/`const`/`using`, binding patterns, statement positions, `if` (with Annex B function clauses), loops, `for-in`/`for-of` (with Annex B initializers), `continue`, `break`, `return`, `with`, `switch`, labels, `try` (with Annex B catch `var`) |
+| `functions.ts` | parameter lists, function, arrow, method, generator and async definitions, class definitions and static blocks |
+| `modules.ts` | scripts, modules, imports, exports, import and export placement |
+| `semantics.ts` | the syntax-directed operations the rules use (BoundNames, LexicallyDeclaredNames, VarDeclaredNames, AssignmentTargetType, PropName, ...) |
+| `index.ts` | the walk, which carries the grammar parameters ([Yield], [Await], [Return]), strictness, labels and private names down the tree |
+
+Each early error is an `error` with `code: null`, `negative: {"phase": "parse", "type": "SyntaxError"}`, and a first note naming its clause with a link to `https://tc39.es/ecma262/#<clause id>`. Regular expression patterns are checked by the RegExp parser of the engine running tsnc (ParsePattern), after the pass checks the flags itself.
+
+The pass owns each early error (D132). A TypeScript diagnostic with exactly the same span whose code is in the table below or is one of the ambiguous codes becomes a note under the tsnc error, keeping its TS code (`= note[TS1101]: ...` in the human format) instead of being reported on its own.
+
 ## Negative tests
 
-`negative` is `null` unless the diagnostic is what a test262 negative test expects. `{"phase": "parse", "type": "SyntaxError"}` is given to every syntax error from the TypeScript parser and to every checker diagnostic in `packages/tsnc/src/early-errors.ts`, one table keyed by TS code:
+`negative` is `null` unless the diagnostic is what a test262 negative test expects. `{"phase": "parse", "type": "SyntaxError"}` is given to every early error from the pass, to every syntax error from the TypeScript parser, and to every checker diagnostic in `packages/tsnc/src/negative-codes.ts`, one table keyed by TS code:
 
 | TS code | meaning |
 | --- | --- |
@@ -57,11 +75,11 @@ tsnc behaves like tsc:
 
 All other diagnostics, including type errors, have `negative: null`.
 
-Codes that also cover legal JavaScript are left out of the table on purpose: TS1117 (duplicate properties; only a duplicate `__proto__` is an error), TS2300 and TS2393 (duplicate identifiers and functions, legal for `var` and sloppy functions) and TS2451 (redeclared block-scoped variable, legal for Annex B block functions). Whether to tell these apart with our own check is an open question.
+Codes that also cover legal JavaScript are left out of the table: TS1117 (duplicate properties; only a duplicate `__proto__` is an error), TS2300 and TS2393 (duplicate identifiers and functions, legal for `var` and sloppy functions) and TS2451 (redeclared block-scoped variable, legal for Annex B block functions). The early-error pass decides these cases from the spec.
 
 ### Gap check
 
-`node harness/test262/negative-gap.ts [--suite <test262 checkout>]` runs every test262 test with `negative.phase` parse or resolution through the tsnc frontend, in sloppy and strict mode (module tests as modules), and fails if the result differs from `harness/test262/negative-gap.json`. That file records the tests tsnc still accepts, with the TS codes reported for them. `--update` rewrites it. The tool loads no TypeScript lib files and sets `alwaysStrict: false` (with `ignoreDeprecations: "6.0"`, since TypeScript 6.0 deprecates sloppy mode) so that sloppy tests really run sloppy. It also runs the valid tests of the directories listed in `positives.directories` and records every one that tsnc rejects (`falsePositives`, mostly TypeScript parser limits such as TS1260 and TS1005) and every one that reports a code that also covers legal JavaScript (`ambiguousCodes`). Tests whose frontmatter is invalid (the harness runner calls this `invalid-metadata`) are listed under `invalidMetadata`.
+`node harness/test262/negative-gap.ts [--suite <test262 checkout>]` runs every test262 test with `negative.phase` parse or resolution through the tsnc frontend, in sloppy and strict mode (module tests as modules), and fails if the result differs from `harness/test262/negative-gap.json`. That file records the tests tsnc still accepts, with the TS codes reported for them. `--update` rewrites it. The tool loads no TypeScript lib files and sets `alwaysStrict: false` (with `ignoreDeprecations: "6.0"`, since TypeScript 6.0 deprecates sloppy mode) so that sloppy tests really run sloppy. It fails when a variant reports a parse-phase table code that is not nested under a tsnc early error (`unownedTableCodes`, D132). Fatal codes in the record are TS codes or `ES:<clause id>` for early errors. It also runs the valid tests of the directories listed in `positives.directories` and records every one that tsnc rejects (`falsePositives`, mostly TypeScript parser limits such as TS1260 and TS1005) and every one that reports a code that also covers legal JavaScript (`ambiguousCodes`). Tests whose frontmatter is invalid (the harness runner calls this `invalid-metadata`) are listed under `invalidMetadata`.
 
 ## Human format
 

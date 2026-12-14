@@ -128,7 +128,7 @@ const optionsFor = (variant: Variant): ts.CompilerOptions => ({
 });
 
 const hostFor = (virtualPath: string, text: string, options: ts.CompilerOptions): ts.CompilerHost => {
-  const base = ts.createCompilerHost(options);
+  const base = ts.createCompilerHost(options, true);
   return {
     ...base,
     fileExists: (file) => file === virtualPath || base.fileExists(file),

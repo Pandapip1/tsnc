@@ -74,7 +74,7 @@ export const createFrontend = (input: FrontendInput): FrontendResult => {
     rootNames: input.rootNames,
     options: input.options,
     configFileParsingDiagnostics: input.configDiagnostics,
-    ...(input.host === null ? {} : { host: input.host }),
+    host: input.host ?? ts.createCompilerHost(input.options, true),
   });
   const parsing = [
     ...phased("config", program.getConfigFileParsingDiagnostics()),

@@ -153,16 +153,6 @@ const visit = (node: ts.Node, ctx: Context): readonly EarlyError[] =>
 
 const goalOf = (file: ts.SourceFile): Goal => (ts.isExternalModule(file) ? "module" : "script");
 
-const firstPerSpan = (errors: readonly EarlyError[]): readonly EarlyError[] => {
-  const seen = new Set<string>();
-  return errors.filter((each) => {
-    const key = `${each.start}:${each.end}`;
-    const repeated = seen.has(key);
-    seen.add(key);
-    return !repeated;
-  });
-};
-
 export const earlyErrors = (file: ts.SourceFile, options: ts.CompilerOptions): readonly EarlyError[] => {
   const goal = goalOf(file);
   const ctx: Context = {
@@ -185,5 +175,5 @@ export const earlyErrors = (file: ts.SourceFile, options: ts.CompilerOptions): r
     enclosing: goal === "module" ? modules : scripts,
   };
   const errors = [...checkSourceFile(file, ctx), ...file.statements.flatMap((statement) => visit(statement, ctx))];
-  return firstPerSpan([...errors].sort((a, b) => a.start - b.start || a.end - b.end));
+  return [...errors].sort((a, b) => a.start - b.start || a.end - b.end);
 };

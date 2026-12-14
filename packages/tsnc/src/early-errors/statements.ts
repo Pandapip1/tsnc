@@ -37,6 +37,7 @@ const forInInitializers = clause("sec-initializers-in-forin-statement-heads", "I
 const continueStatement = clause("sec-continue-statement-static-semantics-early-errors", "The continue Statement: Early Errors");
 const breakStatement = clause("sec-break-statement-static-semantics-early-errors", "The break Statement: Early Errors");
 const returnStatement = clause("sec-return-statement", "The return Statement");
+const throwStatement = clause("sec-throw-statement", "The throw Statement");
 const withStatement = clause("sec-with-statement-static-semantics-early-errors", "The with Statement: Early Errors");
 const switchStatement = clause("sec-switch-statement-static-semantics-early-errors", "The switch Statement: Early Errors");
 const switchGrammar = clause("sec-switch-statement", "The switch Statement");
@@ -273,6 +274,13 @@ export const checkStatement = (node: ts.Node, ctx: Context): readonly EarlyError
     return ctx.labels.some((label) => label.name === name)
       ? []
       : [error(undefinedBreak, ctx.file, node.label, `'break ${name}' does not name an enclosing statement`)];
+  }
+  if (ts.isThrowStatement(node)) {
+    const keywordEnd = node.getStart(ctx.file) + "throw".length;
+    const missing = node.expression.getWidth(ctx.file) === 0;
+    return missing || /[\n\r\u2028\u2029]/.test(ctx.file.text.slice(keywordEnd, node.expression.getStart(ctx.file)))
+      ? [error(throwStatement, ctx.file, node, "a line terminator cannot follow 'throw'")]
+      : [];
   }
   if (ts.isReturnStatement(node)) return ctx.return ? [] : [error(returnStatement, ctx.file, node, "'return' is only allowed in functions")];
   if (ts.isWithStatement(node)) {
