@@ -33,8 +33,7 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
   - test each of the 15 branches alone in upstream's static configuration (only create-target-machine-null ran: 138/138); squash fixups, drop [UNTESTED] prefixes; needs edamame.
   - fix: Metadata and Attribute wrappers don't keep their owners alive; Values taken from a module before Linker consumes it dangle; AttrKind typings out of date.
   - tsnc proof (proofs/llvm-bindings, branch `llvm-proof` 03b469a): re-pin the fork to a83ab54, commit package-lock.json, cap CMAKE_BUILD_PARALLEL_LEVEL; run on Linux x86_64 and macOS arm64 (Mac needs about 1 GB more free disk).
-- tsm: library crate type and entry (`src/lib.ts`), test discovery and `tsm test`, target directory layout, version specifier of tsnc in new projects (see report of branch `tsm-cli`).
-- tsnc: code generation behind the driver; early-error to test262 phase mapping for checker diagnostics (docs/diagnostics.md).
+- tsnc: code generation behind the driver. Shrink `harness/test262/negative-gap.json` (2584 of 8988 negative test262 variants are still accepted); rerun `node harness/test262/negative-gap.ts` after each change to the early-error table.
 - LLVM fork (Pandapip1/llvm-project): CoroSplit emits frame maps for the cycle collector (D29), format from docs/ir.md; upstreamable patch; build on edamame.
 - Decide N19 (two versions of a package on glibc/musl and in static links).
 
@@ -56,6 +55,7 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 
 ## Later
 
+- test262 metadata bug: test/language/comments/hashbang/module.js and test/language/module-code/import-attributes/allow-nlt-before-with.js (flags `[module, raw]`), upstream report (needs approval).
 - Drop the vendored `packages/tsm/src/vendor/npm-get-workspaces.ts` once npm exports get-workspaces.
 - Upstream: npm export of get-workspaces (needs approval to send).
 - Node's own test suite runner for fs, path, process, timers, Buffer.
