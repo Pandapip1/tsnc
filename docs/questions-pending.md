@@ -600,3 +600,13 @@ From U1h. Linux, the BSDs and macOS return 0; Windows returns -EINVAL.
 - **C. A caller error with undefined behaviour,** untested; only the runtime's page table guards it.
 
 Recommendation: **A** (principle 6).
+
+### EE9. How tsnc compiles a Script-goal file
+
+From the early-error pass, after D174 (Node's goal rules). Node never runs a classic Script: a file is ESM or CommonJS, and CommonJS is parsed as the body of Node's wrapper function (so top-level `return`, `new.target` and `arguments` are legal, and `import`, `export`, `import.meta` are errors). test262's non-module tests are Script goal, so under Node's rules alone a script test that checks a Script-goal error (top-level `return`, `new.target`) would be accepted as CommonJS. Six gap-check failures wait on this.
+
+- **A. A goal option on the tsnc command line,** `--goal=script|module|commonjs`, defaulting to Node's rules; the test262 harness passes `script`. Cost: one more option, used only by the harness and embedders.
+- **B. A file extension meaning Script** (for example `.script.js`). Cost: an invented convention Node does not have.
+- **C. Compile test262 script tests as CommonJS.** Cost: wrong outcomes for exactly the tests that check Script-goal errors.
+
+Recommendation: **A**.
