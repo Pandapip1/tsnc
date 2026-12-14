@@ -1,0 +1,66 @@
+import type { BlockId, FrameStateId, FuncId, ValueId } from "./skeleton.js";
+
+export type Where =
+  | { readonly k: "func" }
+  | { readonly k: "join"; readonly block: BlockId; readonly index: number }
+  | { readonly k: "inst"; readonly block: BlockId; readonly index: number }
+  | { readonly k: "term"; readonly block: BlockId }
+  | { readonly k: "block"; readonly block: BlockId }
+  | { readonly k: "frameState"; readonly state: FrameStateId };
+
+export type HirWhy = {
+  readonly H1: "order" | "tableId";
+  readonly H2: "undefined" | "notDominated";
+  readonly H3: "incomingCount" | "incomingFrom" | "incomingType" | "singlePred";
+  readonly H4: "operandType" | "resultPresence" | "badRef" | "badType";
+  readonly H5: "condType" | "caseNotConst" | "caseDuplicate";
+  readonly H6: "handlerPhis" | "handlerStart" | "handlerIsEntry" | "handlerNormalEdge" | "caughtElsewhere";
+  readonly H7: "handlerSees";
+  readonly H8: "yieldKind" | "awaitKind" | "targetPhis" | "targetStart" | "targetIsHandler" | "resumedElsewhere";
+  readonly H9: "tailCallKind" | "tailCallHandler";
+  readonly H10: "bothStages";
+  readonly H11: "badState" | "badResume" | "slotCount" | "slotUnavailable" | "badVirtual";
+  readonly H12: "outerCycle" | "outerFunc" | "callResultCount" | "outerResume";
+  readonly H13: "machineIntoJs";
+  readonly H15: "badFunc";
+  readonly H16: "unreachable" | "badBlock";
+  readonly H17: "emptyOperand";
+};
+export type HirRule = keyof HirWhy;
+
+export type HirDiagnostic = {
+  readonly [R in HirRule]: {
+    readonly rule: R;
+    readonly why: HirWhy[R];
+    readonly func: FuncId;
+    readonly where: Where;
+    readonly values: readonly ValueId[];
+  };
+}[HirRule];
+
+export type LirWhy = {
+  readonly L1: "order" | "entryParams";
+  readonly L2: "undefined" | "notDominated" | "invokeResult";
+  readonly L3: "argCount" | "argType";
+  readonly L3a: "tupleUse" | "extractIndex";
+  readonly L4: "operandType" | "operandCount" | "resultPresence" | "badRef";
+  readonly L5: "unproven";
+  readonly L6: "stackEscapes" | "stackAcrossSuspend";
+  readonly L7: "entry" | "unwindTarget" | "exnParam" | "cleanupExit" | "catchExit" | "exnValueInNormal" | "catchRetOutside" | "resumeOutside";
+  readonly L8: "suspendInHandler" | "tailCallInHandler";
+  readonly L9: "suspendOutsideCoroutine";
+  readonly L10: "ownedArgs";
+  readonly L12: "resumeEntryCaller" | "resumeEntryParams";
+  readonly L13: "consumedNotOwned" | "borrowInvalid" | "joinMismatch" | "leakAtExit" | "retainInvalid";
+};
+export type LirRule = keyof LirWhy;
+
+export type LirDiagnostic = {
+  readonly [R in LirRule]: {
+    readonly rule: R;
+    readonly why: LirWhy[R];
+    readonly func: FuncId;
+    readonly where: Where;
+    readonly values: readonly ValueId[];
+  };
+}[LirRule];

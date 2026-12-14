@@ -1,0 +1,375 @@
+import type {
+  AssumptionId,
+  BindingId,
+  BlockId,
+  ContractId,
+  EnvLayoutId,
+  FrameStateId,
+  FuncId,
+  Graph,
+  IntrinsicId,
+  Param,
+  PhiJoin,
+  PrivateNameId,
+  ResumeId,
+  ShapeId,
+  Span,
+  StringId,
+  ValueId,
+} from "./skeleton.js";
+import type {
+  Assumption,
+  BindingKind,
+  EvalContract,
+  HeapLoc,
+  IcSite,
+  IntrinsicDef,
+  MachineType,
+  Shape,
+  TypedElem,
+  WellKnownSymbol,
+} from "./tables.js";
+
+export const PRIM_KINDS = ["undefined", "null", "boolean", "int32", "double", "string", "symbol", "bigint", "empty"] as const;
+export type PrimKind = (typeof PRIM_KINDS)[number];
+export type PrimSet = number & { readonly __brand: "PrimSet" };
+
+export const primSet = (kinds: readonly PrimKind[]): PrimSet =>
+  kinds.reduce((bits, k) => bits | (1 << PRIM_KINDS.indexOf(k)), 0) as PrimSet;
+export const primKinds = (set: PrimSet): readonly PrimKind[] => PRIM_KINDS.filter((_, i) => (set & (1 << i)) !== 0);
+export const PRIM_ALL: PrimSet = primSet(PRIM_KINDS);
+export const PRIM_NONEMPTY: PrimSet = primSet(PRIM_KINDS.filter((k) => k !== "empty"));
+export const PRIM_EMPTY: PrimSet = primSet(["empty"]);
+
+export type ObjFact =
+  | { readonly k: "anyObject" }
+  | { readonly k: "callable" }
+  | { readonly k: "shapes"; readonly shapes: readonly ShapeId[] }
+  | { readonly k: "array" }
+  | { readonly k: "typedArray"; readonly elem: TypedElem };
+
+export type HType =
+  | { readonly k: "js"; readonly prims: PrimSet; readonly obj: ObjFact | null }
+  | { readonly k: "machine"; readonly m: MachineType }
+  | { readonly k: "box" }
+  | { readonly k: "env"; readonly layout: EnvLayoutId }
+  | { readonly k: "dynEnv" }
+  | { readonly k: "iterRecord"; readonly async: boolean }
+  | { readonly k: "forInIter" };
+
+export type Key =
+  | { readonly k: "name"; readonly s: StringId }
+  | { readonly k: "index"; readonly i: number }
+  | { readonly k: "symbol"; readonly wk: WellKnownSymbol }
+  | { readonly k: "value"; readonly v: ValueId };
+
+export type Arg = { readonly v: ValueId; readonly spread: boolean };
+
+export type BinOp =
+  | "+" | "-" | "*" | "/" | "%" | "**" | "<<" | ">>" | ">>>" | "&" | "|" | "^"
+  | "==" | "!=" | "===" | "!==" | "<" | "<=" | ">" | ">=" | "instanceof";
+export const BIN_OPS: readonly BinOp[] = [
+  "+", "-", "*", "/", "%", "**", "<<", ">>", ">>>", "&", "|", "^",
+  "==", "!=", "===", "!==", "<", "<=", ">", ">=", "instanceof",
+];
+export type UnaryOp = "neg" | "plus" | "bitnot" | "not" | "typeof";
+export type I32Op = "add" | "sub" | "mul" | "div" | "mod" | "and" | "or" | "xor" | "shl" | "sar" | "shr";
+export type F64Op = "add" | "sub" | "mul" | "div" | "mod" | "pow";
+export type CmpOp = "eq" | "ne" | "lt" | "le" | "gt" | "ge";
+export type ElemKind = "packedInt32" | "packedDouble" | "packedValue" | "holeyValue" | TypedElem;
+
+export type PropDef =
+  | {
+      readonly k: "data";
+      readonly val: ValueId;
+      readonly writable: boolean;
+      readonly enumerable: boolean;
+      readonly configurable: boolean;
+    }
+  | {
+      readonly k: "accessor";
+      readonly get: ValueId | null;
+      readonly set: ValueId | null;
+      readonly enumerable: boolean;
+      readonly configurable: boolean;
+    }
+  | { readonly k: "method"; readonly fn: ValueId; readonly enumerable: boolean };
+
+export type StaticRef =
+  | { readonly k: "box"; readonly box: ValueId }
+  | { readonly k: "env"; readonly env: ValueId; readonly slot: number }
+  | { readonly k: "global" };
+
+export type GlobalDecl = {
+  readonly name: StringId;
+  readonly kind: "var" | "function" | "let" | "const" | "class";
+  readonly fn: ValueId | null;
+};
+
+export type KillTarget =
+  | { readonly k: "prop"; readonly obj: ValueId; readonly key: Key }
+  | { readonly k: "elem"; readonly arr: ValueId; readonly index: ValueId }
+  | { readonly k: "box"; readonly box: ValueId }
+  | { readonly k: "env"; readonly env: ValueId; readonly slot: number }
+  | { readonly k: "capture"; readonly closure: ValueId; readonly index: number }
+  | { readonly k: "global"; readonly name: StringId };
+
+export type StateSlot =
+  | { readonly k: "value"; readonly v: ValueId }
+  | { readonly k: "virtual"; readonly obj: number }
+  | { readonly k: "const"; readonly c: ConstOp }
+  | { readonly k: "callResult" };
+
+export type VirtualObject = { readonly shape: ShapeId; readonly fields: readonly StateSlot[] };
+
+export type ConstOp =
+  | { readonly op: "undefined" }
+  | { readonly op: "null" }
+  | { readonly op: "empty" }
+  | { readonly op: "bool"; readonly b: boolean }
+  | { readonly op: "number"; readonly bits: bigint }
+  | { readonly op: "string"; readonly s: StringId };
+
+export type HOp =
+  | ConstOp
+  | { readonly op: "bigint"; readonly s: StringId }
+  | { readonly op: "regexp"; readonly pattern: StringId; readonly flags: StringId }
+  | {
+      readonly op: "templateObject";
+      readonly site: number;
+      readonly cooked: readonly (StringId | null)[];
+      readonly raw: readonly StringId[];
+    }
+  | { readonly op: "unary"; readonly o: UnaryOp; readonly a: ValueId }
+  | { readonly op: "binary"; readonly o: BinOp; readonly a: ValueId; readonly b: ValueId }
+  | { readonly op: "toNumeric"; readonly a: ValueId }
+  | { readonly op: "toNumber"; readonly a: ValueId }
+  | { readonly op: "toString"; readonly a: ValueId }
+  | { readonly op: "toPropertyKey"; readonly a: ValueId }
+  | { readonly op: "toObject"; readonly a: ValueId }
+  | { readonly op: "toBoolean"; readonly a: ValueId }
+  | { readonly op: "inc"; readonly a: ValueId }
+  | { readonly op: "dec"; readonly a: ValueId }
+  | { readonly op: "getProp"; readonly obj: ValueId; readonly key: Key }
+  | { readonly op: "setProp"; readonly obj: ValueId; readonly key: Key; readonly val: ValueId; readonly strict: boolean }
+  | { readonly op: "deleteProp"; readonly obj: ValueId; readonly key: Key; readonly strict: boolean }
+  | { readonly op: "hasProp"; readonly obj: ValueId; readonly key: Key }
+  | { readonly op: "defineProp"; readonly obj: ValueId; readonly key: Key; readonly def: PropDef }
+  | { readonly op: "getSuper"; readonly home: ValueId; readonly receiver: ValueId; readonly key: Key }
+  | {
+      readonly op: "setSuper";
+      readonly home: ValueId;
+      readonly receiver: ValueId;
+      readonly key: Key;
+      readonly val: ValueId;
+      readonly strict: boolean;
+    }
+  | { readonly op: "privateGet"; readonly obj: ValueId; readonly name: PrivateNameId }
+  | { readonly op: "privateSet"; readonly obj: ValueId; readonly name: PrivateNameId; readonly val: ValueId }
+  | { readonly op: "privateHas"; readonly obj: ValueId; readonly name: PrivateNameId }
+  | { readonly op: "privateDefine"; readonly obj: ValueId; readonly name: PrivateNameId; readonly def: PropDef }
+  | { readonly op: "setPrototype"; readonly obj: ValueId; readonly proto: ValueId }
+  | { readonly op: "copyDataProperties"; readonly target: ValueId; readonly src: ValueId; readonly excluded: readonly Key[] }
+  | {
+      readonly op: "newObject";
+      readonly proto: ValueId | "objectPrototype" | "null";
+      readonly predicted: ShapeId | null;
+    }
+  | { readonly op: "newArray"; readonly elems: readonly (Arg | "hole")[] }
+  | { readonly op: "restArray"; readonly from: number }
+  | { readonly op: "argumentsObject"; readonly mapped: readonly BindingId[] | null }
+  | { readonly op: "call"; readonly callee: ValueId; readonly thisArg: ValueId; readonly args: readonly Arg[] }
+  | { readonly op: "construct"; readonly callee: ValueId; readonly newTarget: ValueId; readonly args: readonly Arg[] }
+  | { readonly op: "superCall"; readonly args: readonly Arg[] }
+  | { readonly op: "maybeDirectEval"; readonly callee: ValueId; readonly args: readonly Arg[]; readonly contract: ContractId }
+  | { readonly op: "intrinsic"; readonly id: IntrinsicId; readonly args: readonly ValueId[] }
+  | { readonly op: "closure"; readonly func: FuncId; readonly captures: readonly ValueId[]; readonly home: ValueId | null }
+  | { readonly op: "classCreate"; readonly ctor: ValueId; readonly parent: ValueId | "none" | "null" }
+  | { readonly op: "functionSelf" }
+  | { readonly op: "newTargetValue" }
+  | { readonly op: "homeObject" }
+  | { readonly op: "importMeta" }
+  | { readonly op: "boxNew"; readonly init: ValueId }
+  | { readonly op: "boxLoad"; readonly box: ValueId }
+  | { readonly op: "boxStore"; readonly box: ValueId; readonly val: ValueId }
+  | { readonly op: "envNew"; readonly layout: EnvLayoutId; readonly parent: ValueId | null }
+  | { readonly op: "envLoad"; readonly env: ValueId; readonly slot: number }
+  | { readonly op: "envStore"; readonly env: ValueId; readonly slot: number; readonly val: ValueId }
+  | { readonly op: "checkInit"; readonly v: ValueId; readonly name: StringId }
+  | { readonly op: "dynEnvNew"; readonly kind: "with" | "varExtension"; readonly obj: ValueId | null; readonly outer: ValueId }
+  | { readonly op: "dynLookup"; readonly scope: ValueId; readonly name: StringId; readonly fallback: StaticRef }
+  | {
+      readonly op: "dynStore";
+      readonly scope: ValueId;
+      readonly name: StringId;
+      readonly val: ValueId;
+      readonly strict: boolean;
+      readonly fallback: StaticRef;
+    }
+  | { readonly op: "dynThis"; readonly scope: ValueId; readonly name: StringId; readonly fallback: StaticRef }
+  | { readonly op: "dynTypeof"; readonly scope: ValueId; readonly name: StringId; readonly fallback: StaticRef }
+  | { readonly op: "dynDelete"; readonly scope: ValueId; readonly name: StringId; readonly fallback: StaticRef }
+  | { readonly op: "globalLoad"; readonly name: StringId; readonly typeofContext: boolean }
+  | { readonly op: "globalStore"; readonly name: StringId; readonly val: ValueId; readonly strict: boolean }
+  | { readonly op: "globalDeclare"; readonly decls: readonly GlobalDecl[] }
+  | { readonly op: "getIterator"; readonly obj: ValueId; readonly async: boolean }
+  | { readonly op: "iterNext"; readonly rec: ValueId; readonly arg: ValueId | null }
+  | { readonly op: "iterResultDone"; readonly res: ValueId }
+  | { readonly op: "iterResultValue"; readonly res: ValueId }
+  | { readonly op: "iterClose"; readonly rec: ValueId }
+  | { readonly op: "iterCloseOnThrow"; readonly rec: ValueId }
+  | { readonly op: "forInStart"; readonly obj: ValueId }
+  | { readonly op: "forInNext"; readonly it: ValueId }
+  | { readonly op: "dynamicImport"; readonly spec: ValueId; readonly options: ValueId | null }
+  | {
+      readonly op: "guardKind";
+      readonly v: ValueId;
+      readonly prims: PrimSet;
+      readonly obj: ObjFact | null;
+      readonly state: FrameStateId;
+    }
+  | { readonly op: "guardShape"; readonly v: ValueId; readonly shapes: readonly ShapeId[]; readonly state: FrameStateId }
+  | { readonly op: "guardAssumption"; readonly a: AssumptionId; readonly state: FrameStateId }
+  | { readonly op: "i32"; readonly o: I32Op; readonly a: ValueId; readonly b: ValueId; readonly state: FrameStateId | null }
+  | { readonly op: "f64"; readonly o: F64Op; readonly a: ValueId; readonly b: ValueId }
+  | { readonly op: "cmpNum"; readonly o: CmpOp; readonly a: ValueId; readonly b: ValueId }
+  | {
+      readonly op: "slotLoad";
+      readonly obj: ValueId;
+      readonly shape: ShapeId;
+      readonly slot: number;
+      readonly assumes: readonly AssumptionId[];
+    }
+  | { readonly op: "slotStore"; readonly obj: ValueId; readonly shape: ShapeId; readonly slot: number; readonly val: ValueId }
+  | { readonly op: "shapeTransition"; readonly obj: ValueId; readonly from: ShapeId; readonly to: ShapeId; readonly val: ValueId }
+  | {
+      readonly op: "elemLoad";
+      readonly arr: ValueId;
+      readonly index: ValueId;
+      readonly kind: ElemKind;
+      readonly state: FrameStateId;
+    }
+  | {
+      readonly op: "elemStore";
+      readonly arr: ValueId;
+      readonly index: ValueId;
+      readonly val: ValueId;
+      readonly kind: ElemKind;
+      readonly state: FrameStateId;
+    }
+  | { readonly op: "arrayLength"; readonly arr: ValueId }
+  | { readonly op: "stringLength"; readonly s: ValueId }
+  | { readonly op: "stringConcat"; readonly a: ValueId; readonly b: ValueId }
+  | {
+      readonly op: "callKnown";
+      readonly func: FuncId;
+      readonly closure: ValueId;
+      readonly thisArg: ValueId;
+      readonly args: readonly ValueId[];
+      readonly assumes: readonly AssumptionId[];
+    }
+  | { readonly op: "kill"; readonly target: KillTarget }
+  | { readonly op: "materialize"; readonly obj: VirtualObject }
+  | { readonly op: "caught" }
+  | { readonly op: "resumed" };
+
+export type HOpName = HOp["op"];
+
+export type HInst = {
+  readonly result: ValueId | null;
+  readonly span: Span;
+  readonly hint: HType | null;
+  readonly op: HOp;
+};
+
+export type HEdge = PhiJoin<HType>["edge"];
+
+export type HTerm =
+  | { readonly t: "jump"; readonly edge: HEdge }
+  | { readonly t: "branch"; readonly cond: ValueId; readonly then: HEdge; readonly else: HEdge }
+  | {
+      readonly t: "switch";
+      readonly on: ValueId;
+      readonly cases: readonly { readonly lit: ValueId; readonly edge: HEdge }[];
+      readonly dflt: HEdge;
+    }
+  | { readonly t: "return"; readonly v: ValueId }
+  | { readonly t: "throw"; readonly v: ValueId }
+  | { readonly t: "tailCall"; readonly callee: ValueId; readonly thisArg: ValueId; readonly args: readonly Arg[] }
+  | { readonly t: "yield"; readonly v: ValueId; readonly next: BlockId; readonly ret: BlockId; readonly thr: BlockId }
+  | { readonly t: "await"; readonly v: ValueId; readonly next: BlockId; readonly thr: BlockId }
+  | { readonly t: "deopt"; readonly state: FrameStateId }
+  | { readonly t: "unreachable" };
+
+export type HBlockExtra = { readonly handler: BlockId | null };
+
+export type HGraph = Graph<PhiJoin<HType>, HInst, HTerm, HBlockExtra>;
+export type HBlock = HGraph["blocks"][number];
+
+export type BindingHome =
+  | { readonly k: "ssa" }
+  | { readonly k: "box" }
+  | { readonly k: "captured"; readonly index: number }
+  | { readonly k: "env"; readonly layout: EnvLayoutId; readonly slot: number }
+  | { readonly k: "global" };
+
+export type Binding = {
+  readonly id: BindingId;
+  readonly name: StringId;
+  readonly kind: BindingKind;
+  readonly home: BindingHome;
+};
+
+export type ResumePoint = {
+  readonly id: ResumeId;
+  readonly block: BlockId;
+  readonly after: number;
+  readonly live: readonly ValueId[];
+};
+
+export type FrameState = {
+  readonly id: FrameStateId;
+  readonly func: FuncId;
+  readonly resume: ResumeId;
+  readonly slots: readonly StateSlot[];
+  readonly outer: FrameStateId | null;
+};
+
+export type FuncKind =
+  | {
+      readonly k: "normal";
+      readonly strict: boolean;
+      readonly thisMode: "lexical" | "strict" | "sloppy";
+      readonly constructorKind: "none" | "base" | "derived";
+    }
+  | { readonly k: "generator"; readonly strict: boolean; readonly async: boolean }
+  | { readonly k: "async"; readonly strict: boolean; readonly arrow: boolean }
+  | { readonly k: "module"; readonly topLevelAwait: boolean }
+  | { readonly k: "script" }
+  | { readonly k: "classFieldInit" }
+  | { readonly k: "evalCode"; readonly contract: ContractId | null; readonly strict: boolean };
+
+export type HFunc = {
+  readonly id: FuncId;
+  readonly name: StringId;
+  readonly kind: FuncKind;
+  readonly params: readonly Param<HType>[];
+  readonly restParam: boolean;
+  readonly graph: HGraph;
+  readonly frameStates: readonly FrameState[];
+  readonly virtualObjects: readonly VirtualObject[];
+  readonly resumePoints: readonly ResumePoint[];
+  readonly bindings: readonly Binding[];
+  readonly span: Span;
+};
+
+export type HModule = {
+  readonly strings: readonly string[];
+  readonly shapes: readonly Shape[];
+  readonly icSites: readonly IcSite[];
+  readonly evalContracts: readonly EvalContract[];
+  readonly assumptions: readonly Assumption[];
+  readonly heapLocs: readonly HeapLoc[];
+  readonly intrinsics: readonly IntrinsicDef[];
+  readonly funcs: readonly HFunc[];
+};
