@@ -79,163 +79,61 @@ These answer Q1 to Q20 of the first version of this document (git history has th
 - **D25. What crosses the boundary:** C++ primitive types plus napi_value handles (our own Node-API implementation).
 - **D26. C++ exports trust the type hints:** the C++ signature uses the hinted types as exact native types, with no guards at the boundary (a fibonacci function is exported as int64 to int64, not JS value to JS value; `fibonacci([])` is possible in JS but not through the C++ export). Inside the program, JS semantics and guards stay as decided (D7); this applies only to C++ entry points. How TS types map to C++ types is open (N11).
 
+## Decisions on the second open questions (user, 2026-12-14)
+
+These answer N1 to N18 (git history has the options). They are requirements.
+
+- **D27 (N1). Deoptimisation:** through LLVM stack maps (deopt operand bundles / stack maps; the runtime rebuilds the generic frame from the stack map).
+- **D28 (N2). Speculation guesses:** TS types plus our own type inference, for now.
+- **D29 (N3). Coroutine frames:** fork LLVM so its coroutine passes emit frame maps that the cycle collector reads. The change is made as an upstreamable patch in our LLVM fork; upstreaming is queued and needs approval to send.
+- **D30 (N4). NaN-boxing encoding:** JSC style (pointers raw, doubles offset by 2^49, int32 and other immediates in reserved high patterns).
+- **D31 (N5). napi_value:** the raw 64-bit value on every target, defined by our own header.
+  - tsm always rebuilds addons from source against our header and ignores shipped prebuilt binaries.
+  - Addons with no source at all still work on 64-bit targets, where the value fits in a pointer; they are unsupported on 32-bit targets.
+  - Handle scopes keep a release list so values stay alive until the scope closes.
+- **D32 (N6). Temporal time zones:** the OS time zone database. If this relies on an existing library, that library can be a compile option like Intl (D21).
+- **D33 (N7). tsnc command line and diagnostics:** rustc-style flags; rustc-style JSON diagnostics with LSP-compatible ranges.
+- **D34 (N8). The `tsm` field:** cargo-like profiles, which also carry the Intl option (D21). tsnc is a devDependency of each project.
+- **D35 (N9). IR data models:** an Opus agent drafts `docs/ir.md` (both IRs' instruction sets, types and invariants). No IR code until the user approves it.
+- **D36 (N10). Mangling namespace:** the Itanium namespace is the package name only, with no version. Version conflicts are left to the dynamic loader: Spicule (the user's libc) gives each dynamic library its own base address. Behaviour with other loaders and static linking is written down below.
+- **D37 (N11). C++ type mapping at exports:**
+  - A hinted `number` crosses as a boxed number (double XOR int).
+  - Strings: `std::string_view` in, `tsm::String` out.
+  - Arrays: `std::span` in and `std::vector` out for primitive elements; `tsm::Array<T>` handles otherwise. Typed arrays: `std::span` of their element type.
+  - Objects: plain C++ structs for interfaces whose fields are all primitives; generated RAII handle classes otherwise.
+  - Unions: string-literal unions to `enum class`; `T | undefined` and optional parameters to `std::optional<T>`; discriminated unions to `std::variant`; other unions to napi_value.
+  - Callbacks: `tsm::Function<Sig>` handles.
+  - No usable hint (`any`, `unknown`, implicit any): napi_value.
+  - libtsm handle classes are RAII: copy retains, move transfers, destructor releases.
+- **D38 (N12). Exceptions across C++:** JS exceptions are real C++ exceptions (`tsm::Exception` on the Itanium C++ exception ABI), in both directions.
+- **D39 (N13). C++ host start:** an RAII `tsm::Runtime`: the constructor initialises, `run()` runs the event loop until idle, the destructor runs the final collection and the heap census.
+- **D40 (N14). Eval error:** `EvalUnsupportedError` is uncatchable: it aborts the program immediately, and the test counts as xfail. (`$262.evalScript` behaves the same.)
+- **D41 (N15). tsm discovery and flags:** npm-like: npm's own package.json discovery rules, and npm's flags (`--workspace`, `--prefix`, ...).
+- **D42 (N16). `tsm new`:** creates the full project: package.json with the default profiles, `src/main.ts`, `tsconfig.json`, `.gitignore`, and `git init`.
+- **D43 (N17). TypeScript dependency:** npm's `typescript@6.0.3` until our fork carries its first patch, then switch to the fork.
+- **D44 (N18). [[CanBlock]]:** the main thread can block, like Node.
+
+## Package-name mangling with other loaders and with static linking (D36)
+
+With the version absent from symbols, two versions of package `foo` in one process export the same symbol names (`_ZN3foo...`). What happens depends on how the loader binds imports:
+
+- **Spicule:** the user's libc loader gives each dynamic library its own base address; per D36, version conflicts are left to it.
+- **macOS dyld (two-level namespace):** each import is bound to a named library (install name). Two versions coexist if their dylibs have different install names (for example `libfoo.1.dylib` and `libfoo.2.dylib`), and each consumer was linked against the one it uses. Works.
+- **Windows:** imports are bound per DLL name. Two versions coexist if the DLL names differ. Works under the same condition.
+- **glibc and musl on Linux (flat ELF namespace):** a symbol is resolved to the first definition in load order, for every library that imports it. A consumer of `foo` 2 can silently call `foo` 1's code. glibc's ELF symbol versioning (version scripts) could bind imports to a version node, but musl does not support symbol versioning. **This is a real problem** on the Linux targets, which are among the four tested first.
+- **Static linking:** both versions define the same symbols, so the link fails with duplicate symbols (or, with archives, silently takes the first). Two versions of one package cannot be statically linked into one binary.
+
+Both problems are raised as N19 below. The decision is not changed.
+
 ## Open questions for the user
 
-New shape questions raised by the decisions above. Nothing that depends on one is built until it is answered.
+### N19. Two versions of one package on Linux loaders and in static links (D36)
 
-### N1. How deoptimisation works ahead of time (D7)
+D36 relies on the loader to separate versions. glibc and musl bind symbols in one flat namespace, and a static link has one namespace too.
 
-A speculated fast path whose guard fails must continue in generic code with the same state.
+- **A. tsm unifies every package to one version per output** (like a flat npm install would need); a project whose lockfile has two versions of a package fails to build with a clear error naming both dependents. Cost: rejects valid npm dependency trees.
+- **B. On ELF targets, link each package library with symbol versioning, the version node named after the package version.** Works on glibc. Cost: musl lacks symbol versioning; does nothing for static links.
+- **C. Only Spicule, macOS and Windows support multiple versions; on glibc/musl and in static links, A applies.** Cost: behaviour differs per platform.
+- **D. Put the version back into the mangled name only when a lockfile actually holds two versions of a package.** Cost: a package's symbol names depend on the rest of the dependency tree.
 
-- **A. Deopt exits in our own IR.** Every guard failure branches to an exit block that materialises the live values (and, after inlining, the chain of inlined frames) into a frame-state record and calls the generic version of the function at a matching resume point. The generic version gets one resume entry per deopt site. All in IR, the same on every target, checkable. Cost: one resume entry per site makes generic versions bigger.
-- **B. LLVM `deopt` operand bundles plus stack maps.** The runtime reads the stack map at a failing guard and rebuilds the generic frame. Cost: stack-map parsing and frame rebuilding per target and calling convention; unusual LLVM features with less support on Windows.
-- **C. Deopt only at function entry and loop headers** (the generic version re-runs from the last safe point). Cost: needs side effects since that point to be replayable, which JS rarely allows.
-
-Also: after a site deopts, does it stay generic (a per-site counter in data) or keep speculating? Recommendation: **A**, and a site that fails its guard N times switches to generic permanently, with N a compile-time constant.
-
-### N2. Where speculation guesses come from (D7)
-
-- **A. TS types plus our own type inference only.**
-- **B. A plus profile-guided optimisation** (an instrumented build records types per site; a second build speculates on them).
-
-Recommendation: **A** now, B as a later backlog item.
-
-### N3. Coroutine frames and the cycle collector (D11)
-
-LLVM's CoroSplit chooses the coroutine frame layout, so the collector cannot see which slots hold values.
-
-- **A. Values that live across a suspend and hold references are kept in a heap object we lay out (one per generator), and the LLVM frame holds only scalars and the pointer to it.** The collector traverses our object like any other. Cost: we decide spills for reference values ourselves, duplicating part of CoroSplit for them.
-- **B. Fork LLVM so CoroSplit emits a per-coroutine frame map** (which offsets hold values). Cost: an LLVM fork to maintain and upstream; the binding must expose the maps.
-- **C. Conservative scanning of frames.** Cost: unsound for refcounting (a misread slot cannot be decremented safely). Not viable.
-
-Recommendation: **A**.
-
-### N4. NaN-boxing encoding (D5)
-
-- **A. JSC style: doubles stored offset by 2^49; pointers stored raw (top 16 bits zero); int32 and the other immediates in reserved high patterns.** Pointer use needs no masking, which suits refcount operations (the most frequent). Cost: an add/subtract to box or unbox each double.
-- **B. SpiderMonkey "punbox" style: doubles raw; everything else in the NaN space with a 17-bit tag.** Doubles are free. Cost: every pointer use masks the tag off.
-
-Recommendation: **A**.
-
-### N5. napi_value representation (D9, D5)
-
-napi_value is pointer-sized; on 32-bit targets a NaN-boxed 64-bit value does not fit.
-
-- **A. A handle arena everywhere: napi_value points to a slot in the current handle scope's arena.** One behaviour on every target; handle scopes map onto refcount borrow scopes; with LTO the arena access inlines. Cost: a store per value crossing into an addon.
-- **B. The 64-bit value itself on 64-bit targets, an arena on 32-bit ones.** Cost: a platform branch in shared code, which the rules forbid.
-
-Recommendation: **A**.
-
-### N6. Temporal time zones (D16, D21)
-
-Temporal needs the time zone database; ICU carries one, but Intl can be turned off.
-
-- **A. Temporal uses ICU's zone data; with Intl off, Temporal is limited to UTC and fixed offsets** and named zones throw like Intl does (compile error when proven, ReferenceError-style error otherwise). Cost: Temporal behaviour depends on the Intl option.
-- **B. Temporal reads the OS time zone database** (`/usr/share/zoneinfo` on Unix; Windows has no tzdb files, so ICU is needed there anyway). Cost: a platform split, and a second data source that can disagree with ICU.
-- **C. Treat named-zone Temporal as part of the Intl option** (same as A, stated as one option covering both).
-
-Recommendation: **A**.
-
-### N7. tsnc's command line and structured diagnostics (D17)
-
-- Command line: mirror rustc (`tsnc main.ts -o main`, `--target <triple>`, `--emit=llvm-ir,asm,obj,link`, `-C opt-level=`, `-C intl=on|off`) or define our own. Recommendation: mirror rustc.
-- Diagnostics: **A.** rustc-style JSON lines (`--error-format=json`), human-readable by default; **B.** LSP `Diagnostic` objects as JSON lines; **C.** SARIF 2.1. Each diagnostic carries the test262 phase (parse, resolution, runtime) and error type where it applies. Recommendation: **A** with LSP-compatible ranges, so editors and the harness read the same thing.
-
-### N8. What goes in the `tsm` field, and how tsm finds tsnc (D15)
-
-- Field contents (it must at least carry the Intl option, D21): cargo-like `profiles` (`dev`, `release`: opt level, debug info, Intl option, speculation), `targets`; or keep it to build options only. Recommendation: cargo-like profiles, nothing else until needed.
-- Finding tsnc: **A.** tsnc is a devDependency of the project (pinned per project like `typescript`); **B.** a rustup-like toolchain manager; **C.** whatever `tsnc` is on PATH. Recommendation: **A**.
-
-### N9. The two IRs' data models (D2)
-
-The exact instruction sets of the high-level and low-level IRs are data models, so they are your call. Options: **A.** an agent drafts `docs/ir.md` (types, instructions, invariants, verifier rules, text form) for your review before any IR code; **B.** you specify them. Recommendation: **A**.
-
-### N10. Package names and versions in Itanium mangling (D23)
-
-Two versions of one package must coexist in one process, so the version must be part of every symbol.
-
-- **A. Package as an outer namespace, version as an inner one:** `pkg::v1_2_3::module::fn` mangled as nested names (`_ZN3pkg6v1_2_37module2fnE...`). Readable in demanglers. Cost: npm names contain `@`, `/`, `.` and `-`, so they need an escape scheme inside identifiers (for example `_` followed by hex); exact version strings with prerelease and build tags get long.
-- **B. Package plus a semver-compatibility bucket:** `v1` for `1.x.y`, `v0_3` for `0.3.x` (cargo's rule). Symbols stay stable across compatible updates, so a shared library can be swapped for a compatible version. Cost: two copies in the same bucket cannot coexist, so tsm must unify them (as cargo does).
-- **C. Package plus a short hash of the exact resolved version and integrity** (rustc's crate disambiguator). Always unique. Cost: symbols are not readable and change with every release; C++ headers must use these names or aliases.
-- **D. Module path inside the package:** file path segments as further nested namespaces (all options), escaped as in A.
-
-Recommendation: **B** with A's escape scheme and D for module paths: readable, matches cargo, and swappable shared libraries within a compatible range.
-
-### N11. How TS types map to C++ types at exports (D24, D25, D26)
-
-The boundary trusts the hints (D26), so each mapping is exact and unguarded. Callers inside the program still go through the JS-semantics version; the export is a separate entry point.
-
-- **`number`:**
-  - **A.** Always `double`. Simple and exact to JS. Cost: fibonacci becomes double to double, not the int64 the user's example shows.
-  - **B.** `std::int64_t` when the compiler proves the function integral (integral inputs give integral results in the safe-integer range, by range analysis), else `double`. Cost: a signature changes when the body changes; the proof can fail on correct integer code.
-  - **C.** Only explicit `tsnc:intrinsics` types (`i64`, `i32`, `f64`, ...) give integer C++ types; plain `number` is `double`. Cost: exported integer functions must be annotated with intrinsic types.
-  - What happens when an int64 result would exceed the safe-integer range inside the export: wrap, saturate, or `std::terminate`.
-  - Recommendation: **C** with `std::terminate` on overflow: explicit, stable signatures, nothing guessed.
-- **`boolean`:** `bool`. **`bigint`:** `std::int64_t`/`std::uint64_t` only with an intrinsic type, else a `tsm::BigInt` handle.
-- **Strings:** **A.** `tsm::String` (refcounted RAII handle, UTF-8 and UTF-16 views); **B.** `std::string` (UTF-8 copy); **C.** `std::string_view` for parameters, `tsm::String` for results. Recommendation: **C**.
-- **Arrays `T[]`:** **A.** `std::span<T>` borrowed for parameters, `std::vector<T>` for results (copies), when `T` maps to a primitive; **B.** a `tsm::Array<T>` RAII handle (no copy, element access through the handle); **C.** A for primitive `T`, B otherwise. Typed arrays map to `std::span` of their element type. Recommendation: **C**.
-- **Objects:** **A.** a generated C++ class per exported TS class or interface (RAII handle; getters, setters, methods); **B.** a plain C++ struct copied by value for interfaces whose fields all map to primitives; **C.** both, by that rule. Recommendation: **C**.
-- **Unions:** string-literal unions to a generated `enum class`; `T | undefined` and optional parameters to `std::optional<T>`; discriminated unions of object types to `std::variant` of their mapped types; any other union to napi_value. Recommendation: these rules.
-- **Functions** (callbacks): `std::function` of the mapped signature, or a `tsm::Function<Sig>` handle. Recommendation: `tsm::Function<Sig>` (keeps the closure alive by refcount).
-- **No usable hint** (`any`, `unknown`, implicit any): **A.** napi_value; **B.** a compile error asking for a hint on exported functions. Recommendation: **A**.
-- Ownership: libtsm handle classes are RAII (copy retains, move transfers, destructor releases), so C++ callers cannot leak or double free.
-
-### N12. JS exceptions thrown into C++ callers (D10, D24)
-
-- **A. A JS exception is a C++ exception:** tsnc's zero-cost unwinding uses the Itanium C++ exception ABI with a libtsm exception class `tsm::Exception` holding the JS value, so it propagates into C++ callers and C++ exceptions propagate back into JS as catchable values. No conversion at the boundary. Cost: tsnc's unwinding is tied to the C++ personality routine and runtime (libc++abi/libstdc++, MSVC EH on Windows).
-- **B. Own personality and exception class; exported wrappers catch at the boundary and rethrow as `tsm::Exception`.** Cost: a landing pad in every exported wrapper; C++ exceptions thrown into JS need the reverse wrapper.
-- **C. Abort the process on an exception crossing the boundary.**
-
-Recommendation: **A**.
-
-### N13. Runtime start and the event loop when the host is C++ (D22, D24)
-
-- **A. An RAII `tsm::Runtime` object: the constructor initialises; `run()` runs the event loop until idle; the destructor runs the final collection and the heap census.** The host decides when the loop runs.
-- **B. Lazy start on the first call, and each exported call runs the loop until idle before returning.** Cost: async work started by one call silently blocks the caller.
-
-Recommendation: **A**.
-
-### N14. Eval tests that catch the error (D16)
-
-Tests such as `assert.throws(SyntaxError, () => eval("..."))` catch `EvalUnsupportedError`, then fail with a Test262Error, so they count as fail, not xfail. In a sample of 33 eval-related runs: 16 pass, 11 xfail, 6 fail this way.
-
-- **A. The runtime records any eval or `Function` attempt and prints an `EvalUnsupportedError:` line at exit; a test that did not pass and attempted eval is xfail.** A test that passes despite the attempt stays a pass.
-- **B. Leave them as failures.** Cost: about a third of eval tests show as real failures that no compiler change can fix.
-- **C. Make `EvalUnsupportedError` uncatchable (it ends the program).** Cost: it is then not a JS exception, against "throw a custom exception".
-
-Also: does `$262.evalScript` count as eval (so its 33 tests are xfail)? It runs a script string at runtime, which is eval in all but name. Recommendation: yes.
-
-Recommendation: **A**.
-
-### N15. tsm command details (cargo-like)
-
-- `tsm new @scope/name`: **A.** reject scoped names; **B.** create the directory `name` with `"name": "@scope/name"` in package.json. Recommendation: **B**.
-- Finding package.json for `build`, `run`, `test`: **A.** current directory only; **B.** walk up parent directories like cargo, stopping at the first package.json (and resolving to the workspace root for workspace-wide commands). Recommendation: **B**.
-- Flags: add cargo's `--manifest-path`, `-p <package>`, `--release` (selects the release profile, N8) when tsm is wired to tsnc. Recommendation: yes, together with N8.
-
-### N16. What `tsm new` creates
-
-- **A. Like cargo: `package.json` (name, version, private, `type: module`), `src/main.ts`, `tsconfig.json`, `.gitignore`, and `git init`.**
-- **B. `package.json` and `src/main.ts` only;** tsnc needs no tsconfig (its options come from the `tsm` field).
-- **C. A and a `tsm` field with the default profiles (N8).**
-
-Recommendation: **C** once N8 is answered; until then nothing.
-
-### N17. How the workspace depends on our TypeScript fork (D1)
-
-The fork Pandapip1/TypeScript has branch `ours` at the v6.0.3 commit, with no patches yet. The workspace currently uses npm's `typescript@6.0.3` (the same release).
-
-- **A. A git dependency on the fork (`github:Pandapip1/TypeScript#<commit>`).** Cost: npm downloads the whole repository archive (100+ MB) and runs its build on install, on a disk-short, loaded Mac.
-- **B. Build the fork's package once per change and attach the tarball to a release on the fork (made as PandapipBot); depend on that tarball URL with its integrity hash.** Cost: one build per fork change; a release on a public fork is visible to others.
-- **C. npm's `typescript@6.0.3` until the fork carries its first patch, then B.** Cost: a temporary state the rules discourage.
-
-Recommendation: **B**.
-
-### N18. The main thread's [[CanBlock]] (test262 `CanBlockIsTrue` / `CanBlockIsFalse`)
-
-Node's main thread can block (`Atomics.wait` works), so tests flagged `CanBlockIsFalse` do not apply to it by the spec; the runner reports them as "inapplicable", not excluded.
-
-- **A. CanBlock true on every thread, like Node.** The 2 `CanBlockIsFalse` tests are inapplicable.
-- **B. False on the main thread** (it runs the event loop), like browsers. The 7 `CanBlockIsTrue` tests are inapplicable there and run in workers.
-
-Recommendation: **A** (Node compatibility).
+Recommendation: none yet; this is a direct consequence of D36 and you asked to see it first. If one must be picked, **A** keeps one behaviour everywhere.
