@@ -89,7 +89,8 @@ const hOps: HOpSamples = {
   setPrototype: { op: "setPrototype", obj: v(0), proto: v(1) },
   copyDataProperties: { op: "copyDataProperties", target: v(0), src: v(1), excluded: [{ k: "name", s: s(1) }, { k: "value", v: v(2) }] },
   newObject: { op: "newObject", proto: "null", predicted: shapeId(0) },
-  newArray: { op: "newArray", elems: [{ v: v(0), spread: false }, "hole", { v: v(1), spread: true }] },
+  newArray: { op: "newArray", elems: [v(0), "hole", v(1)] },
+  newArraySpread: { op: "newArraySpread", elems: [{ v: v(0), spread: false }, "hole", { v: v(1), spread: true }] },
   restArray: { op: "restArray", from: 2 },
   argumentsObject: { op: "argumentsObject", mapped: [bindingId(0)] },
   call: { op: "call", callee: v(0), thisArg: v(1), args: [{ v: v(2), spread: false }] },
@@ -188,7 +189,7 @@ const H_STRINGS = ["f", 'quote " back \\ nl \n tab \t', "é中\ud800 lone", ""];
 const instS = (op: HOpS, result: ValueId | null, hint: HType | null, i: number): HInstS => {
   const base = { result, span: sp, hint };
   const link = { func: funcId(0), resume: resumeId(i) };
-  const built = op.op === "newArray" || op.op === "intrinsic" ? makeInstS(base, op, i % 2 === 0 ? null : link) : (makeInstS(base, op, link) ?? makeInstS(base, op, null));
+  const built = op.op === "intrinsic" ? makeInstS(base, op, i % 2 === 0 ? null : link) : (makeInstS(base, op, link) ?? makeInstS(base, op, null));
   if (built === null) throw new Error(`no instruction form for ${op.op}`);
   return built;
 };

@@ -176,7 +176,8 @@ export type HOpCommon =
       readonly proto: ValueId | "objectPrototype" | "null";
       readonly predicted: ShapeId | null;
     }
-  | { readonly op: "newArray"; readonly elems: readonly (Arg | "hole")[] }
+  | { readonly op: "newArray"; readonly elems: readonly (ValueId | "hole")[] }
+  | { readonly op: "newArraySpread"; readonly elems: readonly (Arg | "hole")[] }
   | { readonly op: "restArray"; readonly from: number }
   | { readonly op: "argumentsObject"; readonly mapped: readonly BindingId[] | null }
   | { readonly op: "call"; readonly callee: ValueId; readonly thisArg: ValueId; readonly args: readonly Arg[] }
@@ -298,11 +299,11 @@ export const WJ_OPS = [
   "deleteProp", "defineProp", "setPrototype", "hasProp", "privateSet", "privateDefine", "privateHas", "copyDataProperties",
   "call", "construct", "superCall", "maybeDirectEval", "classCreate", "dynLookup", "dynStore", "dynThis", "dynTypeof",
   "dynDelete", "globalLoad", "globalStore", "globalDeclare", "getIterator", "iterNext", "iterClose", "iterCloseOnThrow",
-  "iterResultDone", "iterResultValue", "forInStart", "forInNext", "callKnown", "dynamicImport", "boxStore", "envStore",
+  "iterResultDone", "iterResultValue", "forInStart", "forInNext", "callKnown", "newArraySpread", "dynamicImport", "boxStore", "envStore",
   "slotStore", "shapeTransition", "elemLoad", "elemStore", "kill",
 ] as const;
 export type WJOpName = (typeof WJ_OPS)[number];
-type FieldDependentName = "unary" | "binary" | "newArray" | "intrinsic";
+type FieldDependentName = "unary" | "binary" | "intrinsic";
 type PureOpS = Exclude<HOpS, { readonly op: WJOpName | FieldDependentName }>;
 type WJOpS = Extract<HOpS, { readonly op: WJOpName }>;
 type UnaryOp_ = Extract<HOpS, { readonly op: "unary" }>;
@@ -318,12 +319,12 @@ export type HInstS =
   | WithAfter<UnaryOp_ & { readonly o: "neg" | "plus" | "bitnot" }>
   | NoAfter<BinaryOp_ & { readonly o: "===" | "!==" }>
   | WithAfter<BinaryOp_ & { readonly o: Exclude<BinOp, "===" | "!=="> }>
-  | (InstBase & { readonly op: Extract<HOpS, { readonly op: "newArray" | "intrinsic" }>; readonly after: ResumeLink | null });
+  | (InstBase & { readonly op: Extract<HOpS, { readonly op: "intrinsic" }>; readonly after: ResumeLink | null });
 
 export type HInst = HInst0 | HInstS;
 
 const WJ_NAMES: readonly string[] = WJ_OPS;
-const FIELD_DEPENDENT: readonly string[] = ["unary", "binary", "newArray", "intrinsic"];
+const FIELD_DEPENDENT: readonly string[] = ["unary", "binary", "intrinsic"];
 const isWJ = (op: HOpS): op is WJOpS => WJ_NAMES.includes(op.op);
 const isPureOp = (op: HOpS): op is PureOpS => !WJ_NAMES.includes(op.op) && !FIELD_DEPENDENT.includes(op.op);
 const isPureUnary = (op: UnaryOp_): op is UnaryOp_ & { readonly o: "not" | "typeof" } => op.o === "not" || op.o === "typeof";
@@ -333,7 +334,7 @@ const isStrictEq = (op: BinaryOp_): op is BinaryOp_ & { readonly o: "===" | "!==
 const isJsBinary = (op: BinaryOp_): op is BinaryOp_ & { readonly o: Exclude<BinOp, "===" | "!=="> } => !isStrictEq(op);
 
 export const makeInstS = (base: InstBase, op: HOpS, after: ResumeLink | null): HInstS | null => {
-  if (op.op === "newArray" || op.op === "intrinsic") return { ...base, op, after };
+  if (op.op === "intrinsic") return { ...base, op, after };
   if (op.op === "unary") {
     if (isPureUnary(op)) return after === null ? { ...base, op } : null;
     if (isJsUnary(op)) return after === null ? null : { ...base, op, after };

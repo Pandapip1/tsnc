@@ -325,7 +325,8 @@ type HOp =
   | { op: "copyDataProperties"; target: ValueId; src: ValueId; excluded: Key[] }
   // allocation of JS objects
   | { op: "newObject"; proto: ValueId | "objectPrototype" | "null"; predicted: ShapeId | null }
-  | { op: "newArray"; elems: (Arg | "hole")[] }
+  | { op: "newArray"; elems: (ValueId | "hole")[] }                 // D159: no spread, pure
+  | { op: "newArraySpread"; elems: (Arg | "hole")[] }               // D159: with spread elements, J
   | { op: "restArray"; from: number }                                // rest parameter
   | { op: "argumentsObject"; mapped: Binding["id"][] | null }        // null: unmapped (strict or non-simple params)
   // calls
@@ -429,8 +430,8 @@ Effects and results:
 | hasProp | boolean | x | x | x | * | * | |
 | privateSet, privateDefine, privateHas | none / boolean | x | x | x | * | * | |
 | copyDataProperties | none | x | x | x | * | * | |
-| newObject, newArray (no spread), restArray, argumentsObject | object | | | x | e | | |
-| newArray (with spread) | array | x | x | x | * | * | |
+| newObject, newArray, restArray, argumentsObject | object | | | x | e | | |
+| newArraySpread | array | x | x | x | * | * | |
 | call, construct, superCall, maybeDirectEval | value | x | x | x | * | * | |
 | intrinsic | per intrinsic table | per table | | per table | per table | per table | |
 | closure | function object | | | x | | | |
@@ -945,7 +946,7 @@ A pure pass over each source file computes, for every binding: its kind, whether
 | function declarations | hoisted: `closure` at the start of the enclosing scope (Annex B block-function semantics in sloppy code: the extra var binding is assigned when the declaration is evaluated) |
 | arrow functions | `closure`; captures `this`, `new.target`, `arguments`, home object |
 | object literal | `newObject { predicted }`, then `defineProp` per member in source order; `...spread` is `copyDataProperties`; `__proto__:` is `setPrototype` |
-| array literal | `newArray` with holes and spreads |
+| array literal | `newArray` with holes; `newArraySpread` when it has spread elements (D159) |
 | template literal | `toString` of each substitution and `binary +` chain; tagged: `templateObject` then `call` |
 | regexp literal | `regexp` |
 | destructuring | `getProp`/iterator steps per ECMA-262 (array patterns use `getIterator`/`iterNext` and close the iterator on abrupt completion through a handler block that calls `iterCloseOnThrow`) |
@@ -1021,7 +1022,7 @@ The order (all on HIR, each a pure function, verifier after each):
 5. **Eval narrowing (D59, D72)**: the string analysis inside type inference bounds each eval argument (section 15.6). A site whose parse is determined is replaced by the parsed code compiled ahead of time, behind the check that `eval` is the real eval; a bounded site's contract shrinks to what its possible inputs can name; an unbounded site keeps every name in scope.
 6. **Speculation (D7)**: for each instruction with a hint, if the speculated form is cheaper, insert the guard (with the frame state of the latest resume point) and replace the generic op with the typed op. Guards on loop-invariant values are placed in the loop preheader, with the state of the latest resume point before the loop (section 4.6).
 7. **Redundancy elimination**: global value numbering over pure ops and guards (a guard dominated by an equal or stronger guard on the same value is removed), load forwarding for `slotLoad`/`boxLoad`/`envLoad` across instructions without matching W.
-8. **Escape analysis (D3)**: flow-sensitive, per function after inlining. An allocation (`newObject`, `newArray`, `closure`, `boxNew`, `envNew`, `argumentsObject`, `restArray`) that does not escape is either scalar-replaced (its fields become SSA values; frame states get `virtual` slots) or marked for stack allocation (LIR `allocStack`). Escaping means: stored into the heap, passed to an unknown callee or a non-borrowed parameter, returned, captured, thrown, live across `yield`/`await`, or named by an eval contract. A box that step 5 removed from every contract usually stops escaping here and is scalar-replaced, which makes its binding SSA again.
+8. **Escape analysis (D3)**: flow-sensitive, per function after inlining. An allocation (`newObject`, `newArray`, `newArraySpread`, `closure`, `boxNew`, `envNew`, `argumentsObject`, `restArray`) that does not escape is either scalar-replaced (its fields become SSA values; frame states get `virtual` slots) or marked for stack allocation (LIR `allocStack`). Escaping means: stored into the heap, passed to an unknown callee or a non-borrowed parameter, returned, captured, thrown, live across `yield`/`await`, or named by an eval contract. A box that step 5 removed from every contract usually stops escaping here and is scalar-replaced, which makes its binding SSA again.
 9. **Future-read analysis and kills (D71, D73)**: section 16; places `kill` instructions.
 10. **Dead code elimination** is part of every pass that makes code dead (H16), not a separate pass.
 

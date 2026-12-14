@@ -169,6 +169,7 @@ export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, i
     case "dynamicImport":
       return T_OBJECT;
     case "newArray":
+    case "newArraySpread":
     case "restArray":
       return T_ARRAY;
     case "intrinsic": {
@@ -308,6 +309,8 @@ export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[]): reado
     case "newObject":
       return typeof op.proto === "number" ? [{ v: op.proto, req: J }] : [];
     case "newArray":
+      return op.elems.flatMap((e) => (e === "hole" ? [] : [{ v: e, req: J }]));
+    case "newArraySpread":
       return op.elems.flatMap((e) => (e === "hole" ? [] : [{ v: e.v, req: J }]));
     case "call":
       return [{ v: op.callee, req: J }, { v: op.thisArg, req: J }, ...argUses(op.args)];
@@ -535,7 +538,9 @@ export const effectsOf = (op: HOp, intrinsics: readonly IntrinsicDef[]): Effects
     case "argumentsObject":
       return fx("A", "e");
     case "newArray":
-      return op.elems.some((e) => e !== "hole" && e.spread) ? FULL : fx("A", "e");
+      return fx("A", "e");
+    case "newArraySpread":
+      return FULL;
     case "toNumeric":
     case "toNumber":
     case "toString":

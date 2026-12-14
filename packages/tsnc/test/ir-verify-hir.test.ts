@@ -390,12 +390,29 @@ b2: handler=none
     assert.throws(() => diagnoseSpeculated(VALID_SPECULATED.replace(" after=(func=fn0 resume=r1)", "")), ParseError);
     assert.throws(() => diagnoseSpeculated(VALID_SPECULATED.replace("%5 = number bits=1", "%5 = number bits=1 after=(func=fn0 resume=r1)")), ParseError);
   });
-  test("H11 newArray with spread needs its resume link", () => {
-    const text = VALID_SPECULATED.replace("%5 = number bits=1", "%5 = newArray elems=[(v=%3 spread=true)]").replace(
+  test("H11 newArray is pure and newArraySpread needs its resume link, by type (D159)", () => {
+    const pure = VALID_SPECULATED.replace("%5 = number bits=1", "%5 = newArray elems=[%3, hole]").replace(
       "  %6 = i32 o=add a=%4 b=%5 state=fs0",
       "  %6 = i32 o=add a=%4 b=%4 state=fs0",
     );
-    expectRule(diagnoseSpeculated(text), "H11", "afterLink");
+    assert.deepStrictEqual(diagnoseSpeculated(pure), []);
+    assert.throws(() => diagnoseSpeculated(pure.replace("newArray elems=[%3, hole]", "newArray elems=[%3, hole] after=(func=fn0 resume=r1)")), ParseError);
+    assert.throws(() => diagnoseSpeculated(pure.replace("newArray elems=[%3, hole]", "newArraySpread elems=[(v=%3 spread=true)]")), ParseError);
+    assert.throws(() => diagnoseSpeculated(pure.replace("newArray elems=[%3, hole]", "newArray elems=[(v=%3 spread=true)]")), ParseError);
+  });
+  test("H11 an intrinsic that writes needs its resume link", () => {
+    const writer: IntrinsicDef = {
+      id: 0 as IntrinsicDef["id"],
+      name: "x",
+      params: [],
+      result: null,
+      effects: { throws: false, allocates: false, reads: false, writes: true },
+      lower: { k: "llvm", name: "x" },
+    };
+    const text = VALID_SPECULATED.replace("  %5 = number bits=1", "  intrinsic id=intr0 args=[]${sp}\n  %5 = number bits=1".replace("${sp}", sp));
+    const m = moduleOf(generic);
+    const f = parseHir(header() + "generic\nfuncs\n" + text).module.funcs[0]!;
+    expectRule(verifyHir(m, f, { strings: STRINGS, intrinsics: [writer] }), "H11", "afterLink");
   });
   test("H11 guard naming a state other than the current resume point", () => {
     expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("resume=r1 slots=[value(v=%3)]", "resume=r0 slots=[value(v=%3)]")), "H11", "notCurrent");
