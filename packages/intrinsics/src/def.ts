@@ -29,14 +29,45 @@ export const CELL_KINDS = [
 ] as const;
 export type CellKind = (typeof CELL_KINDS)[number];
 
+export const INT_BITS = [1, 8, 16, 32, 64] as const;
+export type IntBits = (typeof INT_BITS)[number];
+export const FLOAT_BITS = [32, 64] as const;
+export type FloatBits = (typeof FLOAT_BITS)[number];
+
+export const IARITH_OPS = ["add", "sub", "mul", "sdiv", "udiv", "srem", "urem", "and", "or", "xor", "shl", "ashr", "lshr"] as const;
+export type IArithOp = (typeof IARITH_OPS)[number];
+export const ICMP_OPS = ["eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge"] as const;
+export type ICmpOp = (typeof ICMP_OPS)[number];
+export const FARITH_BINARY_OPS = ["add", "sub", "mul", "div", "rem"] as const;
+export type FArithOp = (typeof FARITH_BINARY_OPS)[number] | "neg";
+export const FCMP_OPS = ["oeq", "one", "olt", "ole", "ogt", "oge", "ueq", "une", "uno"] as const;
+export type FCmpOp = (typeof FCMP_OPS)[number];
+export type ConvOp = "zext" | "sext" | "trunc" | "sitofp" | "uitofp" | "fptosi" | "fpext" | "fptrunc" | "bitcast" | "toInt32";
+
 export type IntrinsicId = number & { readonly __brand: "IntrinsicId" };
+export type ArgIndex = number & { readonly __brand: "ArgIndex" };
 
 export type MachineOrJs =
   | { readonly k: "machine"; readonly m: MachineType }
   | { readonly k: "js" }
   | { readonly k: "ref"; readonly kinds: readonly CellKind[] };
 
+export type LTypeTemplate =
+  | { readonly k: "int"; readonly bits: IntBits }
+  | { readonly k: "float"; readonly bits: FloatBits }
+  | { readonly k: "raw" };
+
+export type LopTemplate =
+  | { readonly op: "iarith"; readonly o: IArithOp; readonly a: ArgIndex; readonly b: ArgIndex }
+  | { readonly op: "icmp"; readonly o: ICmpOp; readonly a: ArgIndex; readonly b: ArgIndex }
+  | { readonly op: "farith"; readonly o: FArithOp; readonly a: ArgIndex; readonly b: ArgIndex | null }
+  | { readonly op: "fcmp"; readonly o: FCmpOp; readonly a: ArgIndex; readonly b: ArgIndex }
+  | { readonly op: "conv"; readonly o: ConvOp; readonly a: ArgIndex; readonly to: LTypeTemplate }
+  | { readonly op: "loadRaw"; readonly ptr: ArgIndex; readonly offset: number; readonly ty: LTypeTemplate }
+  | { readonly op: "storeRaw"; readonly ptr: ArgIndex; readonly offset: number; readonly val: ArgIndex };
+
 export type IntrinsicLowering =
+  | { readonly k: "lop"; readonly template: LopTemplate }
   | { readonly k: "llvm"; readonly name: string }
   | { readonly k: "runtime"; readonly name: string }
   | { readonly k: "c"; readonly symbol: string };
@@ -57,4 +88,5 @@ export type IntrinsicDef = {
   readonly lower: IntrinsicLowering;
 };
 
+export const argIndex = (n: number): ArgIndex => n as ArgIndex;
 export const intrinsicId = (n: number): IntrinsicId => n as IntrinsicId;

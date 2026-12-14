@@ -2,9 +2,11 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { intrinsicId, type IntrinsicDef } from "../src/def.js";
 import { NODE_TEST_RUNTIME, nodeFunction, nodeIntrinsics, type NodeEnv, type NodeFn } from "../src/node.js";
+import { SimHeap } from "../src/heap.js";
+import { SimMemory } from "../src/memory.js";
 import { INTRINSICS } from "../src/table.js";
 
-const env = (c: ReadonlyMap<string, NodeFn> = new Map()): NodeEnv => ({ runtime: NODE_TEST_RUNTIME, c, llvm: new Map() });
+const env = (c: ReadonlyMap<string, NodeFn> = new Map()): NodeEnv => ({ heap: new SimHeap(new SimMemory()), runtime: NODE_TEST_RUNTIME, c, llvm: new Map() });
 
 const cRow: IntrinsicDef = {
   id: intrinsicId(0),
