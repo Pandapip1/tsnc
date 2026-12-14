@@ -1,179 +1,46 @@
 # Questions pending
 
-Questions for the user from the codegen slice plan ([codegen-slice.md](codegen-slice.md)), the IR implementation (branch `ir`, b8d4384) and the early-error pass (branch `early-errors`, c8f5b0d). Each has options, their cost and a recommendation. Nothing here is decided.
+Open questions for the user. Each has options, their cost and a recommendation. Nothing here is decided.
 
-## Codegen slice shape
+Answered and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to D132).
 
-### CS1. Language scope of the slice
+## IR
 
-The slice must compile and run real programs, and the runtime is written in the same subset plus intrinsics.
+### IG6. Static cells: the table, and how the realm gets into the image (reworked for D120)
 
-- **A. Core:** numbers, strings, booleans, `undefined`/`null`, operators, functions, control flow, objects, closures, exceptions, arrays and iteration, `console.log`, scripts (no modules). Units U1 to U6. Cost: no classes, generators, async, modules, RegExp, BigInt or Symbol in the slice.
-- **B. A plus classes and modules.** Cost: two more units before the first test262 numbers; classes need home objects, `super` and fields.
-- **C. A without arrays and iteration.** Cost: test262's harness (`compareArray.js`) and most real programs need arrays, so the slice runs fewer real programs.
+`staticCell { sym }` (5.3) names a cell in the image, but `LModule` (21.1, and `lir.ts` at f3cd651) has no table saying what each symbol holds, so LLVM emission has nothing to emit. D120 puts the whole realm in the image as static cells, and section 24 of docs/ir.md now gives the rule for references from static cells to heap cells (they are heap edges, filtered by FR; static cells are roots of the full trace; the exit sweep clears them). That replaces the earlier recommendation that static cells point only at other static cells; it still holds in the image as built, since heap references appear only through run-time stores. Three things are open: the table's form, where the realm's contents come from, and how the runtime finds the mutable static cells for the root walk.
 
-Recommendation: **A**. Generators and async wait for the LLVM frame-map fork anyway (D29).
+Table form:
+- **A. One typed table.** `LModule.staticCells: StaticCell[]`, indexed by a new `StaticCellId`; `staticCell` takes `cell: StaticCellId`, and the symbol is derived at emission. `StaticCell` is a sum: `string`, `shape`, `templateObject`, `object` (shape plus initial slot values, each an immediate or a `StaticCellId`), `function` (shape, the runtime function it runs, initial slots), `array`. Cost: a new id type and a change to the op in 5.3.
+- **B. Keyed by symbol.** `staticCell` keeps `sym`; the table maps symbols to contents. Cost: two names for one cell, checked to agree; a string inside the IR.
 
-### CS2. Order of the pipeline stages
+Where the realm's contents come from:
+- **C. A declarative realm table in `packages/runtime`** (typed TS, like D122's tables): each built-in object with its prototype, properties, attributes and the runtime function behind each built-in function. The compiler turns it into `StaticCell`s. Cost: the realm is described twice in spirit (the table and the code behind each function), and the table must follow ECMA-262's property lists exactly; a test compares it with the spec's property tables.
+- **D. A snapshot:** the runtime's realm-building code runs at compile time on the simulated heap (section 14.1), and the resulting cells are written into the image. Cost: the compiler runs runtime code; the simulated heap must match the real layouts bit for bit; the snapshot is only as deterministic as that run.
 
-The design's full pipeline has passes (borrow inference, escape analysis, type inference, speculation, twins) that change speed, not behaviour.
+Finding mutable static cells:
+- **E. A run-time section** `tsnc_staticroots` (C-identifier name, found as in section 13.5) listing the address of every mutable static cell in image order; the root walk scans it in order. Cost: one more section per image.
+- **F. All mutable static cells contiguous** in one writable section, walked cell by cell using each cell's shape for its size. Cost: section placement must keep them together; walking needs every static cell's size from its shape.
 
-- **A. Generic first:** the slice lowers HIR₀ straight to LIR (every JS op a runtime call, section 9.1), Perceus with every `direct`-entry parameter owned; borrow inference lands in U2; escape analysis, inference and speculation land in U8. Cost: slow code until U8; every function's direct entry has fixed owned conventions until borrow inference lands.
-- **B. Every pass from U1.** Cost: the first running program waits for inference, speculation, twins and IG1/IG3; much more to debug at once.
-- **C. Bottom-up:** runtime and LLVM emission from hand-written LIR first, frontend last. Cost: no real program runs until the end; hand-written LIR is thrown away.
+Recommendation: **A, C and E**.
 
-Recommendation: **A**. Owned parameters are valid input to the balance rule (10.4), so nothing is replaced later; later passes only add.
+### ST1. WeakRefs and FinalizationRegistry at the exit sweep
 
-### CS3. Future-read analysis (D71) in the slice
+Section 24.4: the exit sweep frees every heap cell held only by the realm. Section 19.2 clears WeakRefs to freed cells and queues FinalizationRegistry jobs at the end of every sweep. Node does not run FinalizationRegistry callbacks when the process exits.
 
-The collector filters edges by the liveness tables (FR sets, 19.1). The analysis that builds them (section 16) is whole-program and needs points-to.
-
-- **A. Analysis first:** U7 lands before U1g, so the first collector already has narrowed tables. Cost: the first running program waits for points-to and FR.
-- **B. Tables before analysis:** U1g emits the tables in their final format with every heap location in FR (the analysis's sound answer when it knows nothing). U7 narrows them and adds kills. The slice is not done until U7 lands. Cost: until U7, reachable-but-dead data is freed only at exit, so D71 tests (`liveCells()` timing) come with U7.
-- **C. After the slice.** Cost: D71 is not part of "working" for the slice.
-
-Recommendation: **B**. Same tables, same collector, same format; U7 changes only what the tables hold.
-
-### CS4. Runtime packaging, linking and startup
-
-- **A. One LLVM module:** tsnc compiles `packages/runtime` to bitcode once per target and profile (cached in `target/<profile>/`), links it into the program's module with the LLVM Linker before optimisation, emits one object, and links it with the C shim and libuv through the system C++ compiler driver (`c++`, or `$CXX`). The shim's `main` initialises the runtime, runs the script, runs the libuv loop until idle, then the final collection and the census (D39's order). Cost: whole-program compile of the runtime per program build (cached bitcode, but optimised again with the program).
-- **B. libtsm as a shared library** (D22's default) holding the runtime, linked by each executable. Cost: runtime fast paths (`rt_*`) cannot inline into the program; D9's LTO of napi calls needs bitcode anyway.
-- **C. A static runtime archive** per target. Cost: same lack of inlining as B; a second packaging path when libtsm becomes shared for C++ hosts (D24, D39).
-
-Recommendation: **A**. It matches D9 (napi calls inline under LTO) and gives the future-read analysis (D71) the whole program. libtsm as a library for C++ hosts comes with D24.
-
-### CS5. How the leak check reaches every test
-
-- **A. The executable enforces it:** after the final collection, a nonzero census prints `tsnc: N cells leaked` plus one line per allocation site (from the D88 site ids) to stderr and exits with a fixed status (proposed 70). Every harness (e2e, test262, Node, differential) fails the test through the exit status with no extra wiring. Cost: the census runs in every build, release included (it is already in D39's destructor).
-- **B. A side channel:** the census writes its count to a file descriptor named by an environment variable, and each harness reads it. Cost: every harness needs the wiring; a harness that forgets it passes leaking programs.
-- **C. Census only in dev and test profiles.** Cost: release builds never check; a profile changes behaviour.
+- **A. Clear WeakRefs, drop the jobs** at the exit sweep, as Node behaves. Cost: none visible; registered cleanups never run at exit.
+- **B. Run the queued jobs, then collect again** until nothing new is queued. Cost: code runs after the program's end, unlike Node, and may allocate; the exit may loop.
 
 Recommendation: **A**.
 
-### CS6. Building the realm
+### ST2. Realms created at run time
 
-The global object, `Object.prototype`, `Function.prototype`, `console` and the other built-ins.
+D120 puts the realm in the image. `$262.createRealm()` (test262) and ShadowRealm need new realms while the program runs.
 
-- **A. Built at startup** by runtime code, as ordinary counted cells; released at exit before the final collection. Cost: startup time grows with the built-ins (to be measured with D45's startup measurement).
-- **B. In the image** as static cells (header `static` bit), immortal. Cost: static cells that point to heap cells need their own rule for heap counts and the census; D71 can never free an unused built-in.
-
-Recommendation: **A**. The census then proves the realm's teardown too.
-
-### CS7. Allocator and the slice's cell layouts
-
-Section 19 fixes per-page side tables and allocation-order walks. Still open:
-
-- **A. Size-classed pages:** 64 KiB pages, each holding cells of one size class (16-byte steps to 256 bytes, then powers of two to 16 KiB); larger cells get their own run of pages. Side tables per page: heap counts and trace state. Objects get exactly `inlineSlots` value slots from their shape (6.1) and an out-of-line slot array cell when they grow. Strings: header, length (u32), hash (u32, computed lazily, FNV-1a over code units), then the characters. Dictionary objects: an insertion-ordered open-addressing table cell.
-- **B. Same pages, fixed 4 inline slots** for every object. Cost: wasted space for small objects, more out-of-line arrays for large ones, but one object layout.
-- **C. malloc per cell plus a page registry** for allocation-order walks. Cost: malloc's own metadata and order are not ours; walking in allocation order needs a separate list.
+- **A. Clone the image's realm** into heap cells when a realm is created: same contents, ordinary counted cells, freed like any data. Cost: a deep copy of the realm per created realm; two representations of realm objects (static and heap) that all built-in code must handle, which it already must, since user code stores heap objects next to built-ins.
+- **B. Build it from the same declarative table** (IG6 C) at run time. Cost: a second path that turns the table into cells, beside the compiler's.
 
 Recommendation: **A**.
-
-### CS8. Where the runtime's ABI is declared
-
-Runtime functions need fixed LIR signatures (`RuntimeFn`, 21.3: conventions, effects), and runtime cells need `Layout` entries (21.3). Nothing says where their source is.
-
-- **A. Typed TS tables in `packages/runtime`**, like the intrinsics table (D98): one `const` array of runtime functions (name, signature with conventions, effects) and one of layouts; the compiler checks each runtime function's compiled body against its declared effects and signature, and generates typed field accessors for runtime code. Cost: two more tables to keep in step with the code (the check catches drift).
-- **B. Derived from the runtime's TS source:** signatures from branded machine types, conventions by borrow inference, effects inferred, layouts from `interface X extends Cell` declarations. Cost: the ABI moves when the code changes; TS types gain meaning in intrinsic modules.
-
-Recommendation: **A**.
-
-### CS9. Memory from the OS
-
-- **A. The C shim maps pages** (`mmap`, `VirtualAlloc`) and the TS allocator does everything else. Cost: a small platform file per OS in the shim.
-- **B. The shim calls `malloc` for page runs.** Cost: an extra allocator under ours.
-
-Recommendation: **A**.
-
-### CS10. When the cycle-collection scope runs
-
-Section 19.5 says when a full trace starts, not when ORC's candidate buffer is collected. It must be deterministic (19.5).
-
-- **A. Nim ORC's rule:** when the buffer passes a threshold, collect; the threshold doubles when a run frees little and resets when it frees much; also at each event-loop turn boundary when the buffer is non-empty. Cost: tuning constants.
-- **B. Only at turn boundaries and at exit.** Cost: a long synchronous program holds every garbage cycle until it returns to the loop.
-- **C. Fixed threshold.** Cost: quadratic work when many candidates survive.
-
-Recommendation: **A**.
-
-### CS11. Number to string
-
-ECMA-262 Number::toString needs the shortest round-trip digits.
-
-- **A. Ryu** (exact, no slow path). Cost: lookup tables in the runtime image (about 10 KiB).
-- **B. Dragonbox** (exact, no slow path, smaller tables). Cost: a more complex port.
-- **C. Grisu3** with a slow fallback. Cost: a fallback path (principle 2).
-
-Recommendation: **A**.
-
-### CS12. Constructs the slice does not compile yet
-
-A program may use a construct whose unit has not landed.
-
-- **A. A compile error** `not yet implemented: <construct>` with the span, from the frontend. The test fails at build. Cost: none beyond the honest failure.
-- **B. Lower it to a runtime call that throws.** Cost: a program that never reaches the construct runs, but code paths exist that will be replaced.
-
-Recommendation: **A**. It rejects valid input until the unit lands, which needs the user's OK under the "no fences" rule; it is honest state (principle 9) and disappears as units land.
-
-## IR doc gaps found by the IR implementation
-
-### IG1. `ResumeSig` is used but never defined
-
-Section 21.1 gives `LModule.resumePoints: ResumeSig[]`, and 21.13 says it holds, "per (function, resume point) that a deopt site uses, the LIR types of its live values". No type is given: how an entry names its function and resume point, and whether it stores the twin's parameter positions. The `ir` branch (b8d4384) has no `ResumeSig` and still uses the old `resumeEntry` kind with `{ of, resume }` (verifyLir L12).
-
-- **A.** `type ResumeSig = { func: FuncId; resume: ResumeId; live: { v: ValueId; ty: LType }[] }` (HIR₀ value ids, ascending), sorted by `(func, resume)`. The twin's parameters are derived as the union by `ValueId` (D85); nothing derived is stored. Cost: lookups search the array.
-- **B.** Indexed by `FuncId`: `resumePoints: (ResumeSig[] | null)[]`, plus each twin's parameter list stored. Cost: stores derived data that must be checked against the union.
-- **C.** Drop the module table; the twin's kind carries `{ k: "twin"; of; points: { resume; params: number[] }[] }` (indices into its signature). Cost: changes 21.1 and 21.13 as accepted in D99.
-
-Recommendation: **A**.
-
-### IG2. `IntrinsicDef.name` is a `StringId`, but in which string table?
-
-Section 14.1 gives `name: StringId`. A `StringId` indexes `Module.strings` (2.1), which is per module, but the intrinsics table is one generated table for all modules (D67, D98) and is in neither `HModule` nor `LModule` (21.1). The `ir` branch passes the table to `verifyHir` as a separate argument; at b8d4384 it also sat in `LModule.intrinsics` and in the text form's module header, which the in-progress rebase removes. `lower: { k: "runtime"; fn: RuntimeFnId }` has the same problem: `RuntimeFnId` indexes the per-module `LModule.runtimeFns`.
-
-- **A.** The table is one global constant passed beside modules. `name: string`, and the runtime lowering names its function by name, resolved to the module's `RuntimeFnId` when lowering. Cost: two plain strings in an IR table.
-- **B.** Each module carries a copy of the table, with names interned in its own strings. Cost: a copy per module, printed in every text form and checked equal to the source.
-- **C.** No name in the IR's `IntrinsicDef`; names live only in `packages/intrinsics` and the printer looks them up there. Cost: the text form depends on the table to print and parse.
-
-Recommendation: **A**.
-
-### IG3. H11 has no resume link at function entry and at block-start resume points
-
-Section 4.6 puts resume points at the start of loop headers, handlers and suspension targets (`after = 0`), and its example (4.9) guards a parameter at the start of `b0` with state `fs0`. Section 21.7 defines the "current point" only through the `after` link of W/J instructions, with all predecessors agreeing at joins. So: the function entry has no resume point at all; at a block-start resume point no instruction carries the link; and at a loop header the back edge brings a different point than the entry edge, so "predecessors agree" fails exactly where the header's own point applies. Guards on parameters and loop-invariant guards in preheaders (section 8 step 6) therefore have no legal frame state. The `ir` branch resets the current point to null at every block start and skips the check while it is null (verifyHir.ts, the `current` variable), so H11 checks nothing for those guards.
-
-- **A.** Add a resume point at function entry (block 0, `after = 0`), and give each HIRₛ block `entry: { func: FuncId; resume: ResumeId } | null` in its block extra: non-null exactly for blocks that carry a HIR₀ block-start point (entry, loop headers, handlers, suspension targets, and their images after inlining). H11: the current point at a block start is `entry` when set, else the value all predecessors agree on. Cost: one field per HIRₛ block that passes keep.
-- **B.** A pure marker instruction `{ op: "point"; at: { func; resume } }` at those block starts. Cost: a pseudo-instruction that every pass must keep in place and DCE must not remove.
-- **C.** Derive the link from an `origin: BlockId` per HIRₛ block. Cost: inlining and loop transforms break one-to-one origins.
-
-Recommendation: **A**.
-
-### IG4. Which table does a `BindingId` index?
-
-Bindings are per function (`HFunc.bindings`, 4.5) and 21.3 only brands `BindingId`. But `EnvLayout.slots[].binding` (21.3) is module-level, and env slots are read from other functions (nested functions, importing modules); `ContractBinding.binding` (21.5) names bindings of enclosing functions, not the function that holds the eval site. The `ir` branch reads `func.bindings[cb.binding]` (verifyHir.ts, H14), so a contract naming an outer function's binding is checked against the wrong table.
-
-- **A.** `BindingId` is module-wide: `HModule.bindings: Binding[]`, and `HFunc.bindings` becomes the `BindingId[]` it declares. Cost: one more module table.
-- **B.** Per function, with every outside reference written `{ func: FuncId; binding: BindingId }`. Cost: two-part references in env layouts, contracts and `argumentsObject.mapped`.
-
-Recommendation: **A**.
-
-### IG5. Ownership of `boxInt32`, `boxF64` and `boxBool` results
-
-Their result type is `value`, an RC type, so the balance rule needs each to be owned or a valid borrow. Section 5.3's effects table puts them in the row "unowned, or moves ownership"; 21.11 makes `valueConst` results static borrows but says nothing of `box*`; 10.3's origin list names neither. It matters where a boxed number is consumed: `return`, owned call arguments, and the deopt sequence (9.7 step 1 passes box* results to the twin's owned parameters). The `ir` branch's balance check gives them a fourth category, `immediate`, together with `valueConst` (balance.ts), which the doc does not have.
-
-- **A.** Static borrows, like `valueConst` (21.11): a consuming use gets a `retain`, which folds away at run time because the operand is a known immediate. Cost: retains of immediates in the LIR text; LLVM lowering must fold them.
-- **B.** Owned: consumed exactly once, released if unused (the release folds away). Cost: releases of immediates in the LIR text; same folding.
-- **C.** A new category `immediate`: never in `Own`, consumable any number of times, no retain or release (what the branch does). Cost: a new rule in 10.3 and 10.4, and `valueConst` moves to it too.
-
-Recommendation: **A**.
-
-### IG6. LModule has no table of static cells
-
-`staticCell { sym }` (5.3) names a cell in the image: a string literal, a static shape or a template object. `LModule` (21.1, and `lir.ts` at f3cd651) has no table that says what each symbol holds, so LLVM emission has nothing to emit for it. Facts that bind the answer: the header's `static` bit marks a cell as immortal and not counted by the census (3.2); `liveCells()` counts only non-static cells (19.6); `staticCell` results are borrows valid everywhere (10.3, 10.4); `retain`/`release` test the `static` bit and skip (13.2); static shapes keep mutable transition tables and IC back-pointers, both weak (6.2, D79).
-
-- **A. One typed table.** `LModule.staticCells: StaticCell[]`, indexed by a new `StaticCellId`; `staticCell` takes `cell: StaticCellId` instead of a symbol, and the symbol is derived at emission. `StaticCell = { k: "string"; s: StringId } | { k: "shape"; shape: ShapeId } | { k: "templateObject"; cooked: (StringId | null)[]; raw: StringId[] }`. Layout: the normal two-word header (rcword with only the `static` bit set, count 0, site id 0; shape word pointing at a static shape), then the kind's own fields. Static cells point only at other static cells, so they are never traced and never get heap counts; the barrier skips them by the `static` bit. Strings and template objects go in a read-only section, `linkonce_odr` keyed by content so equal literals fold across modules; shapes go in a writable section (their transition tables and back-pointer lists change at run time). Cost: a new id type and a change to the op in 5.3.
-- **B. The same table, keyed by symbol.** `staticCell` keeps `sym`, and `LModule.staticCells` maps each symbol to its contents. Cost: two names for one cell (symbol and contents), checked to agree; the symbol is a string inside the IR.
-- **C. No table; derive from existing tables.** String cells from `LModule.strings`, shapes from `LModule.shapes`, template objects from a new template-site table, with symbols made by a naming rule. Cost: `staticCell` still carries a symbol string that must match the rule, and the verifier cannot check it against a typed source.
-
-Recommendation: **A**. Mutable static objects (`ProtoRef.staticObject`, a prototype in the image) would point at heap cells once JS adds properties; they are left out until CS6 is answered (CS6 recommends building the realm at startup, which leaves no mutable static cells).
 
 ### IG7. L15 rejects RC results from `select` and `intrinsic`
 
@@ -189,16 +56,109 @@ L15 (5.7) lists the only producers of RC types; `select` is not listed, and `int
 
 Recommendation: **B** and **C**. Both keep L15's list exact and need no new ownership kinds; the branch's `alias` and `owned` cases in `balance.ts` go away.
 
-## Early errors
 
-### EE1. tsnc's own early errors overlap TypeScript's diagnostics
+### IG8. The text form in the code differs from sections 4.9 and 5.8
 
-D100: tsnc has its own early-error pass written against the spec; the TS-code table keeps only unambiguous codes. On branch `early-errors`, `packages/tsnc/src/early-errors.ts` is the table (74 TS codes, for example TS1104 `continue` outside a loop, TS1102 `delete` of an identifier in strict code, TS2480 `let` as a name), and every TS diagnostic with one of those codes is fatal and carries `negative: {phase: "parse"}` (docs/diagnostics.md on that branch). Codes that also cover legal JS (TS1117, TS2300, TS2393, TS2451) stay out of the table and are warnings (D70). The pass itself is not written yet; `harness/test262/negative-gap.json` lists 2584 of 8988 negative test262 variants still accepted.
+At f3cd651 the printer and parser are generated from one schema per op: every field prints by name in type-definition order, for example `%5 = binary o="<" a=%3 b=%4 hint=js(prims={boolean} obj=none) @0:3..10` and `int(bits=32)`. Sections 4.9 and 5.8 specify a hand-written syntax: `cmpNum lt %4, %5`, `i32`, `func @f #3 normal(strict, thisMode=strict, ctor=none) (...)`, `fs0 = f#3@r2 [%3]`, `value borrowed`. Both forms round-trip; they are different languages.
 
-A pass written against the spec reports every early error, so for each table code the same mistake is reported twice: once by TypeScript (with a TS code) and once by tsnc (code `null`). For an ambiguous code it is worse: TypeScript's warning (for example TS2451 on a redeclared `let`) and tsnc's error point at the same span with different levels.
+- **A. Change the doc to the schema form.** Sections 4.9 and 5.8 describe the generic rule (field names, order, value syntax) and their examples are regenerated by the printer. Cost: longer lines; reviewers read `int(bits=32)` instead of `i32`.
+- **B. Change the code to the doc's syntax:** a hand-written printer and parser per op and per type. Cost: about 200 ops and types written twice (print and parse), each a place for round-trip bugs that the schema form cannot have.
+- **C. Schema form with short spellings:** keep the generated codec, but the schema declares a short spelling for types and for positional fields (`i32`, `binary < %3, %4`), and the doc is updated to whatever the schema prints. Cost: the schema language grows positional fields and aliases.
 
-- **A. Report both.** Cost: two errors for one mistake in every table case; users and the harness see duplicates.
-- **B. The pass covers only what the table cannot** (ambiguous codes and rules TypeScript never reports). Cost: the pass is not the spec's rule list; which rules it holds depends on what TS 6.0.3 reports and moves with every TS patch.
-- **C. The pass covers every rule and owns the error.** When a TypeScript diagnostic in the table (or an ambiguous code) has the same span as a tsnc early error, it becomes a `note` child of tsnc's error instead of a separate diagnostic. The gap check fails if a table code fires with no tsnc error at that span (the pass missed a rule). The table then lists which TS codes are early errors, for that pairing. Cost: span matching between two reporters; the table's role changes from deciding fatality to pairing.
+Recommendation: **C**. It keeps round-trip by construction and gives reviewers the short forms. The doc examples are regenerated from the printer either way.
 
-Recommendation: **C**. One error per mistake, the spec rules in one place, and the check makes a missed rule a test failure instead of a silent gap.
+### IG9. How an intrinsic's `ref` operand or result is typed in HIR
+
+`MachineOrJs` (14.1) has `{ k: "ref"; kinds: CellKind[] }`. At f3cd651, `fromMachineOrJs` (hirTypes.ts, line 76) maps every `ref` to `T_OBJECT`, a JS object of any kind. The doc does not say how a `ref` is typed in HIR. `CellKind` includes kinds that are not JS objects: strings (`stringFlat8`, `stringFlat16`, `stringRope`), `symbol`, `bigint`, and internal kinds (`box`, `env`, `shape`, `code`, `iterRecord`, ...). Typing a string cell as an object is wrong, and internal kinds have no JS type at all.
+
+- **A. Map by kind to JS types:** object kinds to `anyObject` (`function` to `callable`, `array` to `array`), string kinds to `{string}`, `symbol` to `{symbol}`, `bigint` to `{bigint}`; an intrinsic whose `ref` lists an internal kind is invalid. Cost: runtime code cannot pass shapes, boxes or envs through intrinsics as typed cells; it must use `raw`.
+- **B. A new HIR type `{ k: "cell"; kinds: CellKind[] }`** for intrinsic code only (H13, like `machine`), lowered to LIR `ref` with the same kinds. A `cell` of JS kinds converts to a JS value by an explicit intrinsic. Cost: one more HType variant and its subtyping rules.
+- **C. Keep `T_OBJECT` and restrict `ref` in intrinsics to object kinds.** Cost: no typed string or internal-cell intrinsics; runtime string code works on `raw`.
+
+Recommendation: **B**. The runtime needs counted references to internal cells (shapes, boxes, envs) in typed form; `raw` would hide them from Perceus (section 14.1).
+
+## Slice
+
+### CS13. The RegExp engine
+
+The census finds 403 regexp literals in the self-host set (U11). ECMA-262 defines RegExp matching as backtracking semantics; how it is implemented is open.
+
+- **A. A compiler from pattern to bytecode plus one backtracking interpreter** in the TS runtime, used for literals and for `new RegExp` alike. Cost: interpreted matching is slower than native code.
+- **B. Literals compiled ahead of time** to native code through tsnc (the pattern becomes HIR), dynamic patterns through A's interpreter. Cost: two engines that must agree on every pattern.
+- **C. Literals ahead of time, dynamic patterns JIT-compiled** through the same pattern-to-HIR compiler and ORC (D45). Cost: dynamic patterns need the JIT in libtsm, which lands with eval, after the slice.
+
+Recommendation: **A** for the slice: one engine, one behaviour. C can replace it later as one engine compiled two ways.
+
+## Races (D133)
+
+D133: every pair of concurrently pending async activities must commute (same state and same observable behaviour in every order the scheduler allows), or compilation fails with a diagnostic naming both activities and the object. The read-write question is dropped: under commutativity a read whose result depends on another activity's write counts exactly when it changes state or output (D133). Two edge cases that commutativity alone does not settle remain, as R5 and R6.
+
+How much of tsnc's own source this touches (tools/lang-census, a rough over-count of writes to shared state inside async functions, ignoring whether two of them can run at once): tsm 16 async functions, none writing shared state; tsm's npm dependencies 80, of which 25 write shared state (100 writes); TypeScript 5, of which 4 (5 writes); the compiler none; the harness (not in the self-host set) 18, of which 4 (8 writes). So about 29 async functions and 105 writes in the self-host set need a proof or a change, nearly all in npm dependencies.
+
+### R1. Shape of the analysis
+
+Parts that every option shares: activities are the code between suspension points (async function segments between `await`s, promise reactions, callbacks, timer and I/O handlers); a may-happen-in-parallel relation over them is built from the job graph (an activity started after another's result is awaited is ordered after it); each activity's read and write footprint comes from points-to and the heap locations of section 16; pairs with disjoint footprints, and no shared observable channel (R2), commute without further work.
+
+For pairs whose footprints overlap:
+- **A. A fixed list of commutative update forms:** increments and decrements by constants with no read of the value in between, insertion into a Set or Map whose iteration order no future read observes (FR, section 16.3), writes of the same value, `min`/`max` updates, bitwise or/and. Anything else is an error. Cost: a list of special patterns (principle 1); real code that commutes for other reasons fails.
+- **B. A general proof:** encode both orders of the two activities' overlapping effects symbolically and ask the solver (D78) whether the resulting states and the observable outputs are equal, under the deterministic budget (D82, D94); `unknown` is a compile error. Increments, unordered set insertion and same-value writes are proven by this, not listed. Cost: solver time per overlapping pair; more compile errors when the budget runs out; needs theories for the heap (arrays over locations) beyond D93's strings and regexes.
+- **C. B for the order of the whole set of pending activities** rather than pairwise. Cost: exponential in the number of activities; pairwise commutativity already implies every order is equal when each pair commutes on every reachable state.
+
+Recommendation: **B**. It is the general mechanism; A would be a list of instances.
+
+### R2. What counts as observable
+
+Each channel is either observable (an order difference there is a race) or not.
+
+- **A. What leaves the process, per channel, plus the final state:** the byte sequence on stdout, on stderr, written to each file, and sent on each connection, each separately; the exit status; the program's state when it goes idle. Not observable: interleaving between different channels (stdout against a file), timing, and the order of collector work (finalizer callbacks are activities themselves, so their own writes are checked like any other). Cost: two activities each printing a line race unless their lines are equal; programs that log from concurrent tasks fail.
+- **B. A, but console output is not observable.** Cost: stdout order differs from run to run without an error; D17's differential tests then see nondeterministic output.
+- **C. A, plus the relative order across channels.** Cost: almost every concurrent program that writes a file and logs fails.
+
+Recommendation: **A**.
+
+### R3. The soundness boundary
+
+What tsnc cannot see at compile time:
+
+- **Eval (D45, D82).** An eval site whose input is bounded (D72, D78) has a known footprint. An unbounded site may read and write everything in its contract and every global.
+  - **A.** An unbounded eval site inside an activity writes its whole contract and `globalAny`; any concurrent activity touching those is a compile error. Cost: unbounded eval in async code mostly fails to compile.
+  - **B.** Check at JIT time: the JIT runs the analysis on the eval'd code against the program's recorded activity summaries and throws if it races. Cost: a run-time error, not the compile error D133 asks for.
+- **C++ hosts calling exports (D24, D39).** The host calls exported functions at event-loop turn boundaries, in an order tsnc cannot see.
+  - **C.** Each export is an activity that may run at any turn boundary, concurrent with every pending activity and with every other export, and must commute with them. Cost: exports that share state with pending async work fail.
+  - **D.** The host's call order is the host's responsibility; exports are not checked against each other. Cost: not a proof.
+- **Node-API addons (D9, D80).** Addons rebuilt from source have their effects read from bitcode (D80); binary-only addons may write everything reachable from their arguments and globals; threadsafe-function callbacks are activities.
+  - **E.** Use D80's narrowed effects; binary-only addons write everything they can reach. Cost: binary-only addons used from concurrent code fail to compile.
+
+Recommendation: **A, C and E**. Each keeps the proof sound; the cost is compile errors where tsnc cannot see.
+
+### R4. Declaring an order, and where the analysis sits in the plan
+
+Order:
+- **A. No declarations.** Order comes only from the program: awaiting one activity before starting another (`await a(); await b();`) already makes them sequential, so they are never concurrent. Note: a lock or queue does not help under D133, because it removes interleaving but leaves the arrival order, and with it the outcome, to the scheduler. Cost: none in the language; code that needs a fixed order must await in sequence.
+- **B. An ordered queue primitive** in `tsnc:sync` whose operations run in program order of enqueueing, which the analysis knows. Cost: a new library primitive; only helps when the enqueue order is itself fixed.
+- **C. An assertion that the order does not matter** (an escape hatch). Cost: not a proof; contradicts D133's "if we can't prove, compile error".
+
+Placement (tsnc's own source must pass, D115):
+- **D. A slice unit after future reads (U7) and coroutines,** before self-hosting; from then on the check runs on tsnc's own source in CI. Cost: self-hosting waits for the solver integration (D78) and the analysis.
+- **E. After the slice.** Cost: the self-hosted compiler is not checked; contradicts D133's "tsnc's own source must pass it".
+
+Recommendation: **A and D**.
+
+### R5. Which orders count as possible
+
+ECMA-262 fixes the order of promise jobs: two async functions that never wait on I/O or timers interleave the same way on every conforming engine. Only I/O completions, timers with different deadlines and host events have an order that depends on the implementation or the environment.
+
+- **A. Only implementation-dependent orders count.** Activities whose order the spec fixes (microtask order, same-deadline timers in creation order, as Node runs them) are sequential, not concurrent. Cost: code that is correct only because of spec job order passes, even if a later edit to an unrelated await would reorder it.
+- **B. Every pair not ordered by an await or data dependency counts,** even when the spec fixes their order. Cost: more compile errors; `Promise.all` over pure computations must commute.
+
+Recommendation: **A**. It matches the user's "depending on the implementation".
+
+### R6. Constructs that are order-dependent by design
+
+`Promise.race`, `Promise.any`, a timeout racing an operation, and cancellation flags (one task sets `cancelled = true`, another checks it) exist to observe which activity finished first. Under D133 their outcome is not commutative whenever it changes state or output.
+
+- **A. They are races like anything else:** compile error when the winner affects state or output. Cost: timeouts and cancellation cannot be written in a program tsnc accepts, unless the outcome is the same either way.
+- **B. The winner's identity is allowed to differ** when the program handles both outcomes, as an exception to D133. Cost: an exception to the requirement; the analysis must decide what "handles both outcomes" means.
+
+Recommendation: **A**, since D133 has no exception; the user may want B for timeouts.
+
