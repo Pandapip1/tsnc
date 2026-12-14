@@ -26,3 +26,5 @@ test/language/eval-code/indirect/block-decl-strict.js
 test/language/eval-code/direct/arrow-fn-a-following-parameter-is-named-arguments-arrow-func-declare-arguments-assign.js
 test/built-ins/Function/S15.3.2.1_A1_T1.js
 test/annexB/built-ins/TypedArrayConstructors/from/iterator-method-emulates-undefined.js
+test/language/comments/hashbang/module.js
+test/language/module-code/import-attributes/allow-nlt-before-with.js
