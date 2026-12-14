@@ -571,3 +571,32 @@ D65's windows-gnu target links through mingw-w64. nixpkgs offers mingw with msvc
 - **B. UCRT,** the runtime Windows 10+ ships and MSVC uses. Cost: needs Windows 10 or the UCRT redistributable (matches WIN1 A anyway).
 
 Recommendation: **B**, so both Windows targets share one C runtime.
+
+### TGT1. wasi and bare-metal targets
+
+From U1h (`u1h-shim-link` 53c730f). The shim maps pages on Linux, the BSDs, illumos, Apple OSes, Windows and Cygwin. wasi and bare metal have no page mapping.
+
+- **A. Extend D126's not-yet-implemented exception to targets:** the link step fails with "not yet implemented: page mapping for <triple>" until implemented. Cost: the exception grows.
+- **B. Implement now:** wasi via `memory.grow` (cannot unmap, so a free list under `tsm_pages_unmap`); bare metal via a linker-provided heap region and the same free list. Cost: a second allocator under the runtime's, and libuv has no bare-metal port.
+
+Recommendation: **A**, until a target outside the first-tested set is scheduled.
+
+### XC1. How tsnc builds for a target other than the host
+
+From U1h. `link()` now uses only the toolchain's own target. Interacts with MAC1 and NIX1.
+
+- **A. One clang driver with `--target=<triple>` and `--sysroot`:** needs a sysroot and libuv per target.
+- **B. A per-target toolchain from nix (`pkgsCross.<target>`):** consistent libraries, but only on hosts with nix; some cross sets are broken today (OpenBSD link, Cygwin).
+- **C. tsnc emits objects for any triple through LLVM; only the final link uses a target toolchain found by A or B.**
+
+Recommendation: **C, with A as the default toolchain lookup**; MAC1's deployment target becomes one driver flag.
+
+### PG1. Unmapping a run that is already unmapped
+
+From U1h. Linux, the BSDs and macOS return 0; Windows returns -EINVAL.
+
+- **A. An error (-EINVAL) everywhere:** the shim asks the OS first (msync ENOMEM, mach_vm_region, VirtualQuery). Cost: one extra system call per unmap; unmaps are rare.
+- **B. Success everywhere:** hides double frees.
+- **C. A caller error with undefined behaviour,** untested; only the runtime's page table guards it.
+
+Recommendation: **A** (principle 6).
