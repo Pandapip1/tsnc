@@ -250,6 +250,62 @@ Questions in docs/questions-pending.md (branch `codegen-plan`).
   Definition (user, sharpened 2026-12-14, replaces the wording above where it conflicts): "A race is where the state could be one of multiple possible options and simultaneously be correct depending on the implementation. Think basically that async operations have to be commutative."
   So the requirement is commutativity: every pair of concurrently pending async activities (async functions, promise continuations, event callbacks, timers, generators driven from different tasks, and anything else whose relative order depends on scheduling or I/O timing) must commute. Running them in any order the scheduler allows gives the same resulting state and the same observable behaviour. If tsnc cannot prove they commute, that is a compile error, with a diagnostic naming both activities and the object. Two writers of different values to `x` do not commute (a race); independent writes to separate objects commute; commutative updates (two increments, adding to a set whose order is never observed) may commute, as far as the analysis can prove it. A read whose result depends on another task's write breaks commutativity when it affects state or output. Open questions (docs/questions-pending.md): the shape of the analysis, what counts as observable, the soundness boundary (eval, C++ hosts, Node-API addons), and any way to declare an order. tsnc's own source must pass it, since the slice self-hosts (D115).
 
+## Decisions on docs/questions-pending.md (user, 2026-12-14)
+
+The user answered SM1, RT1, MOD1, MERGE1, R1 to R6, EL1, EE3, ST3, EE6, EE7 and EE8 directly. Every other question of that batch takes its recommendation, by the user's choice. The question texts, options and costs stay in docs/questions-pending.md.
+
+User's own answers:
+- **D134 (SM1).** "We can add the race check in after we selfhost." The race check (D133) and the solver (D78, D82, D93 to D95) come after self-hosting; they are not slice units. The self-hosting fixed point runs before the race check exists; D133 applies from then on.
+- **D135 (RT1).** A built-in reached at run time before its unit lands throws a run-time "not yet implemented" error. The user explicitly approved this as an extension of D126's exception to principle 3.
+- **D136 (MOD1).** Computed `require`/`import()` targets that resolve to JSON are read and parsed at run time, as Node does. JS targets throw a run-time "not yet implemented" error until the JIT (D45) lands, then go through it. Explicitly approved as an exception to principle 3.
+- **D137 (MERGE1).** `ir` merges once IG10 is fixed. H18 and H19 land with U7 and U8; until then they are a tracked gap, explicitly approved by the user.
+- **D138 (R1).** Race analysis: the solver proves that both orders of two concurrent activities give the same state and output; `unknown` is a compile error. No list of special commutative forms.
+- **D139 (R2).** Observable: the byte order on each output channel separately, the exit status and the final state. Order across different channels does not count.
+- **D140 (R3).** Conservative boundary: an unbounded eval site writes its whole contract and every global; each C++ export is an activity that may run at any turn boundary; addons use D80's effects, and binary-only addons write everything they can reach.
+- **D141 (R4).** No order declarations: only awaits and data dependencies order activities. Placement is superseded by D134 (after self-hosting).
+- **D142 (R5).** Only orders that depend on the implementation or environment count as concurrent; orders fixed by ECMA-262 (promise jobs) or by Node (same-deadline timers, nextTick) are sequential.
+- **D143 (R6).** Promise.race, timeouts and cancellation are allowed when the code handles both outcomes: an exception to D133. What "handles both outcomes" means is defined precisely in the docs; any real choice in that definition goes to the user.
+- **D144 (EL1).** One scheduler with arrival-order delivery, like Node. Loop-and-wait is compiled only where the deferred continuations do no I/O. docs/ir.md 19.5's determinism promise is updated honestly for async programs (collection timing varies with arrival order).
+- **D145 (EE3).** test262 tests for proposals not in ECMA-262 count as correct rejections; every test counts.
+- **D146 (ST3).** The root walk scans only static cells holding heap references through a remembered set kept by the store barrier (option B).
+- **D147 (EE6).** Strictness by file kind: `.ts`, `.mts`, `.cts` are strict; `.js`, `.cjs`, `.mjs` follow the spec rules (Module goal, directives, class bodies). No tsconfig option is read.
+- **D148 (EE7).** Follow the spec text: `await` in a field initializer is accepted where the spec allows it. The test262 staging test stays a recorded divergence. A report to TC39 goes on the backlog; sending it needs approval.
+- **D149 (EE8).** Identifier and RegExp Unicode data come from the system ICU, as Intl does (D21, through pkg-config), not from pinned UCD files. Results depend on the host's ICU version; that dependence is recorded.
+
+Recommendations taken (the recommended option of each question as written in docs/questions-pending.md):
+- **D150 (IG6).** Options A, C and E: a typed `LModule.staticCells` table with `StaticCellId`; the realm's contents from a declarative realm table in `packages/runtime`; a `tsnc_staticroots` section for the root walk.
+- **D151 (ST1).** At the exit sweep, WeakRefs are cleared and FinalizationRegistry jobs dropped, as Node does.
+- **D152 (ST2).** Realms created at run time clone the image's realm into heap cells.
+- **D153 (ST4).** The static bit means an infinite count, so roots still come from counts (19.1, 19.4).
+- **D154 (ST5).** The executable's image holds the realm; libraries import its symbols. The C++ host case is asked again when D39's `tsm::Runtime` is built.
+- **D155 (IG7).** RC-typed `select` is a type error (lowering uses a branch with an owned block parameter); no LIR intrinsic has an RC result (they lower to the matching LIR op or runtime call).
+- **D156 (IG8).** Keep the generated codec, add short spellings and positional fields; the doc's examples are regenerated from the printer.
+- **D157 (IG9).** A new intrinsic-only HIR type `cell`, lowered to LIR `ref`.
+- **D158 (IG10).** A dedicated `isEmpty` HIR op tests for `empty`; the `empty` constant never reaches a JS op.
+- **D159 (IG11).** `newArray` is split into a pure `newArray` (no spread) and `newArraySpread` (J); `intrinsic` stays verifier-checked.
+- **D160 (IG12).** An explicit HIRₛ-to-HIR₀ block map decides which blocks may start a fresh resume point (option B).
+- **D161 (IG13).** Points-to: Andersen-style, inclusion-based, context-insensitive, allocation-site abstraction; eval and native calls point to `foreign` plus everything reachable from their arguments.
+- **D162 (IG14).** L11's "raw-typed arithmetic" means a `conv` to or from `raw`.
+- **D163 (IA1).** `packages/intrinsics` owns `IntrinsicDef`, `MachineType` and `CellKind`; tsnc's IR imports them.
+- **D164 (IA2).** A `lop` lowering holds a template LOp with operand fields replaced by argument indices.
+- **D165 (IA3).** One intrinsic row per op and width, named `<op><bits>` (`add32`), generated from op x width lists.
+- **D166 (IA4).** Declarations: i1 to i32, f32, f64 as branded `number`; i64 and ptr as branded `bigint`; integers signed; `js` as `unknown`; `ref` per D157.
+- **D167 (IA5).** References held through raw pointers convert at the boundary: `loadRef` is `loadRaw` then `retain` (owned), `storeRef` consumes its reference (follows D155).
+- **D168 (IA6).** C calls use a `{k:"c", symbol}` lowering emitted as an External call.
+- **D169 (IA7).** `liveCells()` and `liveCellsAfterCollection()` use the `runtime` lowering, resolved by name against the runtime module; the liveCells test moves to U1f/U1g.
+- **D170 (LC1).** When e2e programs also run under Node, `liveCells` checks never reach output; the Node build returns a constant from both intrinsics.
+- **D171 (CS13).** RegExp: one pattern-to-bytecode compiler and one backtracking interpreter, for literals and `new RegExp` alike.
+- **D172 (EE2).** A TypeScript table or ambiguous diagnostic nests under the innermost tsnc early error whose span contains it.
+- **D173 (EE4).** Early errors in modules reached only through `import()` compile to a stub whose evaluation rejects with the SyntaxError; the compiler reports a warning.
+- **D174 (EE5).** A file's goal follows Node's rules: `.mjs`/`.cjs` by extension, `.js` by the nearest package.json `type`, ESM syntax detection as Node 26 does.
+- **D175 (MAC1).** tsnc's minimum macOS version is the toolchain's deployment target (MACOSX_DEPLOYMENT_TARGET).
+- **D176 (NIX1).** The flake overrides `llvmPackages_23` with a patch file kept in tsnc (`nix/llvm/coro-frame-maps.patch`, exported from Pandapip1/llvm-project `ours`); a binary cache on edamame comes later.
+- **D177 (NIX2).** The patched LLVM builds only tsnc's targets now, widened when D113's targets start.
+- **D178 (LK1).** tsnc emits `main` in the program module, calling runtime entry points in TS for D39's order; the shim stays OS glue; C++ hosts call the same entry points.
+- **D179 (LK2).** The shim is built once as an archive by the `packages/runtime` workspace build.
+- **D180 (LK3).** Once U1e lands, tsnc's own emission replaces the hand-written `.ll` link test; the e2e runner names the failing stage.
+- **D181 (LK4).** libuv is found through pkg-config, as ICU is (D21).
+
 ## Open questions for the user
 
 None at the moment.
