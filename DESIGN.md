@@ -75,8 +75,8 @@ These answer Q1 to Q20 of the first version of this document (git history has th
 
 - **D22. Libraries:** packages used as libraries compile to library objects. Shared libraries are the default; static is on request.
 - **D23. Mangling:** Itanium C++ mangling. How package names and versions map into it (so two versions of one package can coexist) is still open (N10).
-- **D24. C/C++ exports:** every normally exported function is exported to C/C++ automatically, and C/C++ header files are generated automatically. Where a signature uses a non-C type, the runtime library **libtsm** exports what's needed in its own definitions: structs, enums, constructors, destructors and so on.
-- **D25. What crosses the C boundary:** plain C types (ints, floats, pointers, structs, byte buffers) for zero-cost calls, plus napi_value handles when C code needs real JS values, using our own Node-API implementation.
+- **D24. C++ exports (C++ only, not C, since C does not fit Itanium mangling):** every normally exported function becomes a C++-callable symbol, with C++ headers generated automatically. For types C++ can't express directly, the runtime library **libtsm** provides C++ definitions (classes, enums, constructors, destructors).
+- **D25. What crosses the boundary:** C++ primitive types plus napi_value handles (our own Node-API implementation).
 
 ## Open questions for the user
 
@@ -160,24 +160,25 @@ Two versions of one package must coexist in one process, so the version must be 
 
 Recommendation: **B** with A's escape scheme and D for module paths: readable, matches cargo, and swappable shared libraries within a compatible range.
 
-### N11. How TS types map to C in exported signatures (D24, D25)
+### N11. How TS types map to C++ in exported signatures (D24, D25)
 
-- Scalars: the `tsnc:intrinsics` types (i8 to u64, f32, f64, `Ptr<T>`) map to C exactly; `number` to `double`; `boolean` to `bool`. Byte buffers: `Uint8Array` and `ArrayBuffer` to a libtsm `tsm_bytes` struct (pointer plus length) borrowed for the call.
-- Strings: **A.** an opaque `tsm_string*` with libtsm constructors, accessors (UTF-8, UTF-16 views) and release; **B.** a copied UTF-8 `char*` plus length. Recommendation: **A** (no copy; ropes and Latin-1 stay internal).
-- Objects whose TS type is an interface or class: **A.** a generated C struct copied by value (only when every field maps to C); **B.** an opaque handle with generated getters and setters; **C.** always napi_value. Recommendation: **A** when every field maps to C and the type is a plain data interface, **B** for classes, **C** for `any`, `unknown` and unions.
-- Ownership: values returned to C are owned by the caller and released with the generated `*_release`; arguments are borrowed for the call. Recommendation: this rule, stated in every generated header.
+- Primitives: the `tsnc:intrinsics` types (i8 to u64, f32, f64, `Ptr<T>`) map to `std::int8_t` ... `double` and `T*`; `number` to `double`; `boolean` to `bool`.
+- Strings: **A.** a libtsm class `tsm::String` (refcounted handle: copy retains, destructor releases; UTF-8 and UTF-16 views); **B.** `std::string` copied as UTF-8. Recommendation: **A** (no copy; ropes and Latin-1 stay internal).
+- Byte buffers (`Uint8Array`, `ArrayBuffer`): **A.** `std::span<std::uint8_t>` borrowed for the call; **B.** a libtsm `tsm::Bytes` handle that keeps the buffer alive. Recommendation: **A** for parameters, **B** for return values.
+- Classes and interfaces: **A.** a generated C++ class per exported TS class or interface, a refcounted handle with getters, setters and methods that call back into the compiled code; **B.** a generated plain C++ struct copied by value, only for interfaces whose fields are all primitives; **C.** napi_value. Recommendation: **A** for classes, **B** for all-primitive data interfaces, **C** for `any`, `unknown` and unions.
+- Ownership: libtsm handle classes are RAII (copy retains, move transfers, destructor releases), so C++ callers cannot leak or double free. Recommendation: this rule.
 
-### N12. Exceptions thrown into C callers (D10, D24)
+### N12. JS exceptions thrown into C++ callers (D10, D24)
 
-- **A. Every exported function takes a trailing status out-parameter** (napi style); the pending exception is read through libtsm. Plain C works.
-- **B. The C++ header wraps A and throws a C++ exception type;** C gets A.
-- **C. Abort the process on an uncaught exception crossing into C.**
+- **A. A JS exception is a C++ exception:** tsnc's zero-cost unwinding uses the Itanium C++ exception ABI with a libtsm exception class `tsm::Exception` holding the JS value, so it propagates into C++ callers and C++ exceptions propagate back into JS as catchable values. No conversion at the boundary. Cost: tsnc's unwinding is tied to the C++ personality routine and runtime (libc++abi/libstdc++, MSVC EH on Windows).
+- **B. Own personality and exception class; exported wrappers catch at the boundary and rethrow as `tsm::Exception`.** Cost: a landing pad in every exported wrapper; C++ exceptions thrown into JS need the reverse wrapper.
+- **C. Abort the process on an exception crossing the boundary.**
 
-Recommendation: **B** (A for C, a throwing wrapper for C++).
+Recommendation: **A**.
 
-### N13. Runtime start and the event loop when the host is C (D22, D24)
+### N13. Runtime start and the event loop when the host is C++ (D22, D24)
 
-- **A. Explicit `tsm_runtime_init`, `tsm_run_loop` (until idle), `tsm_runtime_shutdown` (final collection and heap census).** The host decides when the loop runs.
+- **A. An RAII `tsm::Runtime` object: the constructor initialises; `run()` runs the event loop until idle; the destructor runs the final collection and the heap census.** The host decides when the loop runs.
 - **B. Lazy start on the first call, and each exported call runs the loop until idle before returning.** Cost: async work started by one call silently blocks the caller.
 
 Recommendation: **A**.
