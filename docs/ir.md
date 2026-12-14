@@ -1717,7 +1717,7 @@ No root locations are needed, because roots come from counts.
 
 - **Start.** A full trace starts when the bytes allocated since the last cycle ended exceed `max(minimum, factor × live bytes at that end)`, checked in the allocation slow path. It also starts at an event-loop turn boundary if the threshold is half reached, when a test calls `liveCellsAfterCollection()` (which runs the cycle to completion), and at exit (D4, run to completion).
 - **Increments.** While a cycle runs, each allocation slow path does work proportional to the bytes allocated since the last increment, and each event-loop turn boundary does one bounded increment. The proportion is set so the cycle ends before the heap can double (Q18). An increment visits whole cells and never stops inside one.
-- **Determinism.** Starts and increments depend only on allocation sizes and turn boundaries. Every walk goes in allocation order (pages in creation order, slots in order), never by address. FR sets are static data. The only visible effects, WeakRef clearing and FinalizationRegistry jobs, happen at the end of the sweep, in registration order. A synchronous program, and the part of a program that runs before its first I/O completion or timer, runs the same increments and frees the same cells at the same points on every run with the same input (D13, D17). An asynchronous program does not get that promise: the scheduler delivers I/O completions in arrival order (D144), so the order of allocations, and with it collection starts, increments, WeakRef clearing and FinalizationRegistry jobs, can differ between runs with the same input. Inside a compiled loop-and-wait (D144: a fan-out whose deferred continuations do no I/O), the continuations run in a fixed order after the wait, so collection inside that region is the same on every run. A run is reproducible given the same input and the same order of I/O arrivals.
+- **Determinism.** Starts and increments depend only on allocation sizes and turn boundaries. Every walk goes in allocation order (pages in creation order, slots in order), never by address. FR sets are static data. The only visible effects, WeakRef clearing and FinalizationRegistry jobs, happen at the end of the sweep, in registration order. A synchronous program, and the part of a program that runs before its first I/O completion or timer, runs the same increments and frees the same cells at the same points on every run with the same input (D13, D17). An asynchronous program does not get that promise: the scheduler delivers I/O completions in arrival order (D144), so the order of allocations, and with it collection starts, increments, WeakRef clearing and FinalizationRegistry jobs, can differ between runs with the same input. A run is reproducible given the same input and the same order of I/O arrivals. A compiled loop-and-wait region (D144) is reproducible on its own only under two conditions: it is entered in the same heap state, and nothing allocates in arrival order during the wait. Whether completions are turned into heap cells as they arrive or only after the wait, which decides the second condition, is EL2 in docs/questions-pending.md.
 
 ### 19.6 `liveCells()` (D84, D92)
 
@@ -1972,7 +1972,7 @@ The realm (the global object, the intrinsic prototypes and constructors, the bui
 A field of a static cell is a heap location like any other (section 16.2): the global object's slots are `global` locations, other realm objects' slots are `prop`/`elem` locations of their `builtin` allocation site.
 
 - **Stores.** A store into a static cell's field is an ordinary barriered store (L16): it consumes an owned value, so the static cell holds a counted reference to the target, and it updates heap counts as in section 19.3: `hc(new) += 1`, `hc(old) −= 1`. A reference held by a static cell is a heap reference.
-- **Remembered set (D146).** The barrier also records the holder: a store of a heap reference into a static cell adds that cell to the remembered set, once. How the barrier knows a cell is already in the set is ST6. Entries are never removed: the set is bounded by the number of writable static cells, and a cell whose heap references were all overwritten or cleared costs one scan that finds nothing.
+- **Remembered set (D146).** The barrier also records the holder: a store of a heap reference into a static cell adds that cell to the remembered set, once. How the barrier knows a cell is already in the set, and whether a cell ever leaves it, is ST6.
 - **Stores of static cells.** A reference to a static cell stored anywhere changes no count and no heap count (the target has neither).
 - **Growth.** When a static object outgrows its inline slots, its out-of-line slot array is a heap cell allocated at run time and stored into the static object through the barrier, like any other object (section 6.1).
 - **Why heap and not root.** D71 requires a global, or data reachable only from built-ins, to be freed once no future read reaches it, so these edges must be filtered by FR like every other heap edge. Counting them as heap references is what makes them edges.
@@ -2000,24 +2000,20 @@ The exit cycle has no active points, so FR_A is empty and every edge is dead (se
 
 ## 25. Order-dependent constructs (D133, D138, D143)
 
-D133 and D138 require every pair of concurrently pending activities to commute: both orders give the same state and the same observable behaviour (D139), proven by the solver, with `unknown` a compile error. D143 makes one exception: `Promise.race`, timeouts and cancellation are allowed when the code handles both outcomes. This section states what the exception covers; the one real choice in it, what "handles" requires, is RC1 in docs/questions-pending.md.
+D133 and D138 require every pair of concurrently pending activities to commute: both orders give the same state and the same observable behaviour (D139), proven by the solver, with `unknown` a compile error. D143 makes one exception: `Promise.race`, timeouts and cancellation are allowed when the code handles both outcomes. This section states the parts of that exception that D143 settles. Its scope (RC2), what happens to the losing activities' later effects (RC3) and what "handles" requires (RC1) are open questions in docs/questions-pending.md.
 
 ### 25.1 Order-dependent points
 
-An order-dependent point is a place where a value depends on which of two concurrent activities settled first. There are two kinds:
+An order-dependent point is a construct named by D143 whose result depends on which of several concurrent activities settled first:
 
-- **First settlement:** the settlement of `Promise.race(xs)` or `Promise.any(xs)` whose inputs are settled by concurrent activities. A timeout is this kind: `Promise.race([op, timer])`.
-- **A read of another activity's write:** a read of a location that a concurrent activity may write (a cancellation flag, `AbortSignal.aborted`), where the read's result differs by order.
+- **A race:** the settlement of `Promise.race(xs)` whose inputs are settled by concurrent activities. A timeout is a race with a timer: `Promise.race([op, timer])`.
+- **A cancellation:** the point where an activity observes that another activity cancelled it.
 
-The outcome of a point is what differs: for a first settlement, which input settled first and whether it fulfilled or rejected; for a read, the value read.
+Which constructs count as cancellation (only `AbortSignal`, or also other channels), and whether `Promise.any` counts as a race, is RC2. Nothing else is an order-dependent point: any other read of a location that a concurrent activity may write stays under D133 and D138.
 
-### 25.2 What stays required
+The outcome of a point is what differs: for a race, which input settled first and whether it fulfilled or rejected; for a cancellation, whether the cancellation was observed.
 
-- **Only the outcome may differ.** Every other pair of concurrent activities must still commute (D138). In particular, the activities that lost a race keep running (JS has no way to stop them), so their later effects must commute with the code that runs after the point, like any other pair.
-- **Each outcome is an input.** The code after a point is checked once per possible outcome, as if that outcome were input to the program. Under each outcome, D138 applies to everything that runs after the point.
-- **Observable differences come from the outcome.** Because everything else commutes, any difference in state or output between runs is caused by the outcome of some point. A program with no order-dependent point is deterministic in state and output (D139), as D133 requires.
+### 25.2 What D143 settles
 
-### 25.3 What "handles both outcomes" means
-
-That is RC1.
-
+- **Only the outcome may differ.** Any difference in state or output between orders must come from the outcome of an order-dependent point. A program with no order-dependent point is deterministic in state and output (D139), as D133 requires.
+- **Each possible outcome is checked.** The code after a point is checked once per possible outcome, symbolically: the solver treats the outcome as an input with one value per possibility, and D138 applies under each.
