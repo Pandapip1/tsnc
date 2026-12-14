@@ -146,3 +146,13 @@ D36 relies on the loader to separate versions. glibc and musl bind symbols in on
 - **D. Put the version back into the mangled name only when a lockfile actually holds two versions of a package.** Cost: a package's symbol names depend on the rest of the dependency tree.
 
 Recommendation: none yet; this is a direct consequence of D36 and you asked to see it first. If one must be picked, **A** keeps one behaviour everywhere.
+
+### N20. tsm and tsnc details raised by the CLI work (D33, D34, D41, D42)
+
+- **Library entry:** how tsm picks a library and its `--crate-type`. Recommendation: cargo's rule: `src/lib.ts` builds a library (shared by default, D22), `src/main.ts` a binary; static on request through the profile or a flag.
+- **`tsm test`:** how tests are found and built. Recommendation: `test/**/*.ts` (npm's and node:test's usual place) each built as a binary in the dev profile and run; exit status decides.
+- **Build output location:** cargo's `target/<profile>/<name>`, or npm-like `dist/`. Recommendation: `target/<profile>/`, since profiles are cargo-like.
+- **tsconfig for tsnc:** nearest `tsconfig.json` above the input, like tsc, error if none. Recommendation: keep.
+- **Early errors from the TS checker in test262 negative tests** (for example duplicate `let`): which TS diagnostic codes map to which JS early-error type. Recommendation: one table keyed by TS code, grown as test262 shows the need.
+- **tsnc version in new projects:** a `file:` path to this repo for now; a caret range once tsnc is published. Recommendation: that.
+- **`tsm new @scope/name`:** currently rejected, which rejects a valid npm name. Options: directory `name` with the full name in package.json; directory `scope/name`; or `--name` separate from the directory. Recommendation: directory `name`.
