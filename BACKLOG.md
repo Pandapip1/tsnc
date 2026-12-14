@@ -8,27 +8,37 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 - LLVM proof build and run; llvm-bindings fork: finalisers plus dispose (D19), Linker use after free, null TargetMachine, shared libLLVM (D20), missing APIs, funclet EH (D10), coroutines (D11), deopt support (D7). Branch `llvm-proof`, fork Pandapip1/llvm-bindings.
 - Harness: rename, `EvalUnsupportedError` as xfail, no exclusions (D16), first stderr line in differential runs (D17). Branch `harness`.
 
-## Compiler pipeline, in order
+- IR draft `docs/ir.md` (D35), branch `ir-draft`; user review before any IR code.
+- Re-review of `workspace` and `harness`; then merge both into main.
 
-1. IR specs `docs/ir.md` for both IRs (waiting on N9).
-2. Value encoding and napi_value representation (waiting on N4, N5).
+## Next
+
+- Harness: `EvalUnsupportedError` is uncatchable, aborts, xfail (D40); tsnc diagnostics decoder (D33) once tsnc's JSON format exists.
+- tsm CLI: new (D42), build, run, test with npm-like discovery and flags (D41), profiles in the `tsm` field incl. Intl (D34, D21).
+- tsnc driver: rustc-style flags and JSON diagnostics with LSP ranges (D33).
+- LLVM fork (Pandapip1/llvm-project): CoroSplit emits frame maps for the cycle collector (D29), format from docs/ir.md; upstreamable patch; build on edamame.
+- Decide N19 (two versions of a package on glibc/musl and in static links).
+
+## Compiler pipeline, in order (after the IR draft is approved)
+
+1. IR data structures, verifiers and text forms per docs/ir.md.
+2. Value encoding (D30) and napi_value (D31) in the runtime core.
 3. Frontend to high-level IR, IR verifier and text form.
-4. High-level passes: type inference, speculation with deopt exits (waiting on N1, N2).
+4. High-level passes: type inference, speculation with stack-map deopt (D27, D28).
 5. Low-level IR: shapes and inline caches (D6), Perceus refcounts with borrow inference and escape analysis (D3), refcount balance checker (D2).
-6. LLVM lowering: zero-cost unwinding (D10), coroutines (D11, waiting on N3).
+6. LLVM lowering: zero-cost unwinding (D10, D38), coroutines with frame maps (D11, D29).
 7. Runtime core in TS on `tsnc:intrinsics` (D8): allocator, refcounts, ORC cycle collector (D4), exit heap census, shapes, strings with ropes (D12).
-8. Built-ins: ECMA-262 with Annex B, Temporal (waiting on N6), Intl through system ICU via pkg-config, option on the command line and in the `tsm` field (D21).
+8. Built-ins: ECMA-262 with Annex B, Temporal on the OS tz database (D32), Intl through system ICU via pkg-config, option on the command line and in the `tsm` field (D21).
 9. libuv event loop; Node subset: fs, path, process, timers, Buffer.
-10. Node-API host: exported napi_*, addon sources to bitcode with LTO (D9).
-11. tsnc command line and structured diagnostics (waiting on N7); tsm build, run, test wired to tsnc (waiting on N8).
+10. Node-API host: our napi header with raw 64-bit napi_value (D31), addons always rebuilt from source to bitcode with LTO (D9).
+11. C++ exports: generated headers, libtsm classes, type mapping (D24, D26, D37), exceptions (D38), tsm::Runtime (D39).
 12. Self-hosting: stages 1 to 3, fixed-point check in CI.
 
 ## Later
 
 - Node's own test suite runner for fs, path, process, timers, Buffer.
 - Deterministic differential program generator and npm test-suite corpus (D17).
-- Structured diagnostics in the test262 negative-test contract once N7 is answered.
 - Switch to a build of Pandapip1/TypeScript `ours` when it carries its first patch.
-- Profile-guided speculation, if N2 picks B later.
 - CI for macOS arm64, Linux x86_64, Linux arm64, Windows x86_64.
 - Upstream each llvm-bindings fix (needs user approval to send).
+- Upstream the LLVM CoroSplit frame-map patch (needs user approval to send).
