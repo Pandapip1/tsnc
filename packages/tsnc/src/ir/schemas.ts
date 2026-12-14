@@ -375,11 +375,10 @@ const widthSch = <const N extends number>(prefix: string, widths: readonly N[]):
   atomic: true,
   print: (v) => `${prefix}${v}`,
   parse: (p) => {
-    const t = p.next();
-    const text = t.k === "word" ? t.s : t.k === "num" ? `${prefix}${t.s}` : "";
-    return widths.find((n) => `${prefix}${n}` === text) ?? p.fail(`one of ${widths.map((n) => `${prefix}${n}`).join("|")}`);
+    const w = p.word();
+    return widths.find((n) => `${prefix}${n}` === w) ?? p.fail(`one of ${widths.map((n) => `${prefix}${n}`).join("|")}`);
   },
-  starts: (t) => (t.k === "word" && widths.some((n) => `${prefix}${n}` === t.s)) || (t.k === "num" && widths.some((n) => String(n) === t.s)),
+  starts: (t) => t.k === "word" && widths.some((n) => `${prefix}${n}` === t.s),
   is: (v): v is N => widths.some((n) => n === v),
 });
 const intBits = widthSch("i", INT_BITS);
@@ -403,6 +402,7 @@ export const lTypeSch: Sch<LType> = {
     const t = p.peek();
     if (intBits.starts(t)) return { k: "int", bits: intBits.parse(p) };
     if (floatBits.starts(t)) return { k: "float", bits: floatBits.parse(p) };
+    if (p.isWord("int") || p.isWord("float")) p.fail("a short width spelling such as i32 or f64");
     return lTypeLong.parse(p);
   },
   starts: (t) => intBits.starts(t) || floatBits.starts(t) || lTypeLong.starts(t),

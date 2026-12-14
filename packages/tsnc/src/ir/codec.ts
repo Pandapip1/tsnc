@@ -84,12 +84,7 @@ const parsePositional = (p: Parser, fields: readonly Field[]): Record<string, un
   const k = positionalCount(fields);
   const r: Record<string, unknown> = {};
   fields.slice(0, k).forEach(([name, fs], i) => {
-    const named = p.isWord(name) && p.isPunct("=", 1);
-    if (i > 0 && !named) p.punct(",");
-    if (named) {
-      p.word(name);
-      p.punct("=");
-    }
+    if (i > 0) p.punct(",");
     r[name] = fieldSch(fs, r).parse(p);
   });
   return { ...r, ...parseFieldList(p, fields.slice(k), r) };

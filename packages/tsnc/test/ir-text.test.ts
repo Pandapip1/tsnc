@@ -501,11 +501,14 @@ funcs
     assert.ok(text.includes("float f32, 1.5"));
     assert.ok(!text.includes("raw=1069547520"));
   });
-  test("positional fields also parse in their named spelling and print positionally (D156)", () => {
-    const named = printHir(H_STRINGS, hModule()).replace("%100 = undefined", "%100 = undefined");
-    const parsed = parseHir(named.replace(/^(\s*%\d+ = )toNumeric (%\d+)/m, "$1toNumeric a=$2"));
-    assert.equal(printHir(parsed.strings, parsed.module), named);
-    assert.throws(() => parseHir(named.replace(/^(\s*%\d+ = )binary "!==", /m, "$1binary \"!==\" ")), ParseError);
+  test("the text form has one spelling: named positional fields and long widths are rejected (D156)", () => {
+    const text = printHir(H_STRINGS, hModule());
+    assert.throws(() => parseHir(text.replace(/^(\s*%\d+ = )toNumeric (%\d+)/m, "$1toNumeric a=$2")), ParseError);
+    assert.throws(() => parseHir(text.replace(/^(\s*%\d+ = )binary "!==", /m, "$1binary \"!==\" ")), ParseError);
+    const lir = printLir(["s"], lModule());
+    assert.ok(lir.includes("int i64, "));
+    assert.throws(() => parseLir(lir.replace("int i64, ", "int bits=64 v=")), ParseError);
+    assert.throws(() => parseLir(lir.replace("ty=i8", "ty=int(bits=8)")), ParseError);
   });
   test("the docs/ir.md examples are printer output (D156)", () => {
     const doc = readFileSync(join(import.meta.dirname, "..", "..", "..", "..", "docs", "ir.md"), "utf8");
