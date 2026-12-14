@@ -184,8 +184,8 @@ describe("tsnc CLI", () => {
       ["sec-function-definitions-static-semantics-early-errors", 'function c10(a = 1) { "use strict"; }'],
       ["sec-arrow-function-definitions-static-semantics-early-errors", 'const c11 = (a = 1) => { "use strict"; };'],
       ["sec-method-definitions-static-semantics-early-errors", "const c12 = { m(a: number) { let a; } };"],
-      ["sec-generator-function-definitions", "function* c13(x = yield) {}"],
-      ["sec-async-function-definitions", "async function c14(x = await 1) {}"],
+      ["sec-generator-function-definitions-static-semantics-early-errors", "function* c13(x = yield) {}"],
+      ["sec-async-function-definitions-static-semantics-early-errors", "async function c14(x = await 1) {}"],
       ["sec-class-definitions-static-semantics-early-errors", "class C15 { constructor() {} constructor() {} }"],
       ["sec-delete-operator-static-semantics-early-errors", "function c16() { delete c16; }"],
       ["sec-update-expressions-static-semantics-early-errors", "function c17() { 1++; }"],
@@ -205,6 +205,72 @@ describe("tsnc CLI", () => {
       ["sec-exports-static-semantics-early-errors", "export { if };"],
       ["sec-imports-static-semantics-early-errors", 'import { m1, m1 } from "./early-module.js";'],
     ]);
+  });
+
+  test("the early-error pass reports the grammar and class rules TypeScript's parser accepts", async () => {
+    await expectRules("early-grammar.ts", "export {};\n", [
+      ["sec-destructuring-binding-patterns", "function g0() { const [...a,] = []; }"],
+      ["sec-ecmascript-language-statements-and-declarations", "function g1(x: any) { if (x) let y = 1; }"],
+      ["sec-declarations-and-the-variable-statement", "function g2() { let [a]; }"],
+      ["sec-do-while-statement-static-semantics-early-errors", "function g3() { do L: function f() {} while (false); }"],
+      ["sec-initializers-in-forin-statement-heads", "function g4() { for (var a = 1 in {}); }"],
+      ["sec-for-in-and-for-of-statements", "function g5() { for (let a, b of []); }"],
+      ["sec-labelled-statements", "function g6() { L: function* g() {} }"],
+      ["sec-switch-statement", "function g7() { switch (0) { default: default: } }"],
+      ["sec-class-definitions-static-semantics-early-errors", "class G8 { static prototype() {} }"],
+      ["sec-class-definitions-static-semantics-early-errors", "class G9 { #constructor = 1; }"],
+      ["sec-class-definitions-static-semantics-early-errors", "class G10 { #a; #a; }"],
+      ["sec-class-definitions-static-semantics-early-errors", "class G11 { static { arguments; } }"],
+      ["sec-class-definitions-static-semantics-early-errors", "class G12 { static { await 0; } }"],
+      ["sec-class-definitions-static-semantics-early-errors", "class G13 { m() { super(); } }"],
+      ["sec-class-definitions-static-semantics-early-errors", "class G14 { x = arguments; }"],
+      ["sec-object-initializer-static-semantics-early-errors", "function g15() { return ({ async x: 1 }); }"],
+      ["sec-object-initializer-static-semantics-early-errors", "function g16() { return ({ a = 1 }); }"],
+      ["sec-assignment-operators-static-semantics-early-errors", "function g17() { 1 ??= 2; }"],
+      ["sec-binary-logical-operators", "function g18(a: any, b: any) { return a ?? b || 1; }"],
+      ["sec-import-calls", "function g19() { return import(); }"],
+      ["sec-import-calls", "function g20(a: any) { return import(...a); }"],
+      ["sec-module-semantics-static-semantics-early-errors", "function g21() { return this.#x; }"],
+      ["sec-meta-properties", "function g22() { return import.foo; }"],
+      ["sec-async-arrow-function-definitions-static-semantics-early-errors", "const g23 = async (b = await 1) => b;"],
+      ["sec-async-generator-function-definitions-static-semantics-early-errors", "async function* g24(x = await 1) {}"],
+      ["sec-modules", "function g25() { export const z = 1; }"],
+      ["sec-module-semantics-static-semantics-early-errors", 'export { g0 as "\\uD800" };'],
+      ["sec-imports-static-semantics-early-errors", 'import g26 from "./early-grammar.js" with { type: "json", type: "json" };'],
+      ["sec-switch-statement-static-semantics-early-errors", "function g27() { switch (0) { case 0: using x = null; } }"],
+      ["sec-delete-operator-static-semantics-early-errors", "class G28 { #y = 1; m() { delete this.#y; } }"],
+      ["sec-identifiers-static-semantics-early-errors", "function g29() { var yield; }"],
+      ["sec-for-in-and-for-of-statements-static-semantics-early-errors", "function g30(a: any, b: any) { for ((a, b) of []); }"],
+      ["sec-with-statement-static-semantics-early-errors", "enum G31 { A = (() => { with ({}) {} return 1; })() }"],
+      ["sec-with-statement-static-semantics-early-errors", "namespace G32 { with ({}) {} }"],
+    ]);
+  });
+
+  test("valid strict module code has no early errors", async () => {
+    const { cwd, input } = await ownProject(
+      "valid-strict.ts",
+      [
+        "export {};",
+        "class Base { #x = 1; static #s = 2; get x() { return this.#x; } set x(v) { this.#x = v; } static { Base.#s += 1; } has(o: object) { return #x in o; } }",
+        "class Derived extends Base { constructor() { super(); super.x; } *gen() { yield* [1]; } async am() { await 0; } static prototypeLike() {} }",
+        "function f(a: number, b = a, ...rest: number[]) { var c = a; { let c = b; c; } return [c, rest, new.target]; }",
+        "const o = { __proto__: null, m() { return super.toString; }, async *ag() { yield await 1; }, get [`k`]() { return 1; } };",
+        "let p = 0, q = 0, s: any = {}; [p, q] = [q, p]; ({ a: p, ...s } = { a: 1 } as any);",
+        "outer: for (const i of [1]) { inner: for (let j = 0; j < i; j++) { if (j) continue outer; break inner; } }",
+        "switch (p) { case 0: { let z = 1; z; break; } default: }",
+        "try { throw new Error(); } catch ({ message }) { message; } finally {}",
+        "const r = /(?<year>\\d{4})-\\k<year>/u.test('') && /[\\p{L}--\\p{Lu}]/v.test('');",
+        "const t = `a${p}b`; const tag = (s: TemplateStringsArray) => s; tag`\\unicode`;",
+        "async function top() { for await (const x of [Promise.resolve(1)]) { x; } await using d = { async [Symbol.asyncDispose]() {} }; }",
+        "label: { break label; }",
+        "const n = p ?? (q || 1); p ||= 1; q &&= 2; o.x ??= 3;",
+        "await import('./valid-strict.js');",
+        "[f, o, r, t, top];",
+      ].join("\n") + "\n",
+    );
+    const result = run(cwd, [input, "--error-format=json"]);
+    const negatives = jsonLines(result.stderr).map(record).filter((diagnostic) => diagnostic["negative"] !== null);
+    assert.deepEqual(negatives, []);
   });
 
   test("the early-error pass reports script rules", async () => {
