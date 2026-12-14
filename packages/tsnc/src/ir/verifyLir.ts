@@ -223,11 +223,11 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
     const union = twinUnion(module, of as LFunc["id"]);
     const idOp = args[0] === undefined ? undefined : defOpOf(args[0]);
     const sig = idOp?.op === "int" ? module.resumePoints.find((r) => r.func === of && BigInt(r.resume) === idOp.v) : undefined;
-    if (union === null) return;
     if (sig === undefined) {
       report("L12", "twinResume", where);
       return;
     }
+    if (union === null) return;
     union.forEach((slot, i) => {
       if (sig.live.some((l) => l.v === slot.v)) return;
       const arg = args[i + 1];
@@ -399,12 +399,10 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
   if (func.kind.k === "twin") {
     const union = twinUnion(module, func.kind.of);
     const [first, ...rest] = func.sig.params;
-    const ok =
-      union === null ||
-      (first !== undefined &&
-      lEqual(first.ty, { k: "int", bits: 32 }) &&
-      rest.length === union.length &&
-      rest.every((p, i) => lEqual(p.ty, union[i]!.ty) && (!isRc(p.ty) || p.conv === "owned")));
+    const headOk =
+      first !== undefined && lEqual(first.ty, { k: "int", bits: 32 }) && rest.every((p) => !isRc(p.ty) || p.conv === "owned");
+    const unionOk = union === null || (rest.length === union.length && rest.every((p, k) => lEqual(p.ty, union[k]!.ty)));
+    const ok = headOk && unionOk;
     if (!ok) report("L12", "twinParams", { k: "func" });
   }
 

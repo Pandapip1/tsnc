@@ -446,8 +446,18 @@ b2(%6: value): normal
   test("L12 one value given two types in the resume table: reported once, at the module", () => {
     const sigs = "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)]), (func=fn0 resume=r1 live=[(v=%0 ty=raw)])]";
     const text = header.replace("resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + fib + twin;
-    const diags = verifyLirModule(parseLir(text).module, []).filter((d) => d.rule === "L12");
+    const diags = verifyLirModule(parseLir(text).module, []).filter((d) => d.why === "resumeSigConflict");
     assert.deepStrictEqual(diags, [{ rule: "L12", why: "resumeSigConflict", at: { k: "module", table: "resumePoints", index: 1 }, values: [0] }]);
+  });
+  test("L12 a resume-table conflict does not hide independent twin errors", () => {
+    const sigs = "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)]), (func=fn0 resume=r1 live=[(v=%0 ty=raw)])]";
+    const borrowedTwin = twin.replace("(ty=value conv=owned)] ret", "(ty=value conv=borrowed)] ret");
+    const text = header.replace("resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + fib.replace("%5 = int bits=32 v=0", "%5 = int bits=32 v=7") + borrowedTwin;
+    const whys = verifyLirModule(parseLir(text).module, []).filter((d) => d.rule === "L12").map((d) => d.why);
+    assert.ok(whys.includes("resumeSigConflict"));
+    assert.ok(whys.includes("twinParams"));
+    assert.ok(whys.includes("twinResume"));
+    assert.ok(!whys.includes("twinUnusedSlot"));
   });
   test("L5 unboxRef with kinds that no kindTest proved", () => {
     const text = one(`b0(%0: value): normal
