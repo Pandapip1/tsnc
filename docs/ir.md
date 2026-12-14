@@ -1,8 +1,8 @@
 # tsnc intermediate representations
 
-Design for review (D35), revised after the user's reviews (D47 to D84). Nothing here is implemented, and no IR code is written until the user approves this document. The review's answers are written in as decided and cited by D-number. Choices still open are in [Questions for the user](#22-questions-for-the-user), marked in the text as **(Qn)**.
+Design for review (D35), revised after the user's reviews (D47 to D84). Nothing here is implemented, and no IR code is written until the user approves this document. The review's answers are written in as decided and cited by D-number. Choices still open are in [Questions for the user](#23-questions-for-the-user), marked in the text as **(Qn)**.
 
-Decisions this document implements: D2, D3, D4, D5/D30, D6, D7/D28, D8, D9, D10/D38, D11/D29, D12, D24/D26/D37, D36, D45, D46, D47 to D55, D57 to D68, D71 to D84, and full ECMA-262 semantics (D16). D75 replaces D27 and D56: deoptimisation uses no stack maps, no unwinder and no deopt bundles.
+Decisions this document implements (through D104): D2, D3, D4, D5/D30, D6, D7/D28, D8, D9, D10/D38, D11/D29, D12, D24/D26/D37, D36, D45, D46, D47 to D55, D57 to D68, D71 to D84, and full ECMA-262 semantics (D16). D75 replaces D27 and D56: deoptimisation uses no stack maps, no unwinder and no deopt bundles.
 
 LLVM facts are from the LLVM 23.1.0 documentation (LangRef, Coroutines, ExceptionHandling; releases.llvm.org/23.1.0, read 2026-12-14).
 
@@ -28,8 +28,9 @@ LLVM facts are from the LLVM 23.1.0 documentation (LangRef, Coroutines, Exceptio
 18. Answers to the conflicts (D74 to D84)
 19. The liveness-aware tracing collector (D76)
 20. SMT integration (D78, D81, D82)
-21. Proposed additions from the implementation (pending user review)
-22. Questions for the user
+21. Additions from the implementation (D99)
+22. Answers to the section 22 questions (D85 to D99)
+23. Questions for the user
 
 ---
 
@@ -194,15 +195,18 @@ Strings, symbols, BigInts, objects, functions, environments, boxes and every oth
 
 ### 3.2 Heap cell header
 
-Every cell starts with two words (D50). How a cell's allocation site fits into them is Q4.
+Every cell starts with two words (D50), with a 24-bit allocation-site id packed into the refcount word (D88).
 
 ```
-offset 0   u64  rcword:  bits 63..4 refcount (60 bits)
+offset 0   u64  rcword:  bits 63..28 refcount (36 bits)
+                         bits 27..4 allocation-site id (24 bits; section 19.4)
                          bits 3..2 colour (ORC: black 0, grey 1, white 2, purple 3)
                          bit 1    buffered (in the ORC candidate buffer)
                          bit 0    static (immortal: in the image, never freed, not counted by the census)
 offset 8   ptr  shape:   the cell's shape (section 6); every cell has one, including strings and environments
 ```
+
+A count that would pass 2³⁶ − 1 takes the runtime's count-overflow path, which keeps the excess in a side table keyed by the cell (Q15). The heap count and the full trace's cell states live in per-page side tables (section 19), not in the header.
 
 The shape gives the cell kind, its size, which of its words hold values or cell pointers (the trace layout the collector walks), and the acyclic flag (D4). Refcounts are not atomic: JS agents never share cells; the only memory shared between agents is a `SharedArrayBuffer` data block, which is not a cell and uses atomics for its own accesses.
 
@@ -665,7 +669,7 @@ type LFuncKind =
   | { k: "plain" }
   | { k: "jsEntry"; generic: boolean }           // section 9.3: the two entries of a JS function
   | { k: "coroutine"; promise: LayoutId }        // section 12: switch-resumed LLVM coroutine
-  | { k: "resumeEntry"; of: FuncId; resume: ResumeId }  // generic twin entered at one resume point (D75, section 11)
+  | { k: "twin"; of: FuncId }                    // the generic twin: one per function, switching on a resume id (D75, D85)
   | { k: "cxxExport"; of: FuncId };              // D24/D26 thunk (section 14.3)
 
 type BlockKind =
@@ -769,7 +773,7 @@ type LTerm =
   | { t: "jump"; edge: LEdge }
   | { t: "branch"; cond: ValueId; then: LEdge; else: LEdge; weight: "none" | "thenCold" | "elseCold" }
   | { t: "switchInt"; on: ValueId; cases: { v: bigint; edge: LEdge }[]; dflt: LEdge }
-  | { t: "invoke"; callee: Callee; args: ValueId[]; normal: LEdge; unwind: BlockId | null }   // section 21.8 (proposed)
+  | { t: "invoke"; callee: Callee; args: ValueId[]; normal: LEdge; unwind: BlockId | null }   // section 21.8 (D99)
   | { t: "tailCall"; callee: Callee; args: ValueId[] }                  // musttail (section 13.4)
   | { t: "return"; v: ValueId | null }
   | { t: "throw"; v: ValueId; unwind: BlockId | null }                  // consumes v
@@ -783,16 +787,16 @@ type LEdge = ArgJoin<LType>["edge"];
 
 Rules:
 
-- Every call that may throw or run JS is an `invoke` terminator. `unwind: null` means the exception leaves the function. The normal successor receives the result as its first block parameter, followed by the edge's own args (section 21.8, proposed).
+- Every call that may throw or run JS is an `invoke` terminator. `unwind: null` means the exception leaves the function. The normal successor receives the result as its first block parameter, followed by the edge's own args (section 21.8, D99).
 - `unwind` names a `cleanup` or `catch` block. A cleanup block takes one param of type `exn`, releases what the unwinding path owns, and ends in `resume` with that `exn`, or jumps to another cleanup or catch block on the same unwind path. A catch block takes one `exn` param, calls `exnValue` to own the thrown JS value, and leaves with `catchRet` to normal code.
 - `throw` and calls that throw consume their owned arguments on both the normal and the exceptional exit, so an unwind edge carries exactly the owned set from before the call minus the consumed arguments.
-- Guards are not instructions: a guard is a `branch` whose cold side is the deopt sequence lowered from HIR's `deopt` (section 9.7): ordinary calls to resume entries, then `return` or unwind. LIR has no deopt terminator and no frame states.
+- Guards are not instructions: a guard is a `branch` whose cold side is the deopt sequence lowered from HIR's `deopt` (section 9.7): ordinary calls to twins, then `return` or unwind. LIR has no deopt terminator and no frame states.
 
 These rules are what let one LIR map to both Itanium landing pads and Windows funclets (section 13.3): cleanups and catches are separate blocks with single entries, a catch is left only through `catchRet`, and a cleanup only through `resume` or an unwind-edge jump.
 
 ### 5.5 Functions, closures, environments and coroutines in LIR
 
-- A JS function becomes several LIR functions: the direct entry, the generic entry, one resume entry per resume point that some deopt site uses, and (for generators and async functions) the coroutine body. Section 9.3 gives the conventions.
+- A JS function becomes several LIR functions: the direct entry, the generic entry, the generic twin if it has deopt sites (D85), and (for generators and async functions) the coroutine body. Section 9.3 gives the conventions.
 - A closure is a cell of kind `function` with layout `{ header, code: raw, env: [captures...] }`; its shape says how many captures it has and whether each is a value or a box.
 - A box is a cell of kind `box` with one `value` field. An environment record is a cell of kind `env` with `n` value fields and an optional parent `ref`.
 - Strings (D12) are cells of kind `stringFlat8` (Latin-1), `stringFlat16` (UTF-16) or `stringRope` (left, right, length, depth). Code that reads characters calls the runtime's flatten first; `stringConcat` lowers to `rt_concat`, which decides between copying and making a rope. The IR sees only the three kinds and their length field.
@@ -816,10 +820,12 @@ LIR has no frame states. HIR's `deopt` terminator is lowered to plain LIR code (
 | L7 | Block kinds: `cleanup` and `catch` blocks are reached only by unwind edges (from `invoke.unwind`, `throw.unwind`) or by jumps from other cleanup blocks; their first param is `exn`; cleanup ends in `resume` or a jump to a cleanup/catch; catch leaves only by `catchRet`; normal blocks never contain `exnValue`. |
 | L8 | A cleanup or catch block, and everything reachable from it before `resume`/`catchRet`, contains no `suspend` and no `tailCall`. |
 | L9 | `suspend` appears only in `coroutine` functions. |
-| L10 | `tailCall`'s callee is a generic entry and the caller's LLVM signature is the generic signature (section 13.4; how direct entries tail-call is Q13), all its RC arguments are owned, and the caller owns nothing else at that point. |
+| L10 | (D97) `tailCall`'s callee is a generic entry and the caller is a JS entry (both `tailcc`; prototypes may differ), all its RC arguments are owned, and the caller owns nothing else at that point. |
 | L11 | `loadRaw`, `storeRaw`, `raw`-typed arithmetic and `intrinsic` appear only in functions compiled from intrinsic-using modules. |
-| L12 | (D75) A `resumeEntry` function is called only from cold blocks lowered from HIR `deopt`; its params are the live values of its resume point in HIR₀, in `live` order, all owned. |
-| L13 | Refcount balance (section 10.4) holds. This rule runs only after Perceus; LIR-pre is checked with L1 to L12. |
+| L12 | (D75, D85) A `twin` function is called only from cold blocks lowered from HIR `deopt`. Its params are the resume id (`int 32`) and the union of the live values of its used resume points (`LModule.resumePoints`), in `ValueId` order, all owned. Slots that the resume point does not use get `undefined` (RC types) or `0` (machine types). |
+| L13 | Refcount balance (section 10.4) holds. This rule runs only after Perceus; LIR-pre is checked with the other rules. |
+| L15 | (D104) No interior pointers in tracked address spaces: every `value` and `ref` holds a cell's start address or an immediate. Producers of RC types are only: function and block params, `alloc`, `allocVar`, `allocReuse`, `staticCell`, `valueConst`, `retain`, `box*`/`unboxRef`, RC-typed `loadField`/`loadSlot`/`loadRaw` (which read stored references), call results, `extract` of an RC element, and `exnValue`. No op turns a `raw` or integer into a `ref` or `value`; addresses inside cells (element storage, slot arrays) are always `raw`. |
+| L16 | (D90) References enter and leave the heap only through the barriered stores (`initField`, `storeField`, `storeSlot`, `clearField`, `clearSlot`); `storeRaw` never stores an RC-typed value. |
 
 ### 5.8 Text form (LIR)
 
@@ -838,7 +844,8 @@ b1():
 ...
 b3():                                              ; cold: lowered from HIR deopt
   %9 = retain %0
-  invoke @_ZN3app3fibEd.resume.r0(%9) normal b5 unwind none
+  %11 = int i32 0
+  invoke @_ZN3app3fibEd.twin(%11, %9) normal b5 unwind none
 b5(%10: value):
   return %10
 }
@@ -1052,7 +1059,7 @@ Each JS function `f` becomes:
 |---|---|---|
 | `f.direct` | `(closure: ref borrowed, this: value, p₀ … pₙ₋₁: value or unboxed per speculation) → value` | `callKnown` with a matching argument count |
 | `f.generic` | `(closure: ref borrowed, this: value borrowed, newTarget: value borrowed, argc: i32, a₀ a₁ a₂ a₃: value, rest: value) → value` | every call through a closure; adapts to `f.direct` (fills missing params with undefined, builds `arguments`/rest from the extra args) |
-| `f.resume.K` | `(live₀ … liveₙ₋₁: owned) → value`, one per resume point K used by a deopt site | deopt sequences only (section 9.7) |
+| `f.twin` | `(resume: i32, s₀ … sₘ₋₁: owned) → value`, where the sᵢ are the union of the live values of the resume points that deopt sites use (D85) | deopt sequences only (section 9.7) |
 | `f.coro` | coroutine body (generators, async) | the generator/async runtime |
 
 The closure's `code` field points at `f.generic`. Parameter conventions in `f.direct` come from borrow inference (section 10.2); `f.generic`'s conventions are fixed: `this` and `a₀..a₃` borrowed; `rest` is owned and is `undefined` when `argc ≤ 4`, otherwise an internal array cell holding arguments 4 and up. JS-level tail calls go through `tailCall` to `f.generic`, all owned (section 13.4).
@@ -1086,7 +1093,7 @@ A generator `g` lowers to `g.coro`, an LLVM switch-resumed coroutine (D11). The 
 A HIR `deopt s` becomes a cold block of ordinary LIR. For the frames of `s`, innermost first:
 
 1. Convert each slot to the type of the resume point's live value: `boxInt32`, `boxF64` or `boxBool` for unboxed values; `alloc` plus `initField` for virtual objects, in order; constants as `valueConst` or `staticCell`.
-2. `invoke F.resume.K(slots…)` for that frame's function F and resume point K. For an outer frame, the `callResult` slot is the inner call's result.
+2. `invoke F.twin(K, slots…)` for that frame's function F and resume point K, with unused slots filled per L12. For an outer frame, the `callResult` slot is the inner call's result.
 3. If the inner call throws and the outer frame's call was inside a `try` in HIR₀, the unwind edge calls the outer frame's resume entry at that handler's resume point, with the exception as its `caught` value. Otherwise the exception leaves the function.
 4. `return` the outermost result.
 
@@ -1180,12 +1187,12 @@ A frame state's frames, outermost first, are its `outer` chain. They are self-de
 ### 11.3 What happens at a deoptimisation
 
 1. A guard fails, and control enters its cold block.
-2. The block builds each frame's live values and calls `F.resume.K` for the innermost frame. This is a normal call, and the twin runs the rest of that function generically.
+2. The block builds each frame's live values and calls `F.twin(K, …)` for the innermost frame. This is a normal call, and the twin runs the rest of that function generically.
 3. Each outer frame's resume entry is called with the inner result as its `callResult`. Exceptions follow section 9.7 step 3.
 4. The speculated function returns the outermost result to its caller.
 5. Nothing is counted, flagged or recompiled (D55). A site that deopts again takes the same path again.
 
-Deopt inside a generator or async body needs the resume entry to take over the coroutine; that is Q2.
+**Generators and async functions (D86).** Speculation is allowed in coroutine bodies. Their twin is a coroutine too. A deopt in a suspended-and-resumed body calls the twin's ramp with the resume id, the live values and the generator object. The twin takes over the generator object: it stores its own coroutine handle in the object and frees the old frame without running the old frame's cleanups, since every owned value in it was passed to the twin. The deopt block then returns as the old resume function would.
 
 ### 11.4 Invalidation: static invalidation sets (D55)
 
@@ -1205,9 +1212,9 @@ type StaticObject = { k: "builtin"; name: StringId } | { k: "image"; sym: Symbol
 - **Checks.** A function whose instructions `assumes` the fact gets `guardAssumption` right after each instruction of the invalidation set in that function, and at its entry if a breaking instruction can run before the function is entered (H18). An assumption with an empty invalidation set needs no check at all. The check reads the fact itself (the holder's shape word, the global's slot); there are no epoch words.
 - **No lazy deoptimisation.** A breaking instruction in another function does not touch frames below it; the relying frame checks when control comes back to it, because the call that led there is in its invalidation set. Every deoptimisation happens at a guard of the running function.
 
-### 11.5 The generic twin
+### 11.5 The generic twin (D85)
 
-HIR₀ of every function that has at least one deopt site is compiled again without speculation (D54). There is one LIR function per resume point K that a deopt site uses, `f.resume.K`. Its params are K's live values, and its body is the HIR₀ code reachable from K. Whether entries duplicate shared code or share one function is Q1. A function without deopt sites has no twin.
+HIR₀ of every function that has at least one deopt site is compiled once more without speculation, as `f.twin`. Its entry block `switchInt`s on the resume id to one block per resume point that a deopt site uses, and that block receives the point's live values from the twin's parameters. The code after the resume points is shared. A function without deopt sites has no twin.
 
 ---
 
@@ -1245,7 +1252,12 @@ Every spilled value whose type is a pointer in a listed address space (`ptr addr
 
 **What CoroFrame must record.** After frame layout (including slot overlap from alloca lifetime analysis), for each suspend index `k` the set of frame offsets that hold a tracked value live across suspend `k`. Allocas moved into the frame are recorded only if their allocated type is a tracked pointer or an aggregate of them; tsnc keeps no RC values in allocas across suspends (L6 and Perceus put them in SSA), so this case does not arise for us but is specified for other users.
 
-**Section and encoding.** Section `llvm_coroframemaps` on ELF: a C identifier, so the linker defines `__start_`/`__stop_` symbols (D62). `__LLVM,__coroframemap` on Mach-O, `.llvm_coroframemaps` on COFF. Little-endian on little-endian targets, natural alignment, version 1:
+**Section and encoding (D104).** One frame-map section per function:
+- ELF: `llvm_coroframemaps`, a C identifier so the linker defines `__start_`/`__stop_` symbols (D62). It is writable, and carries `SHF_LINK_ORDER` pointing at the function's text section, so it is kept or dropped with the function.
+- Mach-O: `__LLVM,__coroframemap`, marked no-dead-strip.
+- COFF: `.crfmap`.
+
+Addresses are zero-extended to 64 bits on 32-bit targets. Little-endian on little-endian targets, natural alignment, version 1:
 
 ```
 Header {
@@ -1268,6 +1280,7 @@ CoroRecord[NumCoroutines] {
   SuspendRecord[NumSuspends] {
     u16  NumSlots
     u16  Reserved = 0
+    u32  SuspendId            ; from the optional "coro-suspend-id" bundle; UINT32_MAX if none (D104)
     Slot[NumSlots] {
       u32  Offset             ; byte offset from the frame start
       u16  AddrSpace          ; which tracked address space
@@ -1284,7 +1297,7 @@ The final suspend's index is included with the slots live there (normally none).
 1. CoroSplit (switch ABI) records the frame map above, opted in by `"coro-frame-map"`;
 2. the frame-map section is emitted under the per-format names above, with the C-identifier name on ELF (D62 now applies only to this section).
 
-3. (for D76, section 19.4) each suspend record carries a frontend-assigned suspend id, taken from an operand bundle `"coro-suspend-id"(i32 N)` on `llvm.coro.suspend`, so that tsnc's liveness tables can be found for a suspended frame. An operand bundle, unlike metadata, cannot be dropped by optimisation. A suspend that LLVM duplicates keeps its id. The `SuspendRecord` gains a `u32 SuspendId` after `NumSlots`.
+3. (D76, D104) each suspend record carries a frontend-assigned suspend id from an optional operand bundle `"coro-suspend-id"(i32 N)` on `llvm.coro.suspend` (`UINT32_MAX` when absent), so that tsnc's liveness tables can be found for a suspended frame. An operand bundle, unlike metadata, cannot be dropped by optimisation. A suspend that LLVM duplicates keeps its id.
 
 Nothing else in it is ours.
 
@@ -1347,9 +1360,15 @@ D38's "Itanium C++ exception ABI" holds on every target except windows-msvc, whe
 
 **Deopt inside handlers**: cleanup paths are generated code and are never speculated. A speculated catch body is normal code after `catchRet`, so its deopt blocks are ordinary calls.
 
-### 13.4 Tail calls
+### 13.4 Tail calls (D97)
 
-ECMA-262 proper tail calls (strict mode) need unbounded tail recursion. All JS entries use the `tailcc` calling convention and every generic entry has the same LLVM signature, so `musttail` is always legal between them (LangRef: `musttail` needs matching prototypes). Rule L10 makes the caller own nothing at the call, and borrow inference (10.2 c) makes the arguments owned, so no release runs after the call.
+ECMA-262 proper tail calls (strict mode) need unbounded tail recursion. Every JS entry (direct, generic, twin) uses the `tailcc` calling convention, and a `tailCall` becomes `musttail call tailcc`. LangRef 23: with `tailcc`, `musttail` does not require the prototypes to match, so a direct entry can tail-call any generic entry. Rule L10 makes the caller own nothing at the call, and borrow inference (10.2 c) makes the arguments owned, so no release runs after the call.
+
+The tail call is guaranteed only on targets and in situations that LLVM supports (CodeGenerator doc, "Tail call optimization"):
+- x86/x86-64, PowerPC, AArch64 and WebAssembly only;
+- on x86-64 PIC code, only calls to module-local (hidden or protected) callees.
+
+Where a target or a call cannot get it, there is no fallback: it goes to the user as a question (D97). Q19 and Q20 are the cases known now.
 
 ### 13.5 Sections at run time
 
@@ -1374,7 +1393,7 @@ Itanium mangling with the package name as the namespace (D23, D36): `_ZN<len><pa
 
 ### 14.1 `tsnc:intrinsics` (D8)
 
-The runtime (TS) imports typed intrinsics. Each intrinsic is one row of a table that the HIR, the LIR and the TS declaration file all derive from (D67):
+The runtime (TS) imports typed intrinsics. Each intrinsic is one row of a table that the HIR, the LIR and the TS declaration file all derive from (D67). The table's source is a typed TypeScript module in `packages/intrinsics`, a `const` array of `IntrinsicDef` (D98).
 
 ```ts
 type IntrinsicDef = {
@@ -1624,84 +1643,106 @@ An eval site is one more possible future use of everything in its contract, and 
 
 ---
 
-## 19. The liveness-aware tracing collector (D76)
+## 19. The liveness-aware tracing collector (D76, D87 to D92)
 
-Static kills (section 16.4) free what the compiler can reach with a handle. This collector frees the rest of what D71 requires: data that is still reachable but that no future execution reads.
+Static kills (section 16.4) free what the compiler can reach with a handle. This collector frees the rest of what D71 requires: data that is still reachable but that no future execution reads. There is one algorithm, used at two scopes (D89): **cycle collection** over ORC's candidate buffer, and the **full trace** over the whole heap. The full trace is incremental, with a store barrier (D90).
 
 ### 19.1 Definition
 
-At a collection point p:
+A collection cycle starts at a point p₀.
 
-- **Roots** are cells with references from outside the heap: owned references held by frames, and the runtime's own roots (the global object, module envs, job queues, timers, libuv handles, napi handle scopes, C++ handles). Perceus counts every owned reference, so roots are found from counts, not by scanning stacks: a cell is a root exactly when its count exceeds the number of heap references to it.
-- **Active points** A(p) are the points where execution can continue: p itself, every call site that may be on the stack below p, every pending job and callback entry, every suspended coroutine at its suspend id, every export the host may call (D39), and every eval site that can still run (D73, D81).
-- **Live edges.** A reference stored in heap location L of a cell is a live edge when L ∈ FR_A = ⋃ FR(a) over a ∈ A(p) (section 16.3). The frame slots of a suspended coroutine are live edges by construction, since the frame map lists only slots live at that suspend.
+- **Heap count.** Each cell has an exact heap count hc: the number of references to it held in heap cells (fields, slots, elements, suspended coroutine frames). The store barrier keeps it exact at all times (section 19.3).
+- **Roots.** A cell is a root when its refcount exceeds its heap count, that is, when something outside the heap holds a counted reference to it. That something is a frame (Perceus counts every owned reference) or a runtime root (the global object, module envs, job queues, timers, libuv handles, napi handle scopes, C++ handles). Roots are read from the counts, so no stack is scanned.
+- **Active points** A(p₀): p₀, every call site that may be on the stack below p₀, every pending job and callback entry, every suspended coroutine at its suspend id, every export the host may call (D39), and every eval site that can still run (D73, D81). The call sites below p₀ come from static caller summaries per collection site (D87).
+- **Live edges.** A reference stored in heap location L of a cell is a live edge when L ∈ FR_A = ⋃ FR(a) over a ∈ A(p₀) (section 16.3). The frame slots of a suspended coroutine are live edges by construction, since the frame map lists only slots live at that suspend.
 - **Live cell.** A cell reachable from a root through live edges. Every other cell is dead, even if it is reachable.
 
-Soundness: no execution after p reads a dead cell. Reaching it would need a read of some location on every path to it, and FR_A contains every location that can be read after p.
+Soundness at p₀: no execution after p₀ reads a dead cell. Reaching it would need a read of a location not in FR_A.
 
-### 19.2 Algorithm
+Soundness across the cycle: every later point is a continuation of p₀, so its future reads are a subset of FR_A. Using FR_A(p₀) for the whole cycle is therefore sound. A cell that is dead at p₀ is never read again, so the mutator cannot copy a reference to it into a frame or into a live location. It can only drop references to it: overwriting a dead field, a kill, or freeing a holder.
 
-One collection is a pure function of the heap, the counts and FR_A:
+### 19.2 One cycle of the full trace
 
-1. **Count heap references.** Walk the cells in the collection scope in allocation order. For every reference field (trace layout, section 6.1; frame maps for suspended coroutines), subtract one from the target's trial count. Every edge is subtracted, live or dead, so a cell whose trial count stays above zero is referenced from outside the heap: it is a root.
-2. **Mark.** From the roots, mark through live edges only.
-3. **Restore** the trial counts.
-4. **Cut dead edges into dead cells.** For each marked cell, a field that points to an unmarked cell holds a dead edge (a live edge would have marked its target). Store `empty` there and decrement the target's count. This is the run-time form of a `kill`, and nothing observes it.
-5. **Free** the unmarked cells as one batch, with ORC's collect-white rule (section 12.3): mark them as being collected, run their release-children routines with releases inside the batch ignored, then free their memory.
+Cell states for the cycle live in per-page side tables, never in the header:
+- **white**: not yet reached;
+- **grey**: reached, fields not yet scanned;
+- **black**: scanned, or allocated during the cycle;
+- **free**: the slot holds no cell.
 
-The scope is either the whole heap (a full collection) or ORC's candidate buffer and what it reaches (Q5).
+| Phase | Work per increment | Ends when |
+|---|---|---|
+| **Start** (one increment) | compute FR_A(p₀) as the union of the active points' BDDs (D91); set every allocated cell white; turn the marking barrier on | at once |
+| **Mark** | either visit the next k cells in allocation order and grey each white root (refcount > hc), or scan the next k grey cells: for each field whose location is in FR_A, grey its white target, then blacken the cell | the root walk is done and no grey cell is left |
+| **Sweep** | visit the next k cells in allocation order. A black cell: store `empty` in each field that points to a white cell (a dead edge into a dead cell; the target is freed in this phase, so its count is not touched). A white cell: free it with the collect-white rule (section 12.3), where releases to other white cells are ignored. | every cell from before p₀ is visited; then the barrier turns off, WeakRefs to freed cells are cleared and FinalizationRegistry jobs are queued, both in registration order |
 
-### 19.3 How it fits the rest
+Cells allocated during the cycle are black from birth. A slot freed by ordinary refcounting during the cycle becomes free; a grey entry for it is skipped. If the slot is reused, the new cell is black and rescanning it is harmless.
 
-| Part | Relation |
-|---|---|
-| Perceus | Counts are unchanged. One new rule makes collection safe at any trigger point: an instruction that may trigger a collection (`alloc`, `allocVar`, `allocReuse`, every `invoke`) invalidates borrows from loads (sections 10.3 and 10.4), because the collector may free a cell whose only remaining edge is dead. A borrowed load used after such an instruction is retained first, and the balance checker enforces it. |
-| Static kills | Kills free earlier and more cheaply, at known points. The collector covers kills with no handle and imprecise points-to. Both use the same FR sets. |
-| ORC (D4) | ORC's trial deletion is this algorithm with the candidate scope and every edge treated as live; Q5 asks whether it gains the live-edge filter. |
-| D71 | Section 19.1 is D71's rule, to the precision of FR. |
-| D73 | An eval site that can still run is an active point, so its contract's locations are in FR_A. Once none can run, they drop out. |
-| JIT code (D45) | Its cells have site `foreign`. Every location of a foreign cell counts as a live edge; a running eval frame's FR is its site's contract. |
-| Census (D4) | The final collection has no active points and FR_A is empty. Everything is dead, and the census must read zero. |
+The cycle-collection scope (ORC's candidates) runs the same mark and sweep over the candidates' subgraph in one bounded increment. Within that scope, a cell is a root if its refcount exceeds the references to it from inside the scope, found by the usual trial subtraction over the subgraph. Whether candidate runs happen while a full trace is in progress is Q16.
+
+### 19.3 The store barrier
+
+Every LIR store of an RC value into the heap goes through the barrier: `initField`, `storeField`, `storeSlot`, `clearField`, `clearSlot`, plus the children released when a cell is freed. These are the only ways a reference enters or leaves the heap (rule L16). For a store that replaces `old` with `new` in a cell:
+
+| Part | Always | While a full trace is marking |
+|---|---|---|
+| heap count | `hc(new) += 1`, `hc(old) −= 1` (cells only) | same |
+| snapshot (deletion) | none | if `old` is white, grey it |
+| insertion | none | if `new` is white, grey it |
+
+Why both marking halves are needed:
+- The deletion half keeps every cell that was reachable at p₀ marked, even when its last edge is overwritten.
+- The insertion half catches a root that stops being a root before the root walk reaches it, because the mutator moved it into the heap and dropped its frame reference.
+
+A cell that leaves the root set any other way has had its references released, so it is garbage under refcounting anyway.
+
+More reads that the barrier covers:
+- **Suspended coroutines.** Their frames are heap. When a coroutine suspends, the runtime adds `hc += 1` for every tracked slot that the frame map lists for that suspend id (and greys new targets while marking). When it resumes, it subtracts them (Q17).
+- **WeakRef.** `deref` during marking greys its target, since it creates a strong reference outside the edge rules.
+
+Cost: two side-table updates on every RC store, plus one flag test, and two colour tests while marking.
 
 ### 19.4 Tables the compiler emits
 
-Without stack maps (D75), the collector needs:
+- **A site id in every cell's refcount word** (D88, section 3.2), so a field maps to its `HeapLoc`.
+- **FR sets as BDDs** over `HeapLocId` bits (D91), in a `tsnc_liveness` section (a C-identifier name, found as in section 13.5). They are indexed by collection site, job-entry function, export, and (coroutine, suspend id). Each collection site's entry already includes its static caller summary (D87). Variable order: `HeapLocId` order, which is deterministic. Node tables are emitted in canonical form.
+- **Allocation-site map**: for each site id, the layout and which `HeapLocId` each field position is. JIT code gets site ids from a run-time range, and its sites are `foreign`, so all their fields are live edges.
 
-- **A site id for every cell**, so that a field maps to its `HeapLoc` (Q4).
-- **FR sets** as interned bitsets over `HeapLocId`. They live in a `tsnc_liveness` section (a C-identifier name, found as in section 13.5), indexed by trigger-site id, job-entry function, export, and (coroutine, suspend id) (Q7).
-- **The active points below p.** Q3 lists the ways to know them without an unwinder. The recommended way is static: for each trigger site, the union of FR after every call site that the call graph says can be on the stack below it.
+No root locations are needed, because roots come from counts.
 
-No root locations are needed, because roots come from counts (section 19.1).
+### 19.5 When it runs, increments, determinism
 
-### 19.5 When it runs, pauses, determinism
+- **Start.** A full trace starts when the bytes allocated since the last cycle ended exceed `max(minimum, factor × live bytes at that end)`, checked in the allocation slow path. It also starts at an event-loop turn boundary if the threshold is half reached, when a test calls `liveCellsAfterCollection()` (which runs the cycle to completion), and at exit (D4, run to completion).
+- **Increments.** While a cycle runs, each allocation slow path does work proportional to the bytes allocated since the last increment, and each event-loop turn boundary does one bounded increment. The proportion is set so the cycle ends before the heap can double (Q18). An increment visits whole cells and never stops inside one.
+- **Determinism.** Starts and increments depend only on allocation sizes and turn boundaries. Every walk goes in allocation order (pages in creation order, slots in order), never by address. FR sets are static data. The only visible effects, WeakRef clearing and FinalizationRegistry jobs, happen at the end of the sweep, in registration order. The same program with the same input runs the same increments and frees the same cells at the same points on every run (D13, D17).
 
-- **Triggers** are deterministic. A full collection runs:
-  - when the bytes allocated since the last full collection exceed `max(minimum, factor × live bytes after it)`, checked in the allocation slow path; the minimum and the factor are constants in the runtime, not options;
-  - at an event-loop turn boundary, if anything was allocated since the last one;
-  - when a test calls `liveCellsAfterCollection()`;
-  - at exit (D4).
-
-  ORC's candidate runs keep D4's triggers.
-- **Pauses** are stop-the-world, proportional to the heap walked (Q6).
-- **Determinism.** Triggers depend only on allocation sizes. The walk goes in allocation order (a per-cell sequence, not addresses). FR sets are static data. The collector's only visible effects are clearing WeakRefs and queueing FinalizationRegistry jobs, and both happen in registration order. The same program with the same input frees the same cells at the same points on every run, which keeps differential tests (D17) and the self-hosting fixed point (D13) reproducible.
-
-### 19.6 `liveCells()` (D84)
-
-Two test intrinsics in `tsnc:intrinsics` (Q8):
+### 19.6 `liveCells()` (D84, D92)
 
 | Intrinsic | Returns |
 |---|---|
-| `liveCells(): i64` | the number of non-static cells allocated and not yet freed, without collecting; tests that kills and refcounts free data at its last use |
-| `liveCellsAfterCollection(): i64` | runs a full collection at this point, then counts as above; tests that everything D71 calls dead is reclaimable here |
+| `liveCells(): i64` | non-static cells allocated and not yet freed, without collecting |
+| `liveCellsAfterCollection(): i64` | finishes any running cycle, runs a full one from this point to completion, then counts as above |
 
-Tests compare these with exact expected counts at chosen points. The harness runs them in every test mode, like the exit census.
+### 19.7 How it fits the rest
+
+| Part | Relation |
+|---|---|
+| Perceus | Counts are unchanged. An instruction that may run a collection increment (`alloc`, `allocVar`, `allocReuse`, every `invoke`) invalidates borrows from loads (sections 10.3, 10.4); the balance checker enforces it. |
+| Static kills | A kill is a store of `empty`, so it goes through the barrier. During marking, the killed value is greyed by the deletion half and survives this cycle unless its count drops to zero; refcounting frees it then, and its grey entry is skipped. |
+| ORC (D4, D89) | The cycle-collection scope of the same algorithm, with live-edge filtering. |
+| D71, D73 | Section 19.1 is D71's rule, to the precision of FR. A reachable eval site is an active point, so its contract stays live. |
+| JIT code (D45) | `foreign` sites; their fields are live edges. |
+| Census (D4) | The exit cycle has no active points and FR_A is empty, so everything is dead, and the census must read zero. |
 
 ---
 
 ## 20. SMT integration (D78, D81, D82)
 
 Decided:
-- an SMT solver (z3 or similar, ideally through LLVM's SMT tooling) narrows direct eval, indirect eval and `new Function` (D78), and decides whether eval sites can still run (D81);
+- an SMT solver narrows direct eval, indirect eval and `new Function` (D78), and decides whether eval sites can still run (D81);
+- it is reached through LLVM's SMT interface (`SMTAPI`). Our LLVM fork adds string and regular-expression theories to it, backed by Z3, and our llvm-bindings fork exposes them (D93);
+- the budget is a constant times the query size, given to z3 as `rlimit` (D94);
+- results are cached in memory and on disk in `target/<profile>/`, keyed by the query hash, the z3 version and the budget (D95);
+- libtsm carries no z3: evals nested in eval'd code count as unbounded (D96);
 - it always runs under a deterministic resource budget, never a wall-clock timeout (D82);
 - `unknown` means "may be needed": the name stays alive and the eval is JIT-compiled (D82).
 
@@ -1724,15 +1765,15 @@ Determinism rules:
 - The solver version is pinned by the nix flake.
 - A cached result must equal what recomputing would give, so the cache cannot change output.
 
-How the solver is reached, the budget, caching and use in the JIT are Q9 to Q12.
+
 
 ---
 
-## 21. Proposed additions from the implementation (pending user review)
+## 21. Additions from the implementation (D99)
 
-Building the IR (branch `ir`) found places where this document was silent or contradicted itself. Each addition below is **proposed, pending user review**; real shape choices are in section 22 (Q13, Q14).
+Building the IR (branch `ir`) found places where this document was silent or contradicted itself. The user accepted every addition below as written (D99), with the tail-call rule changed to match D97.
 
-### 21.1 Modules (proposed)
+### 21.1 Modules (D99)
 
 ```ts
 type HModule = {
@@ -1752,7 +1793,7 @@ type LModule = {
 
 Structural sharing (D49) makes keeping `generic` beside `funcs` cheap.
 
-### 21.2 Stage as a sum type (proposed)
+### 21.2 Stage as a sum type (D99)
 
 ```ts
 type HFunc = HFunc0 | HFuncS;
@@ -1762,7 +1803,7 @@ type HFuncS = HFuncBase & { stage: "speculated"; frameStates: FrameState[]; virt
 
 H10 becomes a type fact: guards, `deopt`, stated `i32` and `materialize` are allowed only in `HFuncS`.
 
-### 21.3 Tables (proposed)
+### 21.3 Tables (D99)
 
 ```ts
 type Layout = { id: LayoutId; kind: CellKind | "stackObject"; fields: { ty: LType; offset: number }[];
@@ -1776,15 +1817,15 @@ type BindingId = Brand<number, "BindingId">;
 
 `invoke` is required exactly for `mayThrow || mayCallJs` callees; `callRuntimeNT` for the rest.
 
-### 21.4 Spans in the text form (proposed)
+### 21.4 Spans in the text form (D99)
 
 `@<fileId>:<start>..<end>` (UTF-16 offsets), printed after the instruction. It parses back exactly; line and column are derived, never printed.
 
-### 21.5 Binding links (proposed)
+### 21.5 Binding links (D99)
 
 `boxNew`, `envNew` slots and `ContractBinding` carry `binding: BindingId` (globals carry their name). `HFuncBase` gains `captures: BindingId[]`, so H15 checks `closure.captures.length === captures.length` of the target.
 
-### 21.6 Intrinsic modules and the machine constant (proposed)
+### 21.6 Intrinsic modules and the machine constant (D99)
 
 ```ts
 type SourceFile = { id: FileId; path: StringId; importsIntrinsics: boolean };
@@ -1792,15 +1833,15 @@ type SourceFile = { id: FileId; path: StringId; importsIntrinsics: boolean };
 
 H13 and L11 check the function's `span.file`. A new HIR op, `{ op: "machineInt"; m: "i1" | "i8" | "i16" | "i32" | "i64"; v: bigint }`, makes machine constants, including the `finally` tag. It is pure.
 
-### 21.7 Effects relative to HIR₀ (proposed)
+### 21.7 Effects relative to HIR₀ (D99)
 
 Every HIRₛ instruction with effect W or J carries `after: { func: FuncId; resume: ResumeId }`, the HIR₀ resume point right after it (the callee's own point when inlined). Passes keep it, since it is part of the instruction. H11's dataflow is: the current point is the `after` of the latest W/J instruction, and at a block join all predecessors must agree; every guard's frame state must name the current point.
 
-### 21.8 Invoke result (proposed)
+### 21.8 Invoke result (D99)
 
 `invoke.normal` is an edge. Its target's first block parameter is the call result (when the callee returns a value), followed by the edge args. This matches the block-argument form of LIR (D48) and the existing example. The balance rule's "add the result" applies to that parameter.
 
-### 21.9 Operand types of speculated and LIR ops (proposed)
+### 21.9 Operand types of speculated and LIR ops (D99)
 
 | Op | Operand types |
 |---|---|
@@ -1814,103 +1855,80 @@ Every HIRₛ instruction with effect W or J carries `after: { func: FuncId; resu
 | generic JS ops | `value` without `empty` (H17) |
 | LIR `iarith`/`icmp` | equal int widths; `farith`/`fcmp`: equal float widths; `boxInt32`: `int 32`; `boxF64`: `float 64`; `boxBool`: `int 1` |
 
-### 21.10 `newTarget` in the generic entry (proposed)
+### 21.10 `newTarget` in the generic entry (D99)
 
 Borrowed, like `this` (section 9.3 now says so).
 
-### 21.11 Immediates in `value` (proposed)
+### 21.11 Immediates in `value` (D99)
 
 A `value` is an RC type for the balance rule whatever it holds, so every owned `value` is consumed exactly once. At run time, `retain` and `release` of a non-cell do nothing; the fast path's cell test folds away for known immediates. `valueConst` results are static borrows, like `staticCell`.
 
 ### 21.12 Tail-call signatures
 
-L10 now matches section 13.4: tail calls go to generic entries from functions with the generic signature. How a direct entry makes a proper tail call is Q13.
+Changed by D97: every JS entry is `tailcc`, and `musttail` with `tailcc` needs no matching prototypes, so any JS entry tail-calls any generic entry (L10, section 13.4).
 
-### 21.13 Resume-entry signatures in LIR (proposed)
+### 21.13 Resume-entry signatures in LIR (D99)
 
-`LModule.resumePoints` holds, per (function, resume point) that a deopt site uses, the LIR types of its live values, copied from HIR₀ at lowering. L12 checks calls against it. Its form follows the answer to Q1.
+`LModule.resumePoints` holds, per (function, resume point) that a deopt site uses, the LIR types of its live values, copied from HIR₀ at lowering. The twin's parameters are the union of these per function (D85); L12 checks calls against it.
 
-### 21.14 NaN constants (proposed)
+### 21.14 NaN constants (D99)
 
 The runtime canonicalises every NaN (section 3.1), so the IR does too. A HIR `number` or LIR `float` constant whose bits are a NaN must be the canonical quiet NaN (new rules H20 and L14). It prints as `NaN`, so the text form round-trips.
 
 ### 21.15 The intrinsics table
 
-D67 decided one generated table but not its source; that is Q14.
+The source is a typed TypeScript module in `packages/intrinsics` (D98, section 14.1).
 
-## 22. Questions for the user
+## 22. Answers to the section 22 questions (D85 to D99)
 
-**Q1. Twin resume entries.**
-- A: one function per resume point, duplicating shared code. Cost: code size can grow with the square of a function's size.
-- B: one twin function per JS function, with a resume-id switch and the union of live values as params (unused ones passed as `undefined`). Cost: wide parameter lists on cold calls.
+| Question | Decision |
+|---|---|
+| Q1 twin entries | D85: one twin per function, switching on a resume id |
+| Q2 deopt in coroutines | D86: allowed; the twin takes over the generator object |
+| Q3 active points | D87: static caller summaries per collection site |
+| Q4 site at run time | D88: 24-bit site id in the refcount word, 36-bit count |
+| Q5 ORC and tracing | D89: one algorithm, two scopes |
+| Q6 pauses | D90: incremental, with a store barrier |
+| Q7 FR tables | D91: BDDs |
+| Q8 liveCells | D92: two intrinsics |
+| Q9 solver access | D93: string and regex theories in LLVM's SMTAPI (fork), exposed through the bindings |
+| Q10 budget | D94: constant times query size |
+| Q11 cache | D95: memory and disk, keyed by query hash, z3 version, budget |
+| Q12 SMT in the JIT | D96: no; nested evals are unbounded |
+| Q13 tail calls | D97: `tailcc` now; unsupported targets come back as questions, no fallback |
+| Q14 intrinsics source | D98: typed TS module in `packages/intrinsics` |
+| section 21 | D99: all additions accepted, tail-call rule per D97 |
+
+---
+
+## 23. Questions for the user
+
+**Q15. Refcount overflow.** D88 leaves 36 bits for the count.
+- A: on overflow, the excess goes to a side table keyed by the cell; decrements drain it first. Cost: one more branch in the slow path.
+- B: an overflowing cell becomes collector-only (no counting) until the next full trace. Cost: its frees wait for tracing.
+- Recommendation: A.
+
+**Q16. Cycle-collection runs during a full trace.**
+- A: skip candidate runs while a full trace is in progress, keeping the buffer for later. Cost: cycles are freed later.
+- B: run them, sharing the trace's colours. Cost: the two scopes' states interact, with more cases to get right.
+- Recommendation: A.
+
+**Q17. Heap counts for suspended coroutine frames** (LLVM writes the spills, so they bypass the barrier).
+- A: the runtime adds the frame-map slots to the heap counts at suspend and subtracts them at resume. Cost: work per suspend, proportional to live slots.
+- B: treat suspended frames as roots in the full trace. Cost: dead suspended generators are freed only by cycle collection.
+- Recommendation: A.
+
+**Q18. Increment pacing.**
+- A: a fixed amount of work per allocated byte. Cost: cycles may not finish before the heap grows a lot.
+- B: work per byte derived from the live size at the last cycle end, so each cycle ends before the heap doubles. Cost: none beyond a computation at each cycle start; still deterministic.
 - Recommendation: B.
 
-**Q2. Deopt inside generator and async bodies.**
-- A: no speculation in coroutine bodies. Cost: generators always run generic code.
-- B: the resume entry is a coroutine that takes over the generator object and frees the old frame without running its cleanups. Cost: a handle-swap protocol.
-- Recommendation: B.
+**Q19. Targets without guaranteed tail calls** (D97). LLVM 23 guarantees `tailcc` tail calls only on x86/x86-64, PowerPC, AArch64 and WebAssembly. Other targets (32-bit ARM, RISC-V, others) have no guarantee.
+- A: do not support those targets until LLVM does. Cost: fewer targets.
+- B: fix LLVM in our fork for each target as it is needed, upstreamable. Cost: backend work per target.
+- Recommendation: B, starting from the targets the user names.
 
-**Q3. Finding the active points below p.**
-- A: collect only when the stack is empty (turn boundaries, exit). Cost: long synchronous runs get only kills and ORC.
-- B: static caller summaries per trigger site. Cost: tables and some imprecision.
-- C: a shadow stack of point ids. Cost: a store on every call.
-- D: an unwinder plus return-address tables. Cost: brings back what D75 removed.
-- Recommendation: B.
-
-**Q4. A cell's site at run time.**
-- A: a site id packed into the rcword (36-bit count, 24-bit site), keeping D50's two words. Cost: a count-overflow path.
-- B: the shape stands in for the site. Cost: imprecise.
-- C: a separate shape per allocation site. Cost: more inline-cache polymorphism.
-- Recommendation: A.
-
-**Q5. ORC and the tracing collector.**
-- A: one algorithm (section 19.2) at two scopes, with the live-edge filter applied in ORC runs too. Cost: ORC runs need FR sets.
-- B: two separate collectors. Cost: two mechanisms.
-- Recommendation: A.
-
-**Q6. Pauses.**
-- A: stop-the-world. Cost: the pause grows with heap size.
-- B: incremental, in allocation-driven steps with a store barrier. Cost: a barrier on every store.
-- Recommendation: A.
-
-**Q7. FR table form.**
-- A: interned bitsets. Cost: size.
-- B: BDDs. Cost: complexity.
-- C: per-function summaries only. Cost: precision.
-- Recommendation: A.
-
-**Q8. `liveCells` semantics.** The two intrinsics of section 19.6, or a single one that always collects first (which cannot test how promptly kills free data). Recommendation: two.
-
-**Q9. Reaching the solver.**
-- A: add string and regex theory to LLVM's SMTAPI in our LLVM fork, exposed through our llvm-bindings fork. Cost: an upstream patch; libLLVM built with Z3.
-- B: z3's C API through our own Node-API addon. Cost: a second native dependency path.
-- C: z3 as a subprocess speaking SMT-LIB2. Cost: process start-up per batch.
-- Recommendation: A.
-
-**Q10. The budget.**
-- A: a fixed `rlimit` per query. Cost: large queries give up early.
-- B: a `tsm` profile setting. Cost: compiler output depends on it.
-- C: a fixed constant times the query size. Cost: none beyond A.
-- Recommendation: C.
-
-**Q11. Caching results.**
-- A: in memory, per compilation.
-- B: also persisted under `target/<profile>/`, keyed by a hash of the query text, the z3 version and the budget. Cost: cache files.
-- Recommendation: B.
-
-**Q12. SMT in the run-time JIT.**
-- A: libtsm carries z3. Cost: size and JIT latency.
-- B: no; evals inside JIT-compiled code count as unbounded (D82). Cost: less narrowing inside eval code.
-- Recommendation: B.
-
-**Q13. Proper tail calls from direct entries.** `musttail` needs the caller's and the callee's prototypes to match, and a direct entry has its own signature.
-- A: a function whose body has a tail call gets a direct entry with the generic signature. Cost: those functions lose unboxed parameters.
-- B: `tailcc` with `tail`, which LLVM guarantees to optimise for that convention even when signatures differ (to prove on llvm-proof for every target). Cost: depends on per-target backend support.
-- C: the tail call goes through a trampoline. Cost: slower calls.
-- Recommendation: A now, and B if the proof holds.
-
-**Q14. The source of the intrinsics table (D67).**
-- A: a TypeScript data module in `packages/intrinsics` (a typed `const` array of `IntrinsicDef`). The `.d.ts`, the Node simulation, the HIR ids and the LIR lowering are generated from it. Cost: a generator step in the build.
-- B: a JSON or TOML file. Cost: untyped, and needs its own schema check.
-- C: the `.d.ts` with annotations as the source. Cost: the effects and lowering are parsed out of comments.
-- Recommendation: A.
+**Q20. x86-64 PIC tail calls across libraries.** On x86-64 PIC code, LLVM guarantees the tail call only to module-local callees. A JS tail call into another shared library (D22) is not module-local.
+- A: fix it in our LLVM fork, upstreamable. Cost: backend work.
+- B: route cross-library tail calls through a module-local stub that tail-jumps through the GOT. Cost: generated stubs, and to prove on llvm-proof.
+- Recommendation: B if the proof holds, else A.
