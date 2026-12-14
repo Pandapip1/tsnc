@@ -1961,7 +1961,7 @@ The realm (the global object, the intrinsic prototypes and constructors, the bui
 - Its rcword carries the D88 allocation-site id of the `builtin` allocation site it stands for (section 16.2, `AllocSiteRef.builtin`), or of the literal's site for strings and template objects, so the allocation-site map (19.4) gives each of its fields a `HeapLoc` like any other cell's.
 - **Read-only or writable.** A static cell goes in a read-only section exactly when no word of it can be written at run time: its kind is `stringFlat8`, `stringFlat16`, `bigint` or `symbol`, or it is a template object (frozen, section 4.3). Any field of such a cell that the runtime would otherwise fill lazily (for example a string hash, if the layout has one) is filled by the compiler in the image. Every other static cell (realm objects, built-in functions, static shapes) goes in a writable section.
 - In the image, a static cell refers only to other static cells and to immediates. References to heap cells appear only at run time, through stores.
-- **Weak fields.** IC entries and shape transition tables are weak (D79). Their words are `raw` in the trace layout (section 6.1), so neither scope of the collector greys through them; when a run-time shape dies, its back-pointers clear the entries that name it (section 6.2), including entries held by static shapes.
+- **Weak fields.** A word that holds a weak reference (an IC entry's shape, a shape transition table's target, D79) is a `raw` word in its cell's `TraceLayout`, never `value` or `ref`. So neither scope of the collector greys through it, no store to it goes through the barrier, and it adds nothing to any count or heap count. When a run-time shape dies, its back-pointers clear the words that name it (section 6.2), including words inside static shapes.
 
 ### 24.2 References from static cells to heap cells
 
@@ -1976,14 +1976,14 @@ Section 16.6 is updated to match: the global object is a static cell; each globa
 
 ### 24.3 The collector
 
-- **Static cells are live.** They are never freed, so in a full trace every static cell is reached and its fields are scanned with FR filtering: each white heap target whose location is in FR_A is greyed. Sections 19.1 and 19.4 say roots come from counts and no root locations are needed; static cells have no counts, so how they enter the root walk is ST3 (which static cells are scanned) and ST4 (how they count as roots).
-- **Sweep.** Static cells are black, so the sweep stores `empty` into each of their fields that points to a white cell (a dead edge into a dead cell), exactly as for a black heap cell.
+- **Static cells are live.** They are never freed. A static cell that holds a heap reference must have its fields scanned with FR filtering in a full trace (each white heap target whose location is in FR_A is greyed), or that target would be freed while reachable from a live location. Which static cells the root walk visits to guarantee this is ST3; how they count as roots, given that sections 19.1 and 19.4 read roots from counts and static cells have none, is ST4.
+- **Sweep.** Static cells are black, so the sweep stores `empty` into each of their fields that points to a white cell (a dead edge into a dead cell), exactly as for a black heap cell. The sweep visits pages in allocation order (19.2) and, in addition, the same static cells the root walk visits (ST3's region), so it reaches every static field that can point to a heap cell.
 - **Cycle-collection scope.** Static cells are never candidates and never inside a candidate subgraph. A reference from a static cell into the subgraph is an outside reference, so a cell held by a static cell is never freed by cycle collection; only the full trace, with FR filtering, frees data held only by the realm.
 - **Barrier while marking.** The deletion and insertion halves (section 19.3) apply to stores into static cells like any other store.
 
 ### 24.4 Exit
 
-The exit cycle has no active points, so FR_A is empty and every edge is dead (section 19.7). Static cells are black, so the sweep clears every field of every static cell that points to a heap cell and frees those heap cells. Heap cells held only by the realm are therefore freed at exit and never survive into the census. A heap cell that survives is one with refcount above its heap count: an unbalanced count, reported by the census (D119) with its allocation site. WeakRef clearing and FinalizationRegistry jobs at this sweep are ST1.
+The exit cycle has no active points, so FR_A is empty and every edge is dead (section 19.7). Static cells are black, so the sweep clears every field that points to a heap cell in the static cells it visits (ST3's region, which holds every static cell with a heap reference) and frees those heap cells. Heap cells held only by the realm are therefore freed at exit and never survive into the census. A heap cell that survives is one with refcount above its heap count: an unbalanced count, reported by the census (D119) with its allocation site. WeakRef clearing and FinalizationRegistry jobs at this sweep are ST1.
 
 ### 24.5 Which image holds the realm, and run-time realms
 
