@@ -204,3 +204,9 @@ Tests such as `assert.throws(SyntaxError, () => eval("..."))` catch `EvalUnsuppo
 - **C. Make `EvalUnsupportedError` uncatchable (it ends the program).** Cost: it is then not a JS exception, against "throw a custom exception".
 
 Recommendation: **A**.
+
+### N15. tsm command details (cargo-like)
+
+- `tsm new @scope/name`: **A.** reject scoped names; **B.** create the directory `name` with `"name": "@scope/name"` in package.json. Recommendation: **B**.
+- Finding package.json for `build`, `run`, `test`: **A.** current directory only; **B.** walk up parent directories like cargo, stopping at the first package.json (and resolving to the workspace root for workspace-wide commands). Recommendation: **B**.
+- Flags: add cargo's `--manifest-path`, `-p <package>`, `--release` (selects the release profile, N8) when tsm is wired to tsnc. Recommendation: yes, together with N8.
