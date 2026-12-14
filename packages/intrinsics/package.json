@@ -6,10 +6,21 @@
   "type": "module",
   "exports": {
     "./package.json": "./package.json",
+    "./def": "./dist/src/def.js",
+    "./table": "./dist/src/table.js",
+    "./declarations": "./dist/src/declarations.js",
+    "./node": "./dist/src/node.js",
+    "./heap": "./dist/src/heap.js",
     "./rcword": "./dist/src/rcword.js",
     "./memory": "./dist/src/memory.js"
   },
   "files": [
     "dist/src"
-  ]
+  ],
+  "scripts": {
+    "generate": "node dist/src/gen.js"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
 }

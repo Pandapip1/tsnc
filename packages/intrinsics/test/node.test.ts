@@ -1,0 +1,46 @@
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { intrinsicId, type IntrinsicDef } from "../src/def.js";
+import { NODE_TEST_RUNTIME, nodeFunction, nodeIntrinsics, type NodeEnv, type NodeFn } from "../src/node.js";
+import { INTRINSICS } from "../src/table.js";
+
+const env = (c: ReadonlyMap<string, NodeFn> = new Map()): NodeEnv => ({ runtime: NODE_TEST_RUNTIME, c, llvm: new Map() });
+
+const cRow: IntrinsicDef = {
+  id: intrinsicId(0),
+  name: "sampleC",
+  params: [{ k: "machine", m: "i32" }, { k: "machine", m: "ptr" }, { k: "js" }],
+  result: { k: "machine", m: "i64" },
+  effects: { throws: false, allocates: false, reads: true, writes: false },
+  lower: { k: "c", symbol: "sample_c" },
+};
+
+describe("Node build", () => {
+  test("both test intrinsics return the constant 0 (D170)", () => {
+    const fns = nodeIntrinsics(INTRINSICS, env());
+    assert.equal(fns.get("liveCells")?.(), 0n);
+    assert.equal(fns.get("liveCellsAfterCollection")?.(), 0n);
+  });
+
+  test("every row of the table has a Node implementation", () => {
+    assert.equal(nodeIntrinsics(INTRINSICS, env()).size, INTRINSICS.length);
+  });
+
+  test("C lowerings resolve by symbol", () => {
+    const fn = nodeFunction(cRow, env(new Map([["sample_c", (a: unknown) => BigInt(a as number) * 2n]])));
+    assert.equal(fn(21, 0x10000n, "anything"), 42n);
+  });
+
+  test("a lowering with no implementation fails when the build is made", () => {
+    assert.throws(() => nodeFunction(cRow, env()), /no Node implementation for C function sample_c/);
+  });
+
+  test("machine operands are checked against their representation", () => {
+    const fn = nodeFunction(cRow, env(new Map([["sample_c", () => 0n]])));
+    assert.throws(() => fn(1, 0x10000n), TypeError);
+    assert.throws(() => fn(2 ** 31, 0x10000n, null), RangeError);
+    assert.throws(() => fn(1.5, 0x10000n, null), RangeError);
+    assert.throws(() => fn(1, -1n, null), RangeError);
+    assert.throws(() => fn(1, 16, null), RangeError);
+  });
+});
