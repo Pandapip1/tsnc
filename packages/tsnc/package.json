@@ -11,7 +11,7 @@
     "./ir": "./dist/src/ir/index.js"
   },
   "dependencies": {
-    "typescript": "6.0.3"
+    "typescript": "github:Pandapip1/TypeScript#9617d1c9238848d7eb5ff2357546980ce8bbd74f"
   },
   "files": [
     "dist/src"

@@ -16,7 +16,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.12",
-    "typescript": "6.0.3"
+    "typescript": "github:Pandapip1/TypeScript#9617d1c9238848d7eb5ff2357546980ce8bbd74f"
   },
   "engines": {
     "node": ">=26"
