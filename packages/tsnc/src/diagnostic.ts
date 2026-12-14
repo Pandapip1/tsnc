@@ -1,5 +1,8 @@
 import ts from "typescript";
+import { earlyErrors, type Negative } from "./early-errors.js";
 import type { DiagnosticPhase, PhasedDiagnostic } from "./frontend.js";
+
+export type { Negative };
 
 export type Level = "error" | "warning" | "note" | "help";
 
@@ -30,10 +33,6 @@ export type Span = {
 };
 
 export type DiagnosticCode = { readonly code: string; readonly explanation: null };
-
-export type Negative =
-  | { readonly phase: "parse"; readonly type: "SyntaxError" }
-  | { readonly phase: "resolution"; readonly type: "SyntaxError" };
 
 export type Child = {
   readonly message: string;
@@ -132,12 +131,40 @@ const codeOf = (diagnostic: ts.Diagnostic): DiagnosticCode => ({
   explanation: null,
 });
 
-const resolutionCodes: readonly number[] = [2305, 2307, 2792];
+const isInDynamicImport = (file: ts.SourceFile, position: number): boolean => {
+  const visit = (node: ts.Node, inside: boolean): boolean => {
+    const here =
+      inside || (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword);
+    const child = node.getChildren(file).find((candidate) => candidate.getStart(file) <= position && position < candidate.getEnd());
+    return child === undefined ? here : visit(child, here);
+  };
+  return visit(file, false);
+};
 
 const negativeOf = (phase: DiagnosticPhase, diagnostic: ts.Diagnostic): Negative | null => {
   if (phase === "syntactic") return { phase: "parse", type: "SyntaxError" };
-  if (resolutionCodes.includes(diagnostic.code)) return { phase: "resolution", type: "SyntaxError" };
-  return null;
+  const negative = earlyErrors.get(diagnostic.code) ?? null;
+  const dynamic =
+    negative?.phase === "resolution" &&
+    diagnostic.file !== undefined &&
+    diagnostic.start !== undefined &&
+    isInDynamicImport(diagnostic.file, diagnostic.start);
+  return dynamic ? null : negative;
+};
+
+export type Fatality = { readonly noEmitOnError: boolean };
+
+const fatalPhases: readonly DiagnosticPhase[] = ["config", "syntactic", "options"];
+
+const levelFor = (
+  phase: DiagnosticPhase,
+  diagnostic: ts.Diagnostic,
+  negative: Negative | null,
+  fatality: Fatality,
+): Level => {
+  const level = levelOf(diagnostic.category);
+  if (level !== "error") return level;
+  return fatalPhases.includes(phase) || negative !== null || fatality.noEmitOnError ? "error" : "warning";
 };
 
 export const renderHuman = (diagnostic: Omit<Diagnostic, "rendered">): string => {
@@ -166,7 +193,8 @@ export const renderHuman = (diagnostic: Omit<Diagnostic, "rendered">): string =>
   ].join("\n") + "\n";
 };
 
-export const fromTypeScript = ({ phase, diagnostic }: PhasedDiagnostic): Diagnostic => {
+export const fromTypeScript = ({ phase, diagnostic }: PhasedDiagnostic, fatality: Fatality): Diagnostic => {
+  const negative = negativeOf(phase, diagnostic);
   const { head, notes } = messageParts(diagnostic.messageText);
   const related: readonly Child[] = (diagnostic.relatedInformation ?? []).map((info) => ({
     message: messageParts(info.messageText).head,
@@ -188,10 +216,10 @@ export const fromTypeScript = ({ phase, diagnostic }: PhasedDiagnostic): Diagnos
     $message_type: "diagnostic",
     message: head,
     code: codeOf(diagnostic),
-    level: levelOf(diagnostic.category),
+    level: levelFor(phase, diagnostic, negative, fatality),
     spans: spansOf(diagnostic.file, diagnostic.start, diagnostic.length, true),
     children: [...chained, ...related],
-    negative: negativeOf(phase, diagnostic),
+    negative,
   } as const;
   return { ...partial, rendered: renderHuman(partial) };
 };
@@ -209,5 +237,11 @@ export const plain = (level: Level, message: string): Diagnostic => {
   return { ...partial, rendered: renderHuman(partial) };
 };
 
-export const abortingDiagnostic = (errors: number): Diagnostic =>
-  plain("error", `aborting due to ${errors} previous error${errors === 1 ? "" : "s"}`);
+export const summaryDiagnostic = (errors: number, warnings: number): Diagnostic | null => {
+  const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
+  if (errors > 0) {
+    const emitted = warnings > 0 ? `; ${plural(warnings, "warning")} emitted` : "";
+    return plain("error", `aborting due to ${plural(errors, "previous error")}${emitted}`);
+  }
+  return warnings > 0 ? plain("warning", `${plural(warnings, "warning")} emitted`) : null;
+};

@@ -1,4 +1,6 @@
+import { parse } from "node:path";
 import { parseArgs as parseNodeArgs } from "node:util";
+import { targetOsOfTriple } from "./output-names.js";
 import { err, ok, type Result } from "./result.js";
 
 export type Emit = "llvm-ir" | "llvm-bc" | "asm" | "obj" | "link";
@@ -13,6 +15,9 @@ export type Invocation = {
   readonly target: string | null;
   readonly emit: readonly Emit[];
   readonly crateType: CrateType;
+  readonly crateName: string;
+  readonly outDir: string | null;
+  readonly print: "file-names" | null;
   readonly optLevel: OptLevel;
   readonly debugInfo: DebugInfo;
   readonly intl: boolean;
@@ -21,12 +26,15 @@ export type Invocation = {
 
 export type Command = { readonly kind: "help" } | { readonly kind: "compile"; readonly invocation: Invocation };
 
-type RepeatedFlag = "-o" | "--target" | "--emit" | "--crate-type" | "--error-format";
+type RepeatedFlag = "-o" | "--target" | "--emit" | "--crate-type" | "--error-format" | "--crate-name" | "--out-dir" | "--print";
 
 export type CodegenOption = "opt-level" | "debuginfo" | "intl";
 
 export type ArgsError =
   | { readonly kind: "no-input" }
+  | { readonly kind: "conflicting-output" }
+  | { readonly kind: "invalid-print"; readonly value: string }
+  | { readonly kind: "unsupported-target"; readonly triple: string }
   | { readonly kind: "multiple-inputs"; readonly first: string; readonly second: string }
   | { readonly kind: "repeated-flag"; readonly flag: RepeatedFlag }
   | { readonly kind: "usage"; readonly problem: "unknown-option" | "invalid-option-value"; readonly message: string }
@@ -112,6 +120,9 @@ export const parseArgs = (argv: readonly string[]): Result<Command, ArgsError> =
         emit: { type: "string", multiple: true },
         "crate-type": { type: "string", multiple: true },
         "error-format": { type: "string", multiple: true },
+        "crate-name": { type: "string", multiple: true },
+        "out-dir": { type: "string", multiple: true },
+        print: { type: "string", multiple: true },
         codegen: { type: "string", short: "C", multiple: true },
         help: { type: "boolean", short: "h" },
       },
@@ -129,6 +140,19 @@ export const parseArgs = (argv: readonly string[]): Result<Command, ArgsError> =
     if (crateTypeValue.kind === "err") return crateTypeValue;
     const errorFormatValue = once("--error-format", values["error-format"]);
     if (errorFormatValue.kind === "err") return errorFormatValue;
+    const crateNameValue = once("--crate-name", values["crate-name"]);
+    if (crateNameValue.kind === "err") return crateNameValue;
+    const outDirValue = once("--out-dir", values["out-dir"]);
+    if (outDirValue.kind === "err") return outDirValue;
+    const printValue = once("--print", values.print);
+    if (printValue.kind === "err") return printValue;
+    if (output.value !== undefined && outDirValue.value !== undefined) return err({ kind: "conflicting-output" });
+    if (printValue.value !== undefined && printValue.value !== "file-names") {
+      return err({ kind: "invalid-print", value: printValue.value });
+    }
+    if (target.value !== undefined && targetOsOfTriple(target.value) === null) {
+      return err({ kind: "unsupported-target", triple: target.value });
+    }
     const [first, second] = positionals;
     if (first === undefined) return err({ kind: "no-input" });
     if (second !== undefined) return err({ kind: "multiple-inputs", first, second });
@@ -153,6 +177,9 @@ export const parseArgs = (argv: readonly string[]): Result<Command, ArgsError> =
         target: target.value ?? null,
         emit: emit.value,
         crateType,
+        crateName: crateNameValue.value ?? parse(first).name,
+        outDir: outDirValue.value ?? null,
+        print: printValue.value === undefined ? null : "file-names",
         optLevel: settings.optLevel ?? "0",
         debugInfo: settings.debugInfo ?? "0",
         intl: settings.intl ?? true,
