@@ -1,10 +1,10 @@
 # tsnc intermediate representations
 
-Design for review (D35), revised after the user's review (D47 to D73). Nothing here is implemented, and no IR code is written until the user approves this document. The review's answers are written in as decided and cited by D-number. Where a decision conflicts with another, or leaves a shape choice open, the text says so and points to [Conflicts and questions for the user](#18-conflicts-and-questions-for-the-user) as **(Cn)**. In those places the text describes the decided form, and the conflict section says what it costs.
+Design for review (D35), revised after the user's reviews (D47 to D84). Nothing here is implemented, and no IR code is written until the user approves this document. The review's answers are written in as decided and cited by D-number. Section 19 (the liveness-aware tracing collector, D76) and its open questions follow in the next revision.
 
-Decisions this document implements: D2, D3, D4, D5/D30, D6, D7/D27/D28, D8, D9, D10/D38, D11/D29, D12, D24/D26/D37, D36, D45, D46, D47 to D68, D71 to D73, and full ECMA-262 semantics (D16).
+Decisions this document implements: D2, D3, D4, D5/D30, D6, D7/D28, D8, D9, D10/D38, D11/D29, D12, D24/D26/D37, D36, D45, D46, D47 to D55, D57 to D68, D71 to D84, and full ECMA-262 semantics (D16). D75 replaces D27 and D56: deoptimisation uses no stack maps, no unwinder and no deopt bundles.
 
-LLVM facts are from the LLVM 23.1.0 documentation (LangRef, StackMaps, Statepoints, Coroutines, ExceptionHandling; releases.llvm.org/23.1.0, read 2026-12-14). Facts that come from LLVM source rather than its documentation are marked "source, to prove on llvm-proof".
+LLVM facts are from the LLVM 23.1.0 documentation (LangRef, Coroutines, ExceptionHandling; releases.llvm.org/23.1.0, read 2026-12-14).
 
 ## Contents
 
@@ -25,7 +25,7 @@ LLVM facts are from the LLVM 23.1.0 documentation (LangRef, StackMaps, Statepoin
 15. eval: contracts and the in-process JIT
 16. Future references (D71, D72, D73)
 17. Review decisions by question
-18. Conflicts and questions for the user
+18. Answers to the conflicts (D74 to D84)
 
 ---
 
@@ -52,8 +52,7 @@ LIR   explicit refcounts ── refcount-balance check (D2) ── verify
   ▼
 LLVM IR ── LLVM 23 pipeline, forked CoroSplit emits frame maps (D29)
   ▼
-object file: code, .llvm_stackmaps (deopt, D27), coroutine frame maps (D29),
-             deopt descriptors, shapes, IC data, eval contracts
+object file: code, coroutine frame maps (D29), shapes, IC data, eval contracts
 ```
 
 Rules for every stage:
@@ -124,7 +123,7 @@ type ArgJoin<Ty> = {                                // LIR
 type Param<Ty> = { id: ValueId; ty: Ty };
 ```
 
-SSA is by construction: a `ValueId` is defined exactly once, by a function parameter, a phi or block parameter, or an instruction result. Each `Inst` carries its result id (or none) inside its own record. A HIR phi's `incoming` list must match the block's predecessor edges one to one (rule H3); with block arguments that mismatch cannot be written down, which is why LIR, where the balance rule reads joins, uses them (D48, C1).
+SSA is by construction: a `ValueId` is defined exactly once, by a function parameter, a phi or block parameter, or an instruction result. Each `Inst` carries its result id (or none) inside its own record. A HIR phi's `incoming` list must match the block's predecessor edges one to one (rule H3); with block arguments that mismatch cannot be written down, which is why LIR, where the balance rule reads joins, uses them (D48, D74).
 
 Shared code over the skeleton (dominators, reverse post-order, predecessor lists, loop nests) is written once, generic in `J`. Lowering HIR to LIR turns each phi into a block parameter and each incoming entry into the matching edge argument; nothing else about control flow changes.
 
@@ -655,7 +654,6 @@ type LFunc = {
   sig: LSig;
   kind: LFuncKind;
   graph: Graph<ArgJoin<LType>, LInst, LTerm, BlockKind>;
-  frameStates: LFrameState[];
   span: Span;
 };
 
@@ -663,7 +661,7 @@ type LFuncKind =
   | { k: "plain" }
   | { k: "jsEntry"; generic: boolean }           // section 9.3: the two entries of a JS function
   | { k: "coroutine"; promise: LayoutId }        // section 12: switch-resumed LLVM coroutine
-  | { k: "deoptEntry"; of: FuncId }              // generic twin's resume entry (section 11)
+  | { k: "resumeEntry"; of: FuncId; resume: ResumeId }  // generic twin entered at one resume point (D75, section 11)
   | { k: "cxxExport"; of: FuncId };              // D24/D26 thunk (section 14.3)
 
 type BlockKind =
@@ -774,7 +772,6 @@ type LTerm =
   | { t: "resume"; e: ValueId }                                         // cleanup blocks: continue unwinding
   | { t: "catchRet"; edge: Edge }                                       // leave a catch block to normal code
   | { t: "suspend"; final: boolean; resume: BlockId; destroy: BlockId } // coroutines (section 12)
-  | { t: "deopt"; state: Brand<number, "LFrameStateId"> }               // section 11
   | { t: "trap"; reason: "unreachable" | "internal" };
 ```
 
@@ -783,34 +780,21 @@ Rules:
 - Every call that may throw or run JS is an `invoke` terminator. `unwind: null` means the exception leaves the function. The normal successor receives the result as `result`, which is defined at the start of `normal` (like LLVM's invoke).
 - `unwind` names a `cleanup` or `catch` block. A cleanup block takes one param of type `exn`, releases what the unwinding path owns, and ends in `resume` with that `exn`, or jumps to another cleanup or catch block on the same unwind path. A catch block takes one `exn` param, calls `exnValue` to own the thrown JS value, and leaves with `catchRet` to normal code.
 - `throw` and calls that throw consume their owned arguments on both the normal and the exceptional exit, so an unwind edge carries exactly the owned set from before the call minus the consumed arguments.
-- Guards are not instructions: a guard is a `branch` whose cold side is a block that ends in `deopt`.
+- Guards are not instructions: a guard is a `branch` whose cold side is the deopt sequence lowered from HIR's `deopt` (section 9.7): ordinary calls to resume entries, then `return` or unwind. LIR has no deopt terminator and no frame states.
 
 These rules are what let one LIR map to both Itanium landing pads and Windows funclets (section 13.3): cleanups and catches are separate blocks with single entries, a catch is left only through `catchRet`, and a cleanup only through `resume` or an unwind-edge jump.
 
 ### 5.5 Functions, closures, environments and coroutines in LIR
 
-- A JS function becomes up to four LIR functions: the direct entry, the generic entry, the generic twin's deopt entry, and (for generators and async functions) the coroutine body. Section 9.3 gives the conventions.
+- A JS function becomes several LIR functions: the direct entry, the generic entry, one resume entry per resume point that some deopt site uses, and (for generators and async functions) the coroutine body. Section 9.3 gives the conventions.
 - A closure is a cell of kind `function` with layout `{ header, code: raw, env: [captures...] }`; its shape says how many captures it has and whether each is a value or a box.
 - A box is a cell of kind `box` with one `value` field. An environment record is a cell of kind `env` with `n` value fields and an optional parent `ref`.
 - Strings (D12) are cells of kind `stringFlat8` (Latin-1), `stringFlat16` (UTF-16) or `stringRope` (left, right, length, depth). Code that reads characters calls the runtime's flatten first; `stringConcat` lowers to `rt_concat`, which decides between copying and making a rope. The IR sees only the three kinds and their length field.
 - A coroutine function has kind `coroutine`; its frame is never visible in LIR. Values live across `suspend` are ordinary SSA values; LLVM places them in the frame and the LLVM fork emits the frame map (section 12).
 
-### 5.6 Frame states in LIR
+### 5.6 Deoptimisation in LIR
 
-```ts
-type LFrameState = {
-  frames: LFrame[];                                  // outermost first; length 1 unless inlined
-  virtualObjects: { layout: LayoutId; shape: ShapeId; fields: LSlot[] }[];
-};
-type LFrame = { func: FuncId; resume: ResumeId; slots: LSlot[] };
-type LSlot =
-  | { k: "value"; v: ValueId; enc: "value" | "int32" | "f64" | "bool"; own: "owned" | "borrowed" }
-  | { k: "virtual"; obj: number }
-  | { k: "const"; raw: bigint }                      // an immediate value
-  | { k: "callResult" };                             // as in HIR
-```
-
-`enc` says how the deoptimiser boxes the slot (an unboxed int32 in a register becomes `boxInt32`). `own` says whether the deoptimisation takes over a reference (owned) or must retain it (borrowed); section 10 gives the rule that fixes which.
+LIR has no frame states. HIR's `deopt` terminator is lowered to plain LIR code (section 9.7), which the verifier, Perceus and the balance rule treat like any other code.
 
 ### 5.7 Invariants and verifier rules (LIR)
 
@@ -825,10 +809,10 @@ type LSlot =
 | L6 | A value of type `stack` is never stored (`storeField`, `storeSlot`, `initField`, `storeRaw`), returned, passed to an owned parameter, passed to `jsGeneric` or `external` callees, captured, or live across `suspend`. |
 | L7 | Block kinds: `cleanup` and `catch` blocks are reached only by unwind edges (from `invoke.unwind`, `throw.unwind`) or by jumps from other cleanup blocks; their first param is `exn`; cleanup ends in `resume` or a jump to a cleanup/catch; catch leaves only by `catchRet`; normal blocks never contain `exnValue`. |
 | L8 | A cleanup or catch block, and everything reachable from it before `resume`/`catchRet`, contains no `suspend` and no `tailCall`. |
-| L9 | `suspend` appears only in `coroutine` functions; `deopt` terminators appear only in functions compiled from HIRₛ and not in `deoptEntry`, `cxxExport` or coroutine cleanup paths. |
+| L9 | `suspend` appears only in `coroutine` functions. |
 | L10 | `tailCall`'s callee convention equals the caller's signature shape (section 13.4), all its RC arguments are owned, and the caller owns nothing else at that point. |
 | L11 | `loadRaw`, `storeRaw`, `raw`-typed arithmetic and `intrinsic` appear only in functions compiled from intrinsic-using modules. |
-| L12 | Every frame state slot refers to a value available at the `deopt`; virtual objects are acyclic in their `fields` references or refer to each other only through indices less than their own (materialisation order is defined). |
+| L12 | (D75) A `resumeEntry` function is called only from cold blocks lowered from HIR `deopt`; its params are the live values of its resume point in HIR₀, in `live` order, all owned. |
 | L13 | Refcount balance (section 10.4) holds. This rule runs only after Perceus; LIR-pre is checked with L1 to L12. |
 
 ### 5.8 Text form (LIR)
@@ -846,10 +830,12 @@ b1():
   %4 = icmp slt %2, %3
   branch %4, b2(), b4()
 ...
-b3():                                              ; cold
-  deopt lfs0
+b3():                                              ; cold: lowered from HIR deopt
+  %9 = retain %0
+  invoke @_ZN3app3fibEd.resume.r0(%9) normal b5 unwind none
+b5(%10: value):
+  return %10
 }
-lfs0 = [ fib#2@r0 { %0 value borrowed } ]
 ```
 
 ---
@@ -905,7 +891,7 @@ type IcSite = {
 // state: uninitialised | monomorphic | polymorphic | megamorphic
 ```
 
-The LIR for a get with an IC: load the object's shape; compare with `entries[0].shape` (then the others up to `count`); on a hit, load the slot (inline or out-of-line by `kind`) or call the accessor; on a miss, invoke the runtime `icGetMiss(site, obj)`, which updates the record and returns the value. IC entries are not future references (D71): an entry can only be used for an object that already has that shape, which keeps the shape alive by itself. So entries must not keep shapes or holders alive; how they are made weak (and the same for shape transition tables and the eval cache, D60) is C6.
+The LIR for a get with an IC: load the object's shape; compare with `entries[0].shape` (then the others up to `count`); on a hit, load the slot (inline or out-of-line by `kind`) or call the accessor; on a miss, invoke the runtime `icGetMiss(site, obj)`, which updates the record and returns the value. IC entries are not future references (D71): an entry can only be used for an object that already has that shape, which keeps the shape alive by itself. So IC entries and shape transition tables hold weak references, cleared when the shape dies (D79). Each shape keeps a list of back-pointers to the IC entries and transition slots that name it, and freeing the shape clears them.
 
 The IC is the fallback for sites that speculation does not cover; a site that speculation covers has a guard and a constant slot offset instead, and no IC record.
 
@@ -991,7 +977,7 @@ Every exit from the protected region jumps to the `finally` entry with its tag a
 
 ### 7.5 TypeScript-only constructs (D57)
 
-tsnc lowers these itself, to the same JS semantics tsc's emit has, with hints kept on every node. "Exactly as tsc" is relative to the project's tsconfig (D69): the options that change tsc's emit change ours the same way (C9).
+tsnc lowers these itself, to the same JS semantics tsc's emit has, with hints kept on every node. "Exactly as tsc" is relative to the project's tsconfig (D69): the options that change tsc's emit change ours the same way (D83).
 
 | Construct | HIR, matching tsc's emit |
 |---|---|
@@ -1060,7 +1046,7 @@ Each JS function `f` becomes:
 |---|---|---|
 | `f.direct` | `(closure: ref borrowed, this: value, p₀ … pₙ₋₁: value or unboxed per speculation) → value` | `callKnown` with a matching argument count |
 | `f.generic` | `(closure: ref borrowed, this: value, newTarget: value, argc: i32, a₀ a₁ a₂ a₃: value, rest: value) → value` | every call through a closure; adapts to `f.direct` (fills missing params with undefined, builds `arguments`/rest from the extra args) |
-| `f.deopt` | `(state: raw) → value` | the deoptimiser only (section 11) |
+| `f.resume.K` | `(live₀ … liveₙ₋₁: owned) → value`, one per resume point K used by a deopt site | deopt sequences only (section 9.7) |
 | `f.coro` | coroutine body (generators, async) | the generator/async runtime |
 
 The closure's `code` field points at `f.generic`. Parameter conventions in `f.direct` come from borrow inference (section 10.2); `f.generic`'s conventions are fixed: `this` and `a₀..a₃` borrowed; `rest` is owned and is `undefined` when `argc ≤ 4`, otherwise an internal array cell holding arguments 4 and up. JS-level tail calls go through `tailCall` to `f.generic`, all owned (section 13.4).
@@ -1088,6 +1074,17 @@ The closure's `code` field points at `f.generic`. Parameter conventions in `f.di
 ### 9.6 Generators and async functions
 
 A generator `g` lowers to `g.coro`, an LLVM switch-resumed coroutine (D11). The generator object is a `generator` cell holding the coroutine handle and a promise area (section 12.1). A HIR `yield v next ret thr` becomes: store `v` and the state into the promise area, `suspend { resume: r, destroy: d }`; block `r` reads the resume mode (`next`, `return`, `throw`) and the resume value from the promise area and `switchInt`s to the lowered `next`/`ret`/`thr` blocks; block `d` is the destroy path (section 12.3). `await` is the same with two modes. The generator runtime (`%GeneratorPrototype%.next` and friends) writes the promise area and calls `coroResume`.
+
+### 9.7 Deoptimisation (D75)
+
+A HIR `deopt s` becomes a cold block of ordinary LIR. For the frames of `s`, innermost first:
+
+1. Convert each slot to the type of the resume point's live value: `boxInt32`, `boxF64` or `boxBool` for unboxed values; `alloc` plus `initField` for virtual objects, in order; constants as `valueConst` or `staticCell`.
+2. `invoke F.resume.K(slots…)` for that frame's function F and resume point K. For an outer frame, the `callResult` slot is the inner call's result.
+3. If the inner call throws and the outer frame's call was inside a `try` in HIR₀, the unwind edge calls the outer frame's resume entry at that handler's resume point, with the exception as its `caught` value. Otherwise the exception leaves the function.
+4. `return` the outermost result.
+
+Perceus treats these like any other calls (all params owned), so borrowed slots get a `retain` and the balance rule covers deoptimisation with no special case. LLVM sees normal calls, so it may inline anything (D75 replaces D56).
 
 ---
 
@@ -1139,7 +1136,6 @@ Transfer, per instruction:
 | `invoke`/`throw` unwind edge | `Own` before the terminator minus its consumed args | |
 | `return v` | remove `v` (owned result) | `Own` ≠ ∅ after removing `v` |
 | `tailCall` | remove all args | `Own` ≠ ∅ afterwards |
-| `deopt s` | remove every slot of `s` marked `owned` | `Own` ≠ ∅ afterwards, or a `borrowed` slot is not a valid borrow |
 | `suspend` | none (the frame keeps the values) | |
 | `trap` | none | never (the process aborts; aborts are not exits for the census) |
 
@@ -1147,13 +1143,19 @@ A **valid borrow** at point p is: a borrowed parameter (valid everywhere); a `st
 
 At a join, every predecessor edge must yield the same multiset `Own` (after mapping edge args to block params). A block's `Own` from its first visited predecessor is the reference; any other predecessor (including loop back edges) that differs is a violation reported with both multisets.
 
-The rule implies: every owned value is consumed exactly once on every path, nothing is consumed twice or after it is gone, and every exit (return, throw out of the function, tail call, deopt) leaves the function owning nothing. Exceptions are covered because every unwind edge is explicit in LIR.
+The rule implies: every owned value is consumed exactly once on every path, nothing is consumed twice or after it is gone, and every exit (return, throw out of the function, tail call) leaves the function owning nothing. Exceptions are covered because every unwind edge is explicit in LIR.
 
 ---
 
 ## 11. Speculation and deoptimisation end to end
 
-Decided: stack maps (D27), resume points after effects with self-describing frames (D53), the compiled generic twin (D54), static invalidation sets with no run-time policy (D55), and a deopt bundle on every call to a speculated function (D56). D55 says deopt overhead exists only in code size; section 18 (C2) shows where the stack-map path and D56 add run-time work, and what the alternatives cost.
+Decided:
+- resume points after effects (D53);
+- the compiled generic twin (D54);
+- static invalidation sets with no run-time policy (D55);
+- a cold deopt block that calls the twin's resume entry directly with the live values (D75).
+
+There are no stack maps, no unwinder and no deopt bundles; D75 replaces D27 and D56. A deopt costs code size only, plus the work of the generic code that runs after it.
 
 ### 11.1 Representation through the pipeline
 
@@ -1161,41 +1163,21 @@ Decided: stack maps (D27), resume points after effects with self-describing fram
 |---|---|
 | HIR₀ | resume points (section 4.6); hints |
 | HIRₛ | guards and `deopt` with `FrameStateId`; frame states with `outer` chains and virtual objects; `assumes` lists and `guardAssumption` (D55) |
-| LIR | cold `branch` to blocks ending in `deopt`; `LFrameState` with encodings and ownership; every `invoke` of a speculated function's entry carries the caller's frame state for the resume point right after the call (D56) |
-| LLVM IR | a cold block with `call @llvm.experimental.deoptimize(...) [ "deopt"(...) ]` followed by `ret`; every call to a speculated function carries a `"deopt"` bundle with the caller's state, so LLVM may inline anything and composes the states (LangRef, D56) |
-| object file | a `.llvm_stackmaps` record per call with a deopt bundle (statepoint-style record, the deopt operands as locations); a deopt descriptor table (`tsnc_deopt`) |
+| LIR | cold blocks of ordinary code: boxing, materialisation, calls to resume entries, `return` (section 9.7) |
+| LLVM IR | ordinary cold blocks with `!prof` weights and `cold` call sites; LLVM may inline anything, since a deopt in inlined code just produces the inlined call's result |
+| object file | nothing extra: no stack-map section, no deopt descriptor table |
 
-### 11.2 The deopt bundle encoding (D53)
+### 11.2 Frames (D53)
 
-The bundle is a flat list of LLVM values, self-describing per frame so that composition by our inliner or LLVM's is plain concatenation, as LangRef requires of frontends: LLVM's inliner prepends the call site's bundle to every bundle in the inlined body, which yields frames outermost first.
-
-```
-"deopt"( i64 desc₀, <slots of frame 0>..., i64 desc₁, <slots of frame 1>..., ... )
-```
-
-`descᵢ` is a constant index into the module's deopt descriptor table:
-
-```ts
-type DeoptDescriptor = {
-  func: FuncId;                       // generic twin to resume
-  resume: ResumeId;
-  deoptEntry: Symbol_;                // f.deopt
-  slots: ({ enc: "value" | "int32" | "f64" | "bool"; own: "owned" | "borrowed" } | { enc: "virtual" | "const" | "callResult" })[];
-  virtualObjects: { shape: Symbol_; layout: LayoutId; fieldCount: number }[];
-};
-```
-
-`virtual` slots are followed in the bundle by the virtual object's field slots, depth-first. A `callResult` slot has no bundle operand: the deoptimiser fills it with the inner frame's result. A call site's bundle (D56) describes the caller's frame at the resume point after that call, so its own `callResult` slot is exactly where an inlined callee's result goes. Constants appear as stack-map `Constant`/`ConstIndex` locations, so they cost nothing at run time.
-
-The generic twin also calls speculated functions, so its calls carry bundles too; their descriptors name the twin's own resume entries.
+A frame state's frames, outermost first, are its `outer` chain. They are self-describing in HIR: each frame names its function and resume point. Lowering turns them into a chain of resume-entry calls, innermost first. When LLVM inlines a function that contains a deopt block, nothing needs composing: that block's calls produce the inlined call's result, which is exactly the generic continuation the caller expects.
 
 ### 11.3 What happens at a deoptimisation
 
-1. The speculated function `f` reaches a cold block and calls `@llvm.experimental.deoptimize`, which LLVM lowers to a call to `__llvm_deoptimize` (LangRef) with a stack map record for that call site. That the deopt bundle of a plain call or `llvm.experimental.deoptimize` call is lowered to a statepoint-format stack map record without `gc.statepoint` is from LLVM source (`SelectionDAGBuilder::LowerCallSiteWithDeoptBundle`), not from the docs; to prove on llvm-proof.
-2. `__llvm_deoptimize` is a runtime function (TS, intrinsics). It finds its caller's frame with the platform unwinder (libunwind's cursor on Itanium targets, `RtlVirtualUnwind` on Windows; one abstraction with one implementation per platform), takes the return address, and looks up the stack map record by return address in a table built from every loaded image's stack map section (D62 for ELF).
-3. It reads the record's locations (`Indirect [reg+off]` for spilled values, `Register` for callee-saved registers from the unwind cursor, constants inline), decodes the frames with the descriptors, boxes slots by `enc`, retains `borrowed` slots, and materialises virtual objects in order.
-4. It calls the innermost frame's `f.deopt(state)`; the generic twin continues from the resume point. When it returns, the next outer frame's deopt entry runs with that return value in its `callResult` slot. The outermost result is the value `__llvm_deoptimize` returns, which `f` returns to its caller in tail position (LangRef's rule that `llvm.experimental.deoptimize` is followed by `ret`).
-5. Nothing is counted, flagged or recompiled (D55). A site that deopts again simply takes the same path again; which sites exist is fixed at compile time.
+1. A guard fails, and control enters its cold block.
+2. The block builds each frame's live values and calls `F.resume.K` for the innermost frame. This is a normal call, and the twin runs the rest of that function generically.
+3. Each outer frame's resume entry is called with the inner result as its `callResult`. Exceptions follow section 9.7 step 3.
+4. The speculated function returns the outermost result to its caller.
+5. Nothing is counted, flagged or recompiled (D55). A site that deopts again takes the same path again.
 
 ### 11.4 Invalidation: static invalidation sets (D55)
 
@@ -1217,7 +1199,7 @@ type StaticObject = { k: "builtin"; name: StringId } | { k: "image"; sym: Symbol
 
 ### 11.5 The generic twin
 
-HIR₀ of every function that has at least one deopt site is compiled a second time without speculation, as `f.deopt` (D54). Its entry block reads the `state` buffer and `switchInt`s on the resume id to a block per resume point, whose params are that point's `live` values. Code after the resume points is shared with the ordinary generic path, so the twin is one function with extra entries, not one copy per resume point. A function without deopt sites has no twin.
+HIR₀ of every function that has at least one deopt site is compiled again without speculation (D54). There is one LIR function per resume point K that a deopt site uses, `f.resume.K`. Its params are K's live values, and its body is the HIR₀ code reachable from K. Code shared between resume points is duplicated across entries; whether entries should share one function is an open question. A function without deopt sites has no twin.
 
 ---
 
@@ -1255,7 +1237,7 @@ Every spilled value whose type is a pointer in a listed address space (`ptr addr
 
 **What CoroFrame must record.** After frame layout (including slot overlap from alloca lifetime analysis), for each suspend index `k` the set of frame offsets that hold a tracked value live across suspend `k`. Allocas moved into the frame are recorded only if their allocated type is a tracked pointer or an aggregate of them; tsnc keeps no RC values in allocas across suspends (L6 and Perceus put them in SSA), so this case does not arise for us but is specified for other users.
 
-**Section and encoding.** Section `llvm_coroframemaps` (ELF, a C identifier so that `__start_`/`__stop_` exist, D62; the same option renames `.llvm_stackmaps`), `__LLVM,__coroframemap` (Mach-O), `.llvm_coroframemaps` (COFF); same per-object-format placement as `.llvm_stackmaps`. A local symbol `__LLVM_CoroFrameMaps` marks the start, as `__LLVM_StackMaps` does for stack maps (source, to prove on llvm-proof). Little-endian on little-endian targets, natural alignment, version 1:
+**Section and encoding.** Section `llvm_coroframemaps` on ELF: a C identifier, so the linker defines `__start_`/`__stop_` symbols (D62). `__LLVM,__coroframemap` on Mach-O, `.llvm_coroframemaps` on COFF. Little-endian on little-endian targets, natural alignment, version 1:
 
 ```
 Header {
@@ -1288,7 +1270,13 @@ CoroRecord[NumCoroutines] {
 }
 ```
 
-The final suspend's index is included with the slots live there (normally none). The record is keyed by the resume function because the switch ABI stores it at offset 0 of every frame and a completed coroutine stores null there (LLVM Coroutines doc). JIT users (ORC, D45) get the section through a JITLink plugin, the same way stack maps are collected.
+The final suspend's index is included with the slots live there (normally none). The record is keyed by the resume function because the switch ABI stores it at offset 0 of every frame and a completed coroutine stores null there (LLVM Coroutines doc). JIT users (ORC, D45) get the section through a JITLink plugin.
+
+**What the fork needs, now that stack maps are gone (D75).** The fork no longer touches stack maps, statepoints or deopt. It needs exactly:
+1. CoroSplit (switch ABI) records the frame map above, opted in by `"coro-frame-map"`;
+2. the frame-map section is emitted under the per-format names above, with the C-identifier name on ELF (D62 now applies only to this section).
+
+Nothing else in it is ours. Whether the tracing collector (D76) adds anything is checked with its design.
 
 **Tests for the patch:** `llvm/test/Transforms/Coroutines/` IR tests checking the recorded offsets after CoroSplit (FileCheck on a debug dump), a CodeGen test checking the emitted section on x86-64 ELF, Mach-O arm64 and COFF, and tests for slot overlap where one offset holds a tracked value at one suspend and an untracked value at another.
 
@@ -1315,8 +1303,7 @@ The final suspend's index is included with the slots live there (normally none).
 | `retain`/`release` | inline fast path (`static` bit test, add/sub on the rcword), cold call to `rt_free`/`rt_orcBuffer`; `release` of acyclic shapes skips ORC buffering |
 | fields | `getelementptr` + `load`/`store` with TBAA tags per layout field |
 | IC reads | plain loads from a private global per site (`IcData`); the data changes at run time, so no `!invariant.load` |
-| guards | `br` with `!prof` branch weights to a cold block (also `cold` on the deopt call) |
-| `deopt` | `@llvm.experimental.deoptimize` with a `"deopt"` operand bundle, then `ret` |
+| guards | `br` with `!prof` branch weights to a cold block; the deopt block's resume-entry calls are marked `cold` (D75) |
 | `invoke` | `invoke` with a landing pad (Itanium) or a `catchswitch`/`cleanuppad` (funclets) |
 | JS calls through closures | indirect `call`/`invoke` of `f.generic` with a fixed signature |
 | `tailCall` | `musttail call` with `tailcc` on all JS entries (D61) |
@@ -1337,7 +1324,7 @@ Targets and their EH lowering:
 | x86_64-w64-windows-gnu (D65) | landing pads, unwinding over SEH | `__gxx_personality_seh0` | Itanium |
 | x86_64-pc-windows-msvc (D65) | funclets | `__CxxFrameHandler3` | MSVC |
 
-D38's "Itanium C++ exception ABI" holds on every target except windows-msvc, where the C++ ABI is MSVC's; D65 requires that target (C9 lists this).
+D38's "Itanium C++ exception ABI" holds on every target except windows-msvc, where the C++ ABI is MSVC's; D83 reads D38 as "the target's C++ ABI".
 
 **Landing-pad targets.** A JS throw is a C++ throw of `tsm::Exception` (holding the owned JS value) by the runtime function `rt_throw`. A LIR cleanup block becomes a `landingpad { ptr, i32 } cleanup` ending in `resume`. A catch block becomes a `landingpad` with two clauses, `catch ptr @_ZTIN3tsm9ExceptionE` and `catch ptr null` (catch-all, D64), then `__cxa_begin_catch`:
 - selector = `tsm::Exception`: `exnValue` loads the JS value from it;
@@ -1346,24 +1333,26 @@ D38's "Itanium C++ exception ABI" holds on every target except windows-msvc, whe
 
 **windows-msvc.** A cleanup block becomes a `cleanuppad` funclet ending in `cleanupret`; a catch block becomes a `catchswitch` with two `catchpad`s, one for the MSVC type descriptor of `tsm::Exception` and one catch-all, both left with `catchret`; every call inside a funclet carries the `"funclet"` operand bundle (LangRef). L7 and L8 are what make this mapping always possible.
 
-**Foreign C++ exceptions (D64).** A JS `catch` receives an Error-like object whose `name` is the C++ type (demangled) and whose `message` is `what()` when the exception derives from `std::exception`, otherwise the empty string. The object holds a `std::exception_ptr` to the original. Throwing that object again (`throw e`, or a rethrow by a `finally`) rethrows the original C++ exception unchanged with `std::rethrow_exception`, so C++ code above sees its own type. This needs C++ in the runtime (`std::current_exception`, `std::exception`'s `what()`, demangling); it lives in libtsm's C++ part beside `tsm::Exception` (C9). The wrapper is a cell like any other, counted in the census, and dropping it releases the `exception_ptr`.
+**Foreign C++ exceptions (D64).** A JS `catch` receives an Error-like object whose `name` is the C++ type (demangled) and whose `message` is `what()` when the exception derives from `std::exception`, otherwise the empty string. The object holds a `std::exception_ptr` to the original. Throwing that object again (`throw e`, or a rethrow by a `finally`) rethrows the original C++ exception unchanged with `std::rethrow_exception`, so C++ code above sees its own type. This needs C++ in the runtime (`std::current_exception`, `std::exception`'s `what()`, demangling); it lives in libtsm's C++ part beside `tsm::Exception` (D83). The wrapper is a cell like any other, counted in the census, and dropping it releases the `exception_ptr`.
 
-**Deopt inside handlers**: L9 forbids `deopt` in cleanup paths; a catch body that is speculated is normal code after `catchRet`, so `deopt` there is ordinary.
+**Deopt inside handlers**: cleanup paths are generated code and are never speculated. A speculated catch body is normal code after `catchRet`, so its deopt blocks are ordinary calls.
 
 ### 13.4 Tail calls
 
 ECMA-262 proper tail calls (strict mode) need unbounded tail recursion. All JS entries use the `tailcc` calling convention and every generic entry has the same LLVM signature, so `musttail` is always legal between them (LangRef: `musttail` needs matching prototypes). Rule L10 makes the caller own nothing at the call, and borrow inference (10.2 c) makes the arguments owned, so no release runs after the call.
 
-### 13.5 Stack maps and sections at run time
+### 13.5 Sections at run time
 
-| Image kind | How the runtime finds `.llvm_stackmaps`, `.llvm_coroframemaps`, `tsnc_deopt` |
+The runtime reads two kinds of tsnc data from each loaded image: coroutine frame maps (`llvm_coroframemaps`, emitted by the LLVM fork) and eval contracts (`tsnc_evalcontracts`, an ordinary global array that tsnc emits in a section with that name, so no fork is involved).
+
+| Image kind | How the runtime finds them |
 |---|---|
 | Mach-O | `getsectiondata` per loaded image |
 | PE/COFF | walk the mapped section table of each loaded module |
-| ELF | the LLVM fork emits the sections under C-identifier names (`llvm_stackmaps`, `llvm_coroframemaps`) so the linker defines `__start_`/`__stop_` symbols (D62) |
-| ORC JIT (D45) | a JITLink `ObjectLinkingLayer::Plugin` hands over the sections when an object is linked and removes them when its resource tracker is removed |
+| ELF | `__start_`/`__stop_` symbols of the C-identifier section names (D62) |
+| ORC JIT (D45) | a JITLink `ObjectLinkingLayer::Plugin` hands over the sections when an object is linked, and removes them when its resource tracker is removed |
 
-Each linked image may hold several concatenated blobs (one per object file); each blob's length follows from its header counts.
+Each linked image may hold several concatenated frame-map blobs (one per object file); each blob's length follows from its header counts.
 
 ### 13.6 Symbols
 
@@ -1417,7 +1406,7 @@ Each exported function `f` gets a `cxxExport` LIR function with the C++ signatur
 
 The thunk calls `f.direct` with the converted values. No guard checks the arguments (D26): their types are exact by construction, so the guards that `f.direct` would have on its parameters are removed as proven facts. Inside `f`, JS semantics and guards are unchanged. A `tsm::Exception` thrown inside `f` leaves the thunk as a C++ exception (D38).
 
-**Results (D66).** The result is converted to the hinted C++ type with no run-time check. The compiler must prove, on `f` specialised to the thunk's exact parameter types, that every value `f` can return has the hinted type; if it cannot, the export is a compile error naming the return that could not be proven. The proof is HIR type inference (D28) on the specialised body, whose types are facts. Which exports this rejects is C4.
+**Results (D66).** The result is converted to the hinted C++ type with no run-time check. The compiler must prove, on `f` specialised to the thunk's exact parameter types, that every value `f` can return has the hinted type; if it cannot, the export is a compile error naming the return that could not be proven. The proof is HIR type inference (D28) on the specialised body, whose types are facts. The diagnostic points at the return it could not prove and suggests a narrowing (`typeof r === "number"`) that the proof will then see (D77). A hint of `any` is satisfied by every result, so an `any` result is never an error; it crosses as `napi_value` (D77).
 
 ---
 
@@ -1427,7 +1416,7 @@ The thunk calls `f.direct` with the converted values. No guard checks the argume
 
 A potential direct-eval site is a call expression whose callee is the identifier `eval` (not a member expression, not parenthesised into a comma) and which does not resolve to a binding that is certainly not the global `eval` (a local `let eval`, a parameter named `eval` in strict code, and so on). Each site becomes `maybeDirectEval { callee, args, contract }`. At run time, if `callee` is the realm's `%eval%` and the first argument is a string, it is a direct eval against the contract; otherwise it is an ordinary call (ECMA-262 PerformEval's rules).
 
-Indirect eval, `new Function` and the other dynamic function constructors (`%GeneratorFunction%`, `%AsyncFunction%`, `%AsyncGeneratorFunction%`) compile against the global scope only. Their sites are every call whose callee may be one of those built-ins (by points-to: `globalThis.eval`, `(0, eval)`, `f.constructor`, `Reflect.construct(Function, ...)`). For D71 they are eval sites with a global-only contract (section 16). Whether D59's ahead-of-time compilation applies to them too is C5.
+Indirect eval, `new Function` and the other dynamic function constructors (`%GeneratorFunction%`, `%AsyncFunction%`, `%AsyncGeneratorFunction%`) compile against the global scope only. Their sites are every call whose callee may be one of those built-ins (by points-to: `globalThis.eval`, `(0, eval)`, `f.constructor`, `Reflect.construct(Function, ...)`). For D71 they are eval sites with a global-only contract (section 16). Eval narrowing and ahead-of-time compilation apply to them exactly as to direct eval (D78).
 
 ### 15.2 The contract (D46)
 
@@ -1491,19 +1480,19 @@ Bindings not named by any contract are unaffected, and so is every function that
 ### 15.5 The JIT (D45)
 
 1. `rt_maybeDirectEval` (or `rt_indirectEval`, `rt_newFunction`) parses the source with the TS 6.0.3 parser compiled into libtsm, builds HIR₀ against the contract (or the global scope), and runs the same pipeline as AOT, including the generic twin, Perceus and the balance check.
-2. The LLVM module goes to an ORC `LLJIT` with JITLink, inside libtsm. Exception tables are registered with the EH-frame registration plugin on Itanium targets (Windows unwind registration: to prove on llvm-proof), stack maps, frame maps, deopt descriptors and contracts with tsnc's own JITLink plugin (section 13.5).
+2. The LLVM module goes to an ORC `LLJIT` with JITLink, inside libtsm. Exception tables are registered with the EH-frame registration plugin on Itanium targets (Windows unwind registration: to prove on llvm-proof), frame maps and contracts with tsnc's own JITLink plugin (section 13.5).
 3. The result is a `code` cell that owns the JIT resources; every closure created by the eval code holds a reference to it. When its count reaches zero, the runtime removes its ORC resource tracker, which frees the code and unregisters its sections. Code cells count in the census (D4).
 
-Linking (D60): one ORC resource tracker per eval compilation; a cache keyed by (source, contract) whose entries do not keep their code alive (C6); the JIT'd code references libtsm's runtime symbols only and reaches program state only through the contract's frame array. Eval code has no TS types, so its speculation uses D28's inference only.
+Linking (D60): one ORC resource tracker per eval compilation; a cache keyed by (source, contract), where an entry lives as long as the eval'd string or the function containing the site, whichever lives longer (D79); the JIT'd code references libtsm's runtime symbols only and reaches program state only through the contract's frame array. Eval code has no TS types, so its speculation uses D28's inference only.
 
 ### 15.6 Ahead-of-time eval (D59)
 
-An eval is compiled ahead of time whenever the compiler can work out what its argument parses to. The mechanism, a shape choice listed as C5:
+An eval is compiled ahead of time whenever the compiler can work out what its argument parses to (D59). This covers direct eval, indirect eval and `new Function` (D78). Narrowing uses an SMT solver with string theory (D78), always under a deterministic resource budget, never a wall-clock timeout (D82). 
 
-- Type inference carries an abstract string for each string value: a regular language over UTF-16 code units, built from literals, concatenation, `String(x)` of values with known kinds, and refinements from guards (`/^[a-z0-9]+$/.test(s)`, `typeof`, comparisons).
-- For an eval argument with language `L`, the compiler runs the ECMAScript lexer automaton over `L`. If every string in `L` lexes to the same token sequence, and the only tokens that vary are string, numeric, template or BigInt literal tokens, the parse is determined: the eval's code is one AST whose varying literals become HIR values computed from the argument at run time (for `eval('"' + mystr + '"')` with `mystr` alphanumeric, the result is `mystr` itself).
-- If the parse is determined, the eval is compiled ahead of time against its narrowed contract, behind the run-time check that the callee is the real `%eval%` (D59). Otherwise the JIT compiles it at run time.
-- The narrowed contract (D72) is computed even when the parse is not determined: a binding `n` in scope is in it exactly when some string in `L` lexes to a token sequence with `n` as an identifier reference token, which is an intersection of regular languages and is decidable. Globals not known at compile time are covered the same way: if `L` can produce identifier tokens outside the names in scope, the contract includes "any global". If `L` is every string, the contract is every name in scope plus any global.
+- The string facts that type inference has about the argument become SMT constraints: literals, concatenations, `String(x)` of values whose kinds are known, and refinements from guards (`/^[a-z0-9]+$/.test(s)`, `typeof`, comparisons).
+- **Determined parse.** The compiler takes one model `s₀`, lexes and parses it, and builds a template from the result: the token sequence with each string, numeric, template or BigInt literal token turned into a hole. It then asks whether some argument value fails to match the template's regular expression. `unsat` means the parse is determined. The eval is then one AST whose holes become HIR values computed from the argument at run time, compiled ahead of time behind the check that the callee is the real `%eval%`. For `eval('"' + mystr + '"')` with `mystr` alphanumeric, the result is `mystr` itself.
+- **Narrowed contract (D72).** For each binding `n` in scope, the compiler asks whether some argument value contains `n` as an identifier token. It asks once more whether some value contains an identifier outside the names in scope; a yes there puts "any global" in the contract. `sat` and `unknown` both put the name in the contract (D82).
+- **Unknown.** Whenever the solver answers `unknown`, the eval is JIT-compiled at run time and the answer is read as "may be needed" (D82).
 
 ### 15.7 Size and start-up cost of carrying the compiler and LLVM
 
@@ -1556,25 +1545,25 @@ For each program point p, the future-read set FR(p) is the set of heap locations
 | ops with effect J | what their possible callees read |
 | enumeration, reflection, `JSON.stringify`, `Object.assign`, spread, Proxy, computed keys | `propAny` of the objects reached |
 | eval sites (D72, D73) | everything in the site's contract; an unbounded site reads every name in scope plus `globalAny` |
-| native code (D9 addons, D24 hosts) | per C7 |
+| native code (D9 addons, D24 hosts) | everything reachable from its arguments plus `globalAny`, narrowed by analysing the addon's bitcode for `napi_*` calls with constant names (D80); binary-only addons stay unnarrowed |
 | frame states | their slots (a deopt path reads them) |
 
 Continuations count: the caller's code after a return, pending jobs (promise reactions, timers, libuv callbacks), suspended generators and async functions, FinalizationRegistry callbacks, and exported entry points for as long as the host can call them (D39: until `tsm::Runtime` is destroyed).
 
 ### 16.4 Kills
 
-When location L of object o is in FR just before point p and not just after it, and o is available at p as an SSA value, the pass inserts `kill` at p. The kill stores `empty` and releases the old value. That release is an ordinary `release` in LIR, so the balance rule (section 10.4) and the collector need nothing new. Globals are killed in the global object's slot. A location whose holder is not in hand at that point stays until a later kill point or until its holder dies (C3). H19 re-checks every kill.
+When location L of object o is in FR just before point p and not just after it, and o is available at p as an SSA value, the pass inserts `kill` at p. The kill stores `empty` and releases the old value. That release is an ordinary `release` in LIR, so the balance rule (section 10.4) and the collector need nothing new. Globals are killed in the global object's slot. A location whose holder is not in hand at that point is left to the liveness-aware tracing collector (D76). H19 re-checks every kill.
 
 ### 16.5 Eval sites (D72, D73)
 
-An eval site is one more possible future use of everything in its contract, and nothing else. A contract lists only what the site's possible inputs can name (D72, section 15.6). A binding or global named only by eval sites stays alive while one of those sites can still run, and is killed at its last use once none can (D73). How "no eval site that could name X can still run" is computed across functions and modules is C8. Indirect eval and `new Function` sites are eval sites whose contract is the global scope only (section 15.1).
+An eval site is one more possible future use of everything in its contract, and nothing else. A contract lists only what the site's possible inputs can name (D72, section 15.6). A binding or global named only by eval sites stays alive while one of those sites can still run, and is killed at its last use once none can (D73). Whether an eval site can still run is decided by the same SMT-backed analysis (D81). It is whole-program reachability over the call graph and continuations, with each path condition checked by the solver under the deterministic budget. `unknown` counts as reachable (D82). Indirect eval and `new Function` sites are eval sites whose contract is the global scope only (section 15.1).
 
 ### 16.6 The cycle collector, globals and the exit census
 
-- **Cycle collector.** Dead references are cleared by kills, so ORC's trial deletion (D4) runs unchanged. A garbage cycle that was held only through killed locations has no outside count left and is collected. Weak runtime caches must not hold counts at all (C6).
+- **Cycle collector.** Dead references are cleared by kills, so ORC's trial deletion (D4) runs unchanged. A garbage cycle that was held only through killed locations has no outside count left and is collected. What kills cannot reach goes to the liveness-aware tracing collector (D76). Inline caches, shape transitions and the eval cache follow D79.
 - **Globals.** The global object is an ordinary cell, and each global is a location in it. `globalThis` enumeration and reflection read `propAny` of the global object, and unbounded eval sites read `globalAny`.
-- **Census.** At exit no code can run, so nothing is live. The final collection and the zero-live-cells census (D4) are unchanged. The census cannot show that something was freed too late; testing that is C10.
-- **Lifetimes that other decisions extend.** A value in a frame state is a future read until the next resume point. Under D56, the caller's state at every call to a speculated function is read by that call (C2). Contract boxes (D58) live while their sites can run (C8).
+- **Census.** At exit no code can run, so nothing is live. The final collection and the zero-live-cells census (D4) are unchanged. The census cannot show that something was freed too late. Tests do that with the `liveCells()` intrinsic (D84).
+- **Lifetimes that other decisions extend.** A value in a frame state is a future read until the next resume point, because the deopt block passes it to a resume entry (D75). Contract boxes (D58) live while their sites can run (D73, D81).
 
 ---
 
@@ -1591,7 +1580,7 @@ An eval site is one more possible future use of everything in its contract, and 
 | Q7 frame states | D53: resume points after effects, self-describing frames |
 | Q8 deopt target | D54: compiled generic twin |
 | Q9 invalidation, repeated deopts | D55: static invalidation sets; no run-time counters, flags or policy |
-| Q10 LLVM inlining | D56: deopt bundle on every call to a speculated function |
+| Q10 LLVM inlining | D56: deopt bundle on every call to a speculated function (replaced by D75) |
 | Q11 TS-only syntax | D57: tsnc lowers it itself, exactly as tsc |
 | Q12 contracted locals | D58: boxes; contracts as static data |
 | Q13 constant eval | D59: ahead of time whenever the parse can be determined |
@@ -1607,98 +1596,18 @@ An eval site is one more possible future use of everything in its contract, and 
 
 ---
 
-## 18. Conflicts and questions for the user
+## 18. Answers to the conflicts (D74 to D84)
 
-Each item gives the options, what each costs, and a recommendation. The text above follows the decisions as written; nothing here is resolved.
-
-### C1. Does D48's reading fit? (phis in HIR, block arguments in LIR)
-
-- **A. As recorded.** It fits: optimisation passes get phis, and the balance rule keeps block arguments, where joins must agree. Cost: the shared skeleton is generic over two join forms. A HIR phi whose entries do not match its predecessors can be written down, which goes against principle 14; H3 catches it. Handlers and resume targets need the `caught` and `resumed` ops (section 4.4).
-- **B. Phis in both IRs; the balance rule reads phi incoming lists.** Cost: illegal join states can be written in both IRs.
-- **C. Block arguments in both** (the first draft). Cost: contradicts the recorded reading.
-
-Recommendation: **A**.
-
-### C2. D55 against D27 and D56: deopt costs more than code size
-
-As decided, deoptimisation does run-time work:
-1. At each deopt, the runtime steps the unwinder, finds the stack-map record by return address, decodes the locations, boxes values and materialises objects.
-2. D56 lowers every call to a speculated function as a statepoint, which spills the caller's state before each such call even when nothing deopts. That cost is on the fast path, and it keeps those values alive across the call (D71).
-3. At start-up, the runtime indexes each image's stack maps.
-
-- **A. Keep D27 and D56, and read D55 as "no counters, flags or policy".** Cost: costs 1 to 3 stay.
-- **B. Replace the stack-map deopt with a direct call.** A cold deopt block calls the twin's resume entry with the live values as arguments (`return f.deopt.rK(a, b, …)`). There are no stack maps and no unwinder. When LLVM inlines such a function, its deopt call's result becomes the inlined call's result, which is exactly the generic continuation, so D56's bundles are not needed and D53 frames collapse to one per site. Cost: replaces D27 and makes D56 moot; one resume entry per resume point that has a deopt site, and argument-passing code on cold paths (code size only).
-- **C. Keep D27 and drop D56** (`noinline` on functions with deopt sites). Cost: contradicts D56; LLVM cannot inline those functions.
-
-Recommendation: **B**. It is the only option where deopt costs nothing but code size.
-
-### C3. D71's precision bar
-
-"As soon as no code can access it" is undecidable in general.
-
-- **A. Static kills only** (section 16.4): data is freed when the whole-program analysis proves the location dead and a handle to its holder is in hand. Cost: dead data with no handle at that point, or hidden behind imprecise points-to, lives until its holder dies.
-- **B. A, plus a liveness-based tracing collection.** The collector follows only edges whose location is in the future-read set of code that can still run, using per-call-site maps emitted like stack maps. Cost: a tracing collector beside RC, maps at every call site, and much more machinery.
-
-Recommendation: **A**, with D71 recorded as "to the precision of the analysis".
-
-### C4. D66 and exports the compiler cannot prove
-
-Some exports fail to compile. A result fails when it comes from `any`, `JSON.parse`, an unknown callback, a `Map.get`, an array element (possibly `undefined`), or anywhere tsc's own unsoundness (casts, `!`, covariant arrays) is what makes the hint true. The proof uses the thunk's exact parameter types, so `fib(n: number): number` passes. Which exports compile can change as inference improves.
-
-- **A. D66 as decided.** The diagnostic points at the unproven return and suggests a narrowing (`typeof r === "number"`), which the proof then sees. Cost: some libraries do not export unchanged.
-- **B. Fall back to a `napi_value` result with a warning.** Cost: the C++ signature depends on the prover; against D66.
-
-Recommendation: **A**.
-
-### C5. D59's analysis scope
-
-- **A. Whole-program regular-language strings with a lexer check** (section 15.6), widened after a fixed number of steps so it terminates. Cost: a string-automaton domain and its compile time.
-- **B. Constant folding plus character-class facts from guards, within one function.** Cost: misses strings built in other functions.
-- **C. SMT string solving.** Cost: solver time limits make results depend on timing, which would break the byte-identical fixed point (D13).
-
-Also: does D59 apply to indirect eval and `new Function`? Applying it costs nothing extra, because the mechanism is the same; not applying it leaves them to the JIT.
-
-Recommendation: **A**, and **yes**.
-
-### C6. Weak runtime caches under D71
-
-IC entries, shape transition tables and the eval cache (D60) must not keep dead shapes, prototypes or code alive.
-
-- **A. Weak with clearing on death.** A shape keeps back-pointers to the IC entries and transition slots that name it, and freeing the shape clears them. Eval-cache entries go when their code cell dies. Cost: back-pointer lists, and work when a shape dies.
-- **B. Weak, validated on use** (generation numbers). Cost: an extra compare on every IC hit.
-- **C. Strong.** Cost: violates D71.
-
-Recommendation: **A**.
-
-### C7. Native code as a future reader (D9, D24, D39)
-
-Native code can read any global by name and any property of what it is given, and a C++ host can call exports until `tsm::Runtime` is destroyed.
-
-- **A. Each native call reads everything reachable from its arguments, plus `globalAny`.** Cost: a program with addons keeps every global alive while any native call can run.
-- **B. A, narrowed by analysing the addon bitcode** (D9 builds it) for `napi_*` calls with constant names. Cost: an analysis of LLVM IR inside tsnc; binary-only addons stay at A.
-
-Recommendation: **B**.
-
-### C8. Is an eval site still reachable? (D73, across functions and modules)
-
-- **A. Whole-program static.** A link-time call graph plus continuations (jobs, generators, callbacks). Cost: needs the whole program; shared libraries (D22), JIT code and `import()` of unknown specifiers make everything reachable.
-- **B. Per-module summaries combined at link time.** Cost: a summary format; less precise than A, with the same problem at library boundaries.
-- **C. At run time, through refcounts.** Each closure whose function contains, or can create, an eval site holds that site's contract root: an object holding the site's boxes and the list of its globals. When the root dies, those globals whose static last use has passed are killed. Cost: one capture per such closure and a kill list per root. It is exact at run time and works across libraries and JIT code.
-
-Recommendation: **C**.
-
-### C9. Smaller items
-
-- **D57 "exactly as tsc".** tsc's emit depends on tsconfig (`useDefineForClassFields`, `experimentalDecorators`, `emitDecoratorMetadata`, `preserveConstEnums`, `module`, `esModuleInterop`, `verbatimModuleSyntax`, `target`). **A.** Follow the project's tsconfig (D69) for every option that changes emit; cost: every combination needs tests. **B.** One fixed configuration; cost: differs from tsc for other configs. Recommendation: **A**.
-- **D38 against D65.** windows-msvc throws `tsm::Exception` with MSVC's C++ ABI, not Itanium. **A.** Read D38 as "the target's C++ exception ABI"; cost: none. Recommendation: **A**.
-- **D64 needs C++ in the runtime** (`what()`, `std::exception_ptr`, demangling), while the runtime is TS plus a small C shim. **A.** Put it in libtsm's C++ part beside `tsm::Exception`; cost: more C++ in libtsm. **B.** A C shim calling a C++ table; cost: indirection with no gain. Recommendation: **A**.
-
-### C10. Testing D71's timing
-
-The exit census (D4) cannot see an object freed late.
-
-- **A. A test intrinsic `liveCells()`**, with tests that check counts after last uses. Cost: tests tied to exact counts.
-- **B. WeakRef and FinalizationRegistry tests.** Cost: the spec allows collection but does not require it, and [[KeptAlive]] delays it to the end of the job, so tests are weak.
-- **C. Nothing beyond the census.** Cost: D71 goes unchecked.
-
-Recommendation: **A**.
+| Conflict | Decision |
+|---|---|
+| C1 D48's reading | D74: phis in HIR, block arguments in LIR, confirmed |
+| C2 deopt cost | D75: cold deopt blocks call the twin's resume entry directly; no stack maps, unwinder or deopt bundles; replaces D27 and D56 |
+| C3 D71 precision | D76: static kills plus a liveness-aware tracing collector |
+| C4 unprovable export results | D77: compile error with a suggested narrowing; `any` results cross as `napi_value` |
+| C5 eval narrowing scope | D78: an SMT solver, for direct eval, indirect eval and `new Function` |
+| C6 weak caches | D79: eval-cache entry lives as long as the string or the containing function, whichever is longer; ICs and transitions weak, cleared when a shape dies |
+| C7 native readers | D80: addon bitcode analysed |
+| C8 eval-site reachability | D81: decided by SMT too |
+| C5, C8 determinism | D82: deterministic resource budget, never wall-clock; unknown means may be needed |
+| C9 smaller items | D83: tsconfig-driven TS lowering; D38 is the target's C++ ABI; D64 in libtsm's C++ part |
+| C10 testing D71 | D84: a `liveCells()` test intrinsic |
