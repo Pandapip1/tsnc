@@ -14,7 +14,8 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 ## Next
 
 - docs/ir.md: record D74 to D84; design the liveness-aware tracing collector (D76) and SMT integration (D78, D82) for user review.
-- IR code: HIR/LIR data structures, verifiers, text forms per docs/ir.md (branch `ir`).
+- IR code (branch `ir`, 5 commits to b8d4384, 95 tests): data structures, verifiers, text forms. Waiting on docs/ir.md gap fills (15 items found by the implementation) and review; H18/H19 need the invalidation-set and future-read analyses; intrinsics table needs a source of truth.
+- `npm test` on main timed out after 600 s once under load: measure where the time goes and fix (likely e2e tests building packages).
 - tsm/tsnc: D69 (library entry, tsm test, target/<profile>, TS code to early-error table, scoped `tsm new`) and D70 (type errors as warnings, as tsc). Branch `tsm-n20`.
 - Done: musl loader binds by symbol version (Pandapip1/musl `symbol-versioning`/`ours` 85c1e34; libc-test test Pandapip1/libc-test `symbol-versioning` 06d8eb7; suite 14 to 13 FAIL, only diff is the new test).
 - GNU ld 2.46 bug, reproduced (ld.bfd only; gold and lld correct): a reference to `foo@V2` (default version in liba.so) links to `foo@@V3` from an earlier libb.so; `-pie` gives an R_X86_64_NONE reloc and a call into libb. Repro in upstream/binutils-ld-default-version/. Suspected cause: override branch of `_bfd_elf_add_default_symbol` (bfd/elflink.c). Fork Pandapip1/binutils-gdb exists. Next: build master on edamame, confirm cause, fix on `fix-default-version-ref` with an ld-elfvers test, `make check-ld` before/after, merge into `ours`; upstream bugzilla report plus patch (needs approval).
