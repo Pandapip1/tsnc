@@ -165,6 +165,8 @@ These answer docs/ir.md section 16 (Q1 to Q21) and N19 to N21. They are requirem
 
 - **D71. Refcounts count future references, not the existence of a reference.** An object must be reclaimable as soon as no code can access it again, even if it is still reachable. Example: globals are always reachable through `window`/`globalThis`; if nothing will access the global object or that global again (directly or by any other route) from some point on, the global is reclaimed at that point. This extends Perceus "drop at last use" to globals, properties and anything reachable, and applies to the cycle collector too: reachable-but-dead data does not count as live. How this fits docs/ir.md (ownership analysis, globals, the cycle collector, the exit census) is worked out in the IR doc; tensions go to the user with options. The obvious one: eval is always available (D45), and indirect eval or `new Function` with an unknown string can name any global.
 
+- **D72. Eval contracts list only what the eval could possibly access.** If the compiler can prove an eval cannot need something, it stays out of the eval's contract and is still freed at its last use (with `mystr` known to be alphanumeric, `eval('"' + mystr + '"')` cannot reference any binding or global). The bound comes from the same analysis that decides ahead-of-time compilation of evals (D59). Only evals whose possible inputs cannot be bounded keep alive everything they could name; how far that reaches is still open (raised in docs/ir.md).
+
 ## Open questions for the user
 
 None open. New ones are added here as they appear.
