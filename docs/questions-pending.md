@@ -8,7 +8,7 @@ Answered and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to D132).
 
 ### IG6. Static cells: the table, and how the realm gets into the image (reworked for D120)
 
-`staticCell { sym }` (5.3) names a cell in the image, but `LModule` (21.1, and `lir.ts` at f3cd651) has no table saying what each symbol holds, so LLVM emission has nothing to emit. D120 puts the whole realm in the image as static cells, and section 24 of docs/ir.md now gives the rule for references from static cells to heap cells (they are heap edges, filtered by FR; static cells are roots of the full trace; the exit sweep clears them). That replaces the earlier recommendation that static cells point only at other static cells; it still holds in the image as built, since heap references appear only through run-time stores. Three things are open: the table's form, where the realm's contents come from, and how the runtime finds the mutable static cells for the root walk.
+`staticCell { sym }` (5.3) names a cell in the image, but `LModule` (21.1, and `lir.ts` at f3cd651) has no table saying what each symbol holds, so LLVM emission has nothing to emit. D120 puts the whole realm in the image as static cells, and section 24 of docs/ir.md now gives the rule for references from static cells to heap cells (they are heap edges, filtered by FR; static cells are roots of the full trace; the exit sweep clears them). That replaces the earlier recommendation that static cells point only at other static cells; it still holds in the image as built, since heap references appear only through run-time stores. Three things are open: the table's form, where the realm's contents come from, and how the runtime finds the mutable static cells (which ST3 and ST4 also touch).
 
 Table form:
 - **A. One typed table.** `LModule.staticCells: StaticCell[]`, indexed by a new `StaticCellId`; `staticCell` takes `cell: StaticCellId`, and the symbol is derived at emission. `StaticCell` is a sum: `string`, `shape`, `templateObject`, `object` (shape plus initial slot values, each an immediate or a `StaticCellId`), `function` (shape, the runtime function it runs, initial slots), `array`. Cost: a new id type and a change to the op in 5.3.
@@ -41,6 +41,34 @@ D120 puts the realm in the image. `$262.createRealm()` (test262) and ShadowRealm
 - **B. Build it from the same declarative table** (IG6 C) at run time. Cost: a second path that turns the table into cells, beside the compiler's.
 
 Recommendation: **A**.
+
+### ST3. Which static cells the root walk scans
+
+Section 24.3: static cells are always live, so a full trace must scan their fields. Sections 19.1 and 19.4 have no such step today.
+
+- **A. Scan every mutable static cell** in each cycle's root walk. Cost: work proportional to the whole realm (thousands of cells) every cycle, even when few of them hold heap references.
+- **B. A remembered set kept by the barrier:** a store of a heap reference into a static cell adds the cell to a set (once); the root walk scans only the set. Cost: one more test in the barrier for stores into static cells (the `static` bit of the holder), and the set itself.
+
+Recommendation: **B**. It keeps the root walk proportional to what the program touched.
+
+### ST4. How static cells count as roots
+
+Sections 19.1 and 19.4 say roots come from counts (refcount above heap count) and that no root locations are needed. Static cells have no counts (24.1), so as written they are never roots, and their heap edges would never be scanned.
+
+- **A. A second root set:** 19.1 and 19.4 change to "roots come from counts, plus the static cells" (all of them, or ST3's remembered set). Cost: a second root mechanism, written into both sections.
+- **B. The `static` bit means an infinite count:** a static cell is a root by 19.1's own rule (its refcount always exceeds its heap count), so 19.1 and 19.4 stay as they are; what remains is finding static cells, since the root walk visits pages in allocation order and static cells are not in pages (ST3 decides which ones it visits). Cost: one sentence in 19.1; the root walk gains the static area (or the remembered set) as one more region it visits.
+
+Recommendation: **B**. One root rule, read from the counts, as the design already says.
+
+### ST5. Which image holds the realm when shared libraries are loaded
+
+D120 puts the realm in the image. D22 and D101 make every package a library, shared by default, and D118 links the runtime's bitcode into each executable's module. If each shared library also carries the runtime and a realm, one process has several realms and several heaps, which is wrong.
+
+- **A. The realm and the runtime live in the executable.** Shared libraries are linked without the runtime and import its symbols (the realm's cells, the runtime functions), which the loader resolves to the executable's copies. Cost: a library cannot be loaded into a process whose executable was not built by tsnc (a C++ host, D39) unless that host links the runtime itself.
+- **B. The realm and the runtime live in one shared library, libtsm,** which the executable and every library link. Cost: D118's single module per executable loses the runtime (runtime fast paths cannot inline into the program across the library boundary); C++ hosts link libtsm.
+- **C. A in executables, B for C++ hosts:** an executable carries the runtime; a C++ host links libtsm instead. Cost: two packagings of the runtime.
+
+Recommendation: **A**, with the C++ host case asked again when D39's `tsm::Runtime` is built.
 
 ### IG7. L15 rejects RC results from `select` and `intrinsic`
 
@@ -77,7 +105,158 @@ Recommendation: **C**. It keeps round-trip by construction and gives reviewers t
 
 Recommendation: **B**. The runtime needs counted references to internal cells (shapes, boxes, envs) in typed form; `raw` would hide them from Perceus (section 14.1).
 
+### IG10. `for-in` tests for `empty`, which H17 forbids (IR agent Q-A)
+
+Section 7.2 lowers `for (k in o)` to a loop on `forInNext` until it returns `empty`, so the loop tests `r === empty`. H17 forbids `empty` as an operand of any JS op, with an exception only for `forInNext`'s consumers, and `binary ===` is a JS op.
+
+- **A. A new pure op `isEmpty v`** returning a boolean, allowed on any value including `empty`. Cost: one more op.
+- **B. Special-case H17** for `===` against `empty` when the operand came from `forInNext`. Cost: a special case in the verifier (principle 1).
+- **C. `forInNext` returns a pair** (done flag, key) as a tuple. Cost: a tuple in HIR, which D48 gives only LIR.
+
+Recommendation: **A**.
+
+### IG11. `newArray` and `intrinsic` carry a resume link they may not need (IR agent Q-B)
+
+Section 21.7 gives every HIRₛ instruction with effect W or J an `after` link. `newArray` has W or J only with spread elements, and an intrinsic's effects come from its table row, so both keep the type `ResumeLink | null` and the verifier decides per instance.
+
+- **A. Split `newArray`** into a plain form (no spread, no link) and a spread form (always a link), and give `IntrinsicDef` an effect class that says whether calls need a link. Cost: two changes.
+- **B. Split `newArray` only;** intrinsics keep the nullable link checked against their table row. Cost: the nullable link stays for one op.
+- **C. Neither.** Cost: two ops whose link presence is checked, not typed.
+
+Recommendation: **B**.
+
+### IG12. Which HIRₛ blocks may start a fresh resume point (IR agent Q-C)
+
+D129 gives HIRₛ an entry resume point and per-block `entry` links. The IR agent reads it as: a block may start a fresh point when its `entry` names a HIR₀ block-start point. The reviewer notes this keys the exemption from "predecessors agree" on the HIR₀ point named, not on the HIRₛ block itself, so a pass could attach a block-start point to any block.
+
+- **A. The agent's reading,** keyed on the HIR₀ point. Cost: a block can claim a point it does not correspond to.
+- **B. An explicit HIRₛ-to-HIR₀ block map** that passes maintain; a block may start a fresh point only if it maps to the HIR₀ block that owns that point. Cost: every pass that splits, merges or duplicates blocks keeps the map.
+- **C. No join agreement:** every block start is a fresh point. Cost: H11 checks much less.
+
+Recommendation: **B**, if passes can keep the map (inlining and loop transforms are the hard cases); otherwise A.
+
+### IG13. The points-to analysis and call graph for H18 and H19 (IR agent Q-D)
+
+H18 (invalidation sets) and H19 (future reads), and very likely the race analysis (D133, R1), need points-to and a call graph. The doc does not say which analysis.
+
+- **A. Andersen-style, context-insensitive, with allocation sites as abstract objects;** eval sites and native calls point to `foreign` plus whatever their arguments reach. Cost: imprecise across shared helper functions.
+- **B. A plus one level of call-site context.** Cost: more time and memory; better precision for helpers and factories.
+- **C. Steensgaard (unification).** Cost: fast but coarse; more false conflicts for D133 and fewer kills for D71.
+
+Recommendation: **A**.
+
+### IG14. What "raw-typed arithmetic" in L11 means (IR agent Q-E)
+
+L11 restricts `raw`-typed arithmetic to intrinsic modules, but `iarith` takes integer operands only (21.9), so there is no raw arithmetic to restrict.
+
+- **A. It means `conv` to or from `raw`** (pointer to integer and back), which only intrinsic modules may do. Cost: none; the rule says what was meant.
+- **B. Allow `iarith` on `raw` operands** in intrinsic modules. Cost: a new typing rule.
+- **C. Delete the phrase.** Cost: pointer and integer conversions are allowed everywhere, which L15 (no interior pointers) does not want.
+
+Recommendation: **A**.
+
+### IA1. Which package owns `IntrinsicDef`, `MachineType` and `CellKind` (U1a agent)
+
+`packages/intrinsics` generates the table and the IR in `packages/tsnc` reads it; `tsc -b` forbids a cycle between the two packages.
+
+- **A. `packages/intrinsics` owns them,** and `packages/tsnc` imports them. Cost: the IR's types are split across two packages.
+- **B. A new types-only package** both import. Cost: one more workspace.
+- **C. All IR types move to `packages/intrinsics`.** Cost: the IR leaves the compiler package.
+
+Recommendation: **A**.
+
+### IA2. A `lop` lowering cannot name which variant of an op (U1a agent)
+
+`lower: { k: "lop"; op: LOp["op"] }` names an op like `iarith` but not its variant (`add`, width), so one row cannot say "this intrinsic is `iarith add` on `i32`".
+
+- **A. A template LOp with argument indices:** the row holds a partial LOp, with the intrinsic's arguments filled in by position. Cost: a template type per op.
+- **B. Name LLVM instructions** (`add i32`) instead. Cost: bypasses LIR, so the LIR verifier and Perceus do not see what the intrinsic does.
+
+Recommendation: **A**.
+
+### IA3. Intrinsic names (U1a agent)
+
+- **A. One row per op and width:** `add32`, `add64`, `load32`. Cost: a long table.
+- **B. Overloaded names** resolved by argument types. Cost: overload resolution in the frontend.
+
+Recommendation: **A**.
+
+### IA4. TS types in the generated declarations (U1a agent)
+
+Proposal: `i1` to `i32`, `f32` and `f64` as branded `number`; `i64` and `ptr` as branded `bigint`; integers signed; `js` as `unknown`; `ref` waits on IG9.
+
+- **A. Accept.** Cost: unsigned arithmetic is written with explicit intrinsics.
+- **B. Separate unsigned brands** (`u32`, `u64`). Cost: twice the integer types.
+
+Recommendation: **A**.
+
+### IA5. Retain and release for references held through raw pointers (U1a agent)
+
+Section 14.1 needs them for runtime code that keeps references in raw memory.
+
+- **A. `retainRaw`/`releaseRaw` runtime functions.** Cost: a call each.
+- **B. New LIR ops for intrinsic modules only.** Cost: more LIR ops and verifier rules.
+- **C. `loadRef`/`storeRef` at the boundary:** a reference read from raw memory comes back as a borrow (`loadRaw`) and is retained with the ordinary `retain`; storing goes through a barriered store. This is IG7 C. Cost: depends on IG7.
+
+Recommendation: **C if IG7 is answered C, otherwise A**.
+
+### IA6. C calls (U1a agent)
+
+The shim and libuv are C. An intrinsic row needs a way to call a C function.
+
+- **A. A new lowering `{ k: "c"; symbol }`,** emitted as an `External` (21.3). Cost: one more lowering kind.
+- **B. C functions declared as runtime functions** in D122's tables. Cost: runtime functions that are not written in TS sit in the TS runtime's table.
+
+Recommendation: **A**.
+
+### IA7. Where `liveCells()` is counted (U1a agent)
+
+- **A. A `runtime` lowering,** resolved by name against the runtime module (D128); the count lives in the runtime, and the test of the intrinsic moves to U1f/U1g. Cost: none beyond the move.
+- **B. The simulated heap counts cells itself** in the Node build. Cost: a second count that can disagree with the real runtime.
+
+Recommendation: **A**.
+
 ## Slice
+
+### SM1. SMT inside the slice or after it
+
+The user said "the incremental tracer and SMT can come after the slice". D115 ends the slice with self-hosting, and D133 says tsnc's own source must pass the race proof. If the race analysis uses the solver (R1 B or C), the solver is inside the slice. The plan makes U16 (solver) and U17 (race analysis) conditional on this answer.
+
+- **A. The solver comes into the slice** for the race analysis only (eval narrowing, D78, stays after the slice). Cost: the slice grows by the solver integration (D93 to D95), and self-hosting waits for it.
+- **B. The race analysis in the slice without a solver** (R1 A, a list of commutative forms). Cost: principle 1 (a list of instances); more of the self-host set fails until the general proof lands.
+- **C. Self-hosting first; the race proof on tsnc's own source after the slice.** Cost: the slice ends with a compiler that D133 has not checked.
+
+Recommendation: **A**.
+
+### RT1. A built-in that has not landed, reached at run time
+
+D126 makes an unimplemented construct a compile error. A built-in is different: `[].flat()` before U12 is ordinary syntax reaching a missing method at run time, and `globalThis.eval(s)` reached dynamically cannot be found at compile time. D45 says eval has no "unsupported" error.
+
+- **A. A run-time error naming it:** the built-in exists and throws `Error: not yet implemented: Array.prototype.flat` (and the same for eval until D45 lands). Cost: extends D126's exception to run time; needs the user's OK like D126.
+- **B. The built-in is absent:** `[].flat` is `undefined`, so the call throws a `TypeError` as on an engine without it. Cost: the failure names no missing built-in; tests that probe for features see them as absent, which is what an older engine does.
+- **C. A compile error when points-to shows the built-in may be reached,** else A. Cost: points-to over-approximates, so many programs that never reach the built-in fail to compile.
+
+Recommendation: **A**, as the run-time side of D126; it disappears as U12 and D45 land.
+
+### MOD1. Computed `require` and `import()` of modules not in the image
+
+D118 links one module per executable. The census lists computed `require`/`import()` sites in the self-host set (census.md, "Module graph"; TypeScript has one computed plugin `require`). At such a site the target is known only at run time.
+
+- **A. Bounded targets compiled ahead of time, unbounded ones through the JIT,** the same rule as eval (D59, D72): the string analysis (and the solver, D78) bounds the specifier; every module it can name is compiled into the image; a site it cannot bound loads the source at run time and compiles it through ORC (D45). Cost: needs the eval JIT for unbounded sites, after the slice.
+- **B. Bounded targets ahead of time; unbounded sites a compile error** until D45 lands (D126). Cost: a fence until the JIT exists.
+- **C. Every module the package could contain** (all files in its directory) compiled in. Cost: large images; still wrong for paths outside the package.
+
+Recommendation: **A**, with B's compile error as the D126 state until the JIT lands.
+
+### LC1. `liveCells()` when e2e programs also run under Node
+
+D17 runs each e2e program under Node and compares exit status, stdout and the first stderr line. Under Node, `tsnc:intrinsics` is the Node build on a simulated heap (14.1), which cannot count Node's own objects.
+
+- **A. `liveCells()` checks never reach output:** programs use them only in assertions that exit nonzero on failure; the Node build returns the same value from both intrinsics (0), so the assertions hold and the output matches. Cost: the Node run checks behaviour only, never memory; the intrinsics return a meaningless constant under Node.
+- **B. Programs that call `liveCells()` do not run under Node.** Cost: a list of excluded programs (principle 3).
+- **C. The Node build counts objects** with `FinalizationRegistry` and `--expose-gc`. Cost: counts Node's objects, not cells; the numbers differ, so the checks cannot be compared.
+
+Recommendation: **A**.
 
 ### CS13. The RegExp engine
 
@@ -93,7 +272,7 @@ Recommendation: **A** for the slice: one engine, one behaviour. C can replace it
 
 D133: every pair of concurrently pending async activities must commute (same state and same observable behaviour in every order the scheduler allows), or compilation fails with a diagnostic naming both activities and the object. The read-write question is dropped: under commutativity a read whose result depends on another activity's write counts exactly when it changes state or output (D133). Two edge cases that commutativity alone does not settle remain, as R5 and R6.
 
-How much of tsnc's own source this touches (tools/lang-census, a rough over-count of writes to shared state inside async functions, ignoring whether two of them can run at once): tsm 16 async functions, none writing shared state; tsm's npm dependencies 80, of which 25 write shared state (100 writes); TypeScript 5, of which 4 (5 writes); the compiler none; the harness (not in the self-host set) 18, of which 4 (8 writes). So about 29 async functions and 105 writes in the self-host set need a proof or a change, nearly all in npm dependencies.
+How much of tsnc's own source this touches: tools/lang-census.md's table "Writes that concurrent activities could race on" gives, per group, an upper bound (every write to state that is not a local binding of its own function, in every function, since any function may run as a callback, reaction or timer) and the part of it directly inside async functions.
 
 ### R1. Shape of the analysis
 
@@ -105,6 +284,8 @@ For pairs whose footprints overlap:
 - **C. B for the order of the whole set of pending activities** rather than pairwise. Cost: exponential in the number of activities; pairwise commutativity already implies every order is equal when each pair commutes on every reachable state.
 
 Recommendation: **B**. It is the general mechanism; A would be a list of instances.
+
+Solver: B and C need the solver (D78), so with D133 they pull it into the slice (SM1); A does not.
 
 ### R2. What counts as observable
 
@@ -144,11 +325,13 @@ Placement (tsnc's own source must pass, D115):
 
 Recommendation: **A and D**.
 
+Solver: D puts the race analysis in the slice, and with R1 B or C that brings the solver into the slice too (SM1). E keeps both after the slice.
+
 ### R5. Which orders count as possible
 
-ECMA-262 fixes the order of promise jobs: two async functions that never wait on I/O or timers interleave the same way on every conforming engine. Only I/O completions, timers with different deadlines and host events have an order that depends on the implementation or the environment.
+ECMA-262 fixes the order of promise jobs: two async functions that never wait on I/O or timers interleave the same way on every conforming engine. ECMA-262 has no timers; Node fixes their order (deadline, then creation order for equal deadlines). Only I/O completions, timers with different deadlines and host events have an order that depends on the implementation or the environment.
 
-- **A. Only implementation-dependent orders count.** Activities whose order the spec fixes (microtask order, same-deadline timers in creation order, as Node runs them) are sequential, not concurrent. Cost: code that is correct only because of spec job order passes, even if a later edit to an unrelated await would reorder it.
+- **A. Only implementation-dependent orders count.** Activities whose order ECMA-262 fixes (promise job order) or Node fixes (same-deadline timers in creation order, `nextTick` before promise jobs) are sequential, not concurrent. Cost: code that is correct only because of spec job order passes, even if a later edit to an unrelated await would reorder it.
 - **B. Every pair not ordered by an await or data dependency counts,** even when the spec fixes their order. Cost: more compile errors; `Promise.all` over pure computations must commute.
 
 Recommendation: **A**. It matches the user's "depending on the implementation".
@@ -182,17 +365,69 @@ The user: "Consider also not using a 'true' event loop and instead for things th
   - *Timers whose delays depend on data.* Timers fire in deadline order, then creation order for equal deadlines, as Node does; the deadlines come from the clock, so this order is input like an arrival.
   - *Code the compiler cannot see* (eval, C++ hosts): its tasks enter the same queue at run time, in issue order.
 
+**Delivery order can hang where Node finishes.** If completions are delivered in issue order, or all at once after a wait-all, then a request whose completion depends on what a younger task does after its own completion never completes: request 1 is a read on a socket whose peer answers only after request 2's continuation sends something. Node runs request 2's continuation as soon as it completes and finishes; issue order waits for request 1 forever. The compiler cannot rule this out when the peer is outside the process. A wait-all is safe exactly when the continuations it defers issue no I/O (their effect summary has none): then no completion can depend on them.
+
+**Requests and sources.** Issue-order delivery needs a line between operations that complete once (requests: a file read or write, a connect, one HTTP request and its response, a child's exit) and operations that complete many times (sources: `data` events on a stream or socket, child IPC messages, stdin, accepted connections, signals, intervals). A stream read that the program pulls chunk by chunk (`fs.read` with an offset) is a request per chunk. Whether event-emitting streams count as sources (delivered in arrival order) or as a request per chunk is EL1's sub-question (a) below.
+
 Options:
-- **A. Full static scheduling.** The compiler emits loops of issues followed by waits, as in the `Promise.all` case above, for every async pattern. This now reaches every fan-out and fan-in, of fixed or dynamic size. Cost: it still cannot express spawning from continuations, servers, data-dependent timers, eval or C++ hosts as code fixed at compile time; those would be compile errors (a fence against valid programs, D16 and D45). Continuations run only after the wait, in a fixed order, so request 1's continuation does not start while request 3 is still pending even if 1 finished first (latency, never output).
-- **B. One deterministic scheduler, specialised where the schedule is known.** The runtime has one scheduler: the spec's job queue, Node's phases, and I/O completions delivered in issue order (not arrival order); when nothing is runnable it sleeps in libuv until the next completion in that order arrives. Where the compiler can compute the scheduler's behaviour at compile time (every fan-out started before its first wait, fixed or dynamic in size, such as `Promise.all` over `map`), it partially evaluates the same scheduler into A's loop-and-wait code; that is the scheduler's own behaviour inlined, not a second mechanism, so spawning from continuations, servers, data-dependent timers, eval and hosts use the same scheduler unspecialised, with the behaviour listed above. Cost: head-of-line delay as in A (results are delivered in issue order); a scheduler unlike Node's in timing (never in output, given D133); the specialisation is a compiler pass to build and verify.
-- **C. Keep the event loop.** libuv delivers completions in arrival order, as Node does. Cost: runs differ from each other in schedule, though not in output once D133 holds; everything that depends on the schedule (below) is no longer reproducible.
+- **A. Full static scheduling.** The compiler emits loops of issues followed by waits for every async pattern, as in the `Promise.all` case. It reaches every fan-out and fan-in, of fixed or dynamic size. Cost: spawning from continuations, servers, data-dependent timers, eval and C++ hosts cannot be fixed at compile time, so they would be compile errors (a fence, D16 and D45); and it can hang where Node finishes, whenever a deferred continuation issues I/O that another request's completion waits for.
+- **B. One scheduler, issue-order delivery, specialised where the schedule is known.** The runtime scheduler keeps the spec's job queue and Node's phases and delivers I/O completions in issue order, sleeping in libuv until the next one in that order arrives; where the compiler can compute the schedule (fan-out started before its first wait), it inlines the same scheduler as A's loop-and-wait. Cost: the same hang as A; head-of-line delay; a specialisation pass to build and verify.
+- **C. One scheduler, arrival-order delivery, specialised where provably equivalent.** The scheduler keeps the spec's job queue and Node's phases and delivers completions in arrival order, as Node does, so it never hangs where Node finishes; outputs are still the same in every run because D133 makes concurrent activities commute. The compiler inlines A's loop-and-wait form only where the deferred continuations issue no I/O, which is exactly where it cannot change any completion. Cost: the schedule, and with it collection points and `liveCells()` timing, varies between runs of async programs.
+- **D. Keep the plain event loop.** Arrival order, no specialisation. Cost: as C, without the compiled fan-out.
+
+Sub-question (a), only if B is chosen: event-emitting streams count as **(a1)** sources, delivered in arrival order (cost: their handlers' order varies), or **(a2)** a request per chunk, in issue order (cost: more cases that can hang).
 
 Interaction with the memory machinery:
 
-| | A | B | C |
-| --- | --- | --- | --- |
-| Leak census (D119) | unchanged: runs after the last wait | unchanged: runs when the scheduler is idle | unchanged: runs when the loop is idle |
-| Cycle collection at turn boundaries (D124) | no turns exist; each wait becomes the boundary | each scheduler step is a turn boundary, in a fixed order | turn boundaries follow arrival order |
-| `liveCells()` timing (D92, 19.5) | deterministic | deterministic: the same program and inputs collect at the same points | varies with I/O timing, so a test that checks `liveCells()` across async work can flake |
+| | A | B | C | D |
+| --- | --- | --- | --- | --- |
+| Leak census (D119) | runs after the last wait | runs when the scheduler is idle | runs when the scheduler is idle | runs when the loop is idle |
+| Cycle collection at turn boundaries (D124) | no turns exist; each wait becomes the boundary | each scheduler step is a boundary, in a fixed order | each scheduler step is a boundary, in arrival order | turn boundaries in arrival order |
+| `liveCells()` timing (D92, 19.5) | deterministic | deterministic for the same inputs | deterministic in compiled fan-outs, varies with I/O timing elsewhere | varies with I/O timing |
+| A program that hangs where Node finishes | possible | possible | never | never |
 
-Recommendation: **B**, which is A wherever A applies. With dynamic fan-out covered, most async code in the self-host set compiles to A's loop-and-wait form. The same scheduler, unspecialised, covers what A cannot fix at compile time (spawning from continuations, servers, data-dependent timers, eval, hosts) without a compile error. Every run is deterministic for the same inputs, libuv stays, and the collector's timing (19.5) is reproducible for async programs too. It needs D133 (R1) first, and it decides the shape of U13's job queue.
+Recommendation: **C**. It keeps the user's compiled loop-and-wait wherever it cannot change behaviour, never hangs where Node finishes, keeps libuv, and gets its determinism of output from D133 rather than from the schedule. The price is that collection timing in async programs is reproducible only inside compiled fan-outs. It needs D133 (R1) first, and it decides the shape of U13's job queue.
+
+## Early errors
+
+From the early-error pass (branch `early-errors`, 71a9cce).
+
+### EE2. "Same span" in D132 fails for 2559 test262 variants
+
+D132 turns a TypeScript diagnostic into a note under tsnc's early error when both have the same span. In 2559 test262 variants they report the same mistake at different spans (TypeScript points at a token, tsnc at the whole construct, or the reverse), so the TS diagnostic stays a separate error and the gap check counts a miss.
+
+- **A. Exact spans:** tsnc's pass reports at the span TypeScript uses. Cost: tsnc's spans follow TypeScript's choices rule by rule, not the spec's.
+- **B. Containment:** the TS diagnostic becomes a note under the innermost tsnc early error whose span contains it. Cost: a TS diagnostic inside a larger unrelated tsnc error is attached to it.
+- **C. Same line.** Cost: unrelated errors on one line pair up.
+
+Recommendation: **B**.
+
+### EE3. test262 tests for proposals that are not in ECMA-262
+
+293 negative variants test proposals (`import.source`, `import.defer`) that are not part of ECMA-262 yet. tsnc rejects the syntax because it does not know it, which the harness counts as a pass for a negative test, for the wrong reason.
+
+- **A. Count them as correct rejections.** Cost: the pass is accidental; when the proposals land, the tests flip.
+- **B. Implement the proposals.** Cost: work on syntax that may still change; D16 covers ECMA-262, not proposals.
+- **C. Report them separately** as "proposal, not implemented", neither pass nor fail. Cost: a third result category in the harness.
+
+Recommendation: **C**, so the pass rate counts only what tsnc implements.
+
+### EE4. Early errors in modules reached only through `import()`
+
+A module that is loaded only by a dynamic `import()` and contains an early error: today tsnc reports a compile error for the whole program. In JS, the program runs and the `import()` promise rejects with a `SyntaxError`.
+
+- **A. Compile error** (current). Cost: rejects programs that JS runs, for example one that never takes the `import()` path.
+- **B. A rejected import at run time:** the module is compiled to a stub whose evaluation rejects with the `SyntaxError`, and the compiler reports the error as a warning. Cost: a compiled stub per broken module.
+
+Recommendation: **B**, as JS does.
+
+### EE5. How a file's goal (script or module) is decided
+
+TypeScript 6 with `module: nodenext` treats every file as a module, CommonJS files included, so its early errors for module code (strict mode, `await` as an identifier) apply to files that Node runs as scripts or as CommonJS.
+
+- **A. Node's rules:** `.mjs` and `.cjs` by extension, `.js` by the nearest `package.json` `type`, ESM syntax detection as Node 26 does; tsnc's pass uses that goal, and TypeScript's module-only diagnostics on non-module files become notes. Cost: the goal can differ from what TypeScript assumes.
+- **B. TypeScript's view:** every file is a module. Cost: rejects valid sloppy scripts and CommonJS files, which test262 and npm packages contain.
+- **C. The tsconfig decides** (`moduleDetection`). Cost: settings can make tsnc disagree with Node about the same file.
+
+Recommendation: **A**.
+
