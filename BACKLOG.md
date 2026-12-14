@@ -20,3 +20,6 @@ New work goes here the moment it appears. Items marked "waiting on user" depend 
 - CI for macOS arm64, Linux x86_64, Linux arm64, Windows x86_64.
 - Fork microsoft/TypeScript at v6.0.3 if Q1 picks option A.
 - Heap census at exit in every harness, if Q4's definition of "never leak" is accepted.
+- llvm-bindings fork (Pandapip1/llvm-bindings): fix the leaks (no finaliser or dispose on Context, Module, IRBuilder, TargetMachine), the Linker use after free, the unchecked null in createTargetMachine; then upstream each fix (needs user approval to send). Waiting on Q19 for the freeing interface.
+- llvm-bindings fork: add CreateMemCpy/CreateMemSet, CreateAtomicCmpXchg, CreateFence, tail calls, bitcode read from buffer, host CPU features, DIBuilder composite types, pass pipeline strings; upstream each.
+- LLVM proof: build and run proofs/llvm-bindings on branch llvm-proof once about 3.5 GB disk is free (needs about 0.5 GB).

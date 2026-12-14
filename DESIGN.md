@@ -36,7 +36,12 @@ Binding working rules from the user's AGENTS.md that shape everything below: fix
 
 ## LLVM binding
 
-Filled in by the LLVM proof (branch `llvm-proof`): see STATUS.md.
+@designliquido/llvm-bindings 10.1.0 requires LLVM 23 (its `cmake/LLVM.cmake` rejects older); nixpkgs has `llvmPackages_23` (23.1.5). Coverage read from its source (not yet built here, see STATUS.md):
+
+- Present: about 110 IRBuilder `Create*` ops, 306 intrinsic ids, function/parameter/return attributes, calling conventions, `TargetMachine.emitToFile`/`emitToBuffer` (object and assembly), `InitializeAll*` targets, module Linker, bitcode write.
+- Partial: DIBuilder (no struct, pointer or array debug types); pass manager (default pipeline by opt level, only SROA, EarlyCSE, InstCombine individually, no pipeline strings).
+- Missing: `CreateMemCpy`/`CreateMemSet`, `CreateAtomicCmpXchg`, `CreateFence`, tail-call marking, bitcode read from a buffer, host CPU name and features, ORC JIT, GC statepoints (not needed with RC).
+- Bugs: nothing is ever freed (Context, Module, IRBuilder, TargetMachine wrappers have no finaliser or dispose); `Linker` takes ownership of the source Module while the JS wrapper keeps the raw pointer (use after free); `createTargetMachine` does not check for a null result. These get fixed in our fork Pandapip1/llvm-bindings.
 
 ## Open questions for the user
 
@@ -189,9 +194,16 @@ The decision allows "documented exclusions" but does not say which.
 - **Temporal** (6,775 tests): include or defer.
 - **SharedArrayBuffer, Atomics, Workers** (agents in test262): include or defer.
 - **Annex B, staging.**
-- **How eval tests are identified:** options and counts from the test262 runner are in STATUS.md.
+- **How eval tests are identified** (counts on the pinned suite, 53,999 tests; no `features` tag exists for it):
+  - by directory (`built-ins/eval`, `language/eval-code`, `annexB/language/eval-code`): 826 files; misses eval used elsewhere;
+  - static scan for direct `eval(`: 1,495; indirect forms (`(0,eval)`, `.eval`): 686; `Function(` or `new Function(`: 358; text scans over-match (comments, strings);
+  - runtime detection: `eval` and `Function` throw a distinct "needs eval" error and the runner classes those tests as excluded; exact by construction, no list to maintain. Not counted yet.
+  - Harness files themselves use it: `fnGlobalObject.js` (`Function('return this')`, about 130 tests), `resizableArrayBufferUtils.js` (about 188), `wellKnownIntrinsicObjects.js` (about 10). Excluding those tests loses unrelated coverage; alternatively the compiler could constant-fold `Function('return this')`, which is a special case the rules forbid unless you allow it.
+- **`$262.evalScript`** (33 tests) runs a script string at runtime, which is eval in all but name: exclude with eval, or support it.
+- **`$262.agent`** needs threads, SharedArrayBuffer and `Atomics.wait`; **`$262.createRealm`** needs several realms in one process.
 
-Recommendation: everything in ECMA-262 including Annex B and Temporal; Intl with ICU as a later milestone; staging reported but not gating. Exclusions only for eval and `Function(`.
+Recommendation: everything in ECMA-262 including Annex B and Temporal; Intl with ICU as a later milestone; staging reported but not gating; eval tests identified at runtime by the throwing stub; `evalScript` excluded with eval; realms and agents in scope.
+
 
 ### Q17. Differential testing corpus and comparison
 
@@ -199,8 +211,28 @@ Recommendation: everything in ECMA-262 including Annex B and Temporal; Intl with
 - Real-world corpus: npm package test suites, web-tooling-benchmark, TypeScript's own test cases.
 - What must match: stdout and exit status for sure; uncaught-error output on stderr differs in format (options in STATUS.md).
 
-Recommendation: our own deterministic generator first (Fuzzilli outputs need nondeterminism filtering), plus npm test suites; compare stdout, exit status and the error's name and message only.
+- Module kind of corpus files: the runner compiles each as an ES module while Node decides `.js`/`.ts` by its own detection. Options: require `.mjs`/`.mts`; or force ESM in the Node run.
+- How a compiler reports a negative (expected-error) test: currently a stderr line `test262-error: phase=<parse|resolution|runtime> type=<Name>`; alternative: structured diagnostics output by tscc.
+
+Recommendation: our own deterministic generator first (Fuzzilli outputs need nondeterminism filtering), plus npm test suites; compare stdout, exit status and the error's name and message only; `.mjs`/`.mts` for corpus files; structured diagnostics from tscc for negative tests (tooling needs them anyway), replacing the stderr line.
 
 ### Q18. Name
 
 `tscc` is also the name of an unrelated LLVM TS compiler (cowboycodr/tscc). Keep the name, or rename? Recommendation: keep it; note the clash.
+
+### Q19. How the LLVM binding frees LLVM objects
+
+The binding currently frees nothing. LLVM ownership is nested (Context owns Types and Constants; Module owns Functions; Linker consumes a Module).
+
+- **A. Node-API finalisers, with each wrapper holding a reference to its parent** (a Module wrapper keeps its Context wrapper alive; a consumed Module's wrapper is marked consumed and throws on use). Natural Node-API style; under tscc's RC the finalisers run deterministically at last use. Cost: finaliser order under Node's GC is not deterministic, so parent references are required for safety.
+- **B. Explicit `dispose()` (and `Symbol.dispose` for `using`).** Deterministic everywhere. Cost: a missed dispose is a leak; double dispose must be an error.
+- **C. Both: A as the guarantee, B for prompt release.**
+
+Recommendation: **C**. The fork changes the binding's interface, so upstream may want only part of it.
+
+### Q20. Link LLVM statically or dynamically into the binding
+
+- **A. Static (upstream's choice).** One self-contained `.node`. Cost: about 250 MB of static libraries linked in; large addon, long links.
+- **B. Shared `libLLVM` (nix ships it).** Small addon, fast builds, less disk. Cost: the shipped compiler needs `libLLVM` beside it; a change in our fork.
+
+Recommendation: **B**. One build everywhere; the toolchain ships `libLLVM` next to tscc, as rustc does.
