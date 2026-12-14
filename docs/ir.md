@@ -1,6 +1,6 @@
 # tsnc intermediate representations
 
-Design for review (D35), revised after the user's reviews (D47 to D84). Nothing here is implemented, and no IR code is written until the user approves this document. The review's answers are written in as decided and cited by D-number. Choices still open are in [Questions for the user](#21-questions-for-the-user), marked in the text as **(Qn)**.
+Design for review (D35), revised after the user's reviews (D47 to D84). Nothing here is implemented, and no IR code is written until the user approves this document. The review's answers are written in as decided and cited by D-number. Choices still open are in [Questions for the user](#22-questions-for-the-user), marked in the text as **(Qn)**.
 
 Decisions this document implements: D2, D3, D4, D5/D30, D6, D7/D28, D8, D9, D10/D38, D11/D29, D12, D24/D26/D37, D36, D45, D46, D47 to D55, D57 to D68, D71 to D84, and full ECMA-262 semantics (D16). D75 replaces D27 and D56: deoptimisation uses no stack maps, no unwinder and no deopt bundles.
 
@@ -28,7 +28,8 @@ LLVM facts are from the LLVM 23.1.0 documentation (LangRef, Coroutines, Exceptio
 18. Answers to the conflicts (D74 to D84)
 19. The liveness-aware tracing collector (D76)
 20. SMT integration (D78, D81, D82)
-21. Questions for the user
+21. Proposed additions from the implementation (pending user review)
+22. Questions for the user
 
 ---
 
@@ -765,22 +766,24 @@ type Callee =
   | { k: "external"; sym: Symbol_ };                  // napi_* or C++ symbol (D9, D24)
 
 type LTerm =
-  | { t: "jump"; edge: Edge }
-  | { t: "branch"; cond: ValueId; then: Edge; else: Edge; weight: "none" | "thenCold" | "elseCold" }
-  | { t: "switchInt"; on: ValueId; cases: { v: bigint; edge: Edge }[]; dflt: Edge }
-  | { t: "invoke"; result: ValueId | null; callee: Callee; args: ValueId[]; normal: BlockId; unwind: BlockId | null }
+  | { t: "jump"; edge: LEdge }
+  | { t: "branch"; cond: ValueId; then: LEdge; else: LEdge; weight: "none" | "thenCold" | "elseCold" }
+  | { t: "switchInt"; on: ValueId; cases: { v: bigint; edge: LEdge }[]; dflt: LEdge }
+  | { t: "invoke"; callee: Callee; args: ValueId[]; normal: LEdge; unwind: BlockId | null }   // section 21.8 (proposed)
   | { t: "tailCall"; callee: Callee; args: ValueId[] }                  // musttail (section 13.4)
   | { t: "return"; v: ValueId | null }
   | { t: "throw"; v: ValueId; unwind: BlockId | null }                  // consumes v
   | { t: "resume"; e: ValueId }                                         // cleanup blocks: continue unwinding
-  | { t: "catchRet"; edge: Edge }                                       // leave a catch block to normal code
+  | { t: "catchRet"; edge: LEdge }                                       // leave a catch block to normal code
   | { t: "suspend"; final: boolean; resume: BlockId; destroy: BlockId } // coroutines (section 12)
   | { t: "trap"; reason: "unreachable" | "internal" };
+
+type LEdge = ArgJoin<LType>["edge"];
 ```
 
 Rules:
 
-- Every call that may throw or run JS is an `invoke` terminator. `unwind: null` means the exception leaves the function. The normal successor receives the result as `result`, which is defined at the start of `normal` (like LLVM's invoke).
+- Every call that may throw or run JS is an `invoke` terminator. `unwind: null` means the exception leaves the function. The normal successor receives the result as its first block parameter, followed by the edge's own args (section 21.8, proposed).
 - `unwind` names a `cleanup` or `catch` block. A cleanup block takes one param of type `exn`, releases what the unwinding path owns, and ends in `resume` with that `exn`, or jumps to another cleanup or catch block on the same unwind path. A catch block takes one `exn` param, calls `exnValue` to own the thrown JS value, and leaves with `catchRet` to normal code.
 - `throw` and calls that throw consume their owned arguments on both the normal and the exceptional exit, so an unwind edge carries exactly the owned set from before the call minus the consumed arguments.
 - Guards are not instructions: a guard is a `branch` whose cold side is the deopt sequence lowered from HIR's `deopt` (section 9.7): ordinary calls to resume entries, then `return` or unwind. LIR has no deopt terminator and no frame states.
@@ -813,7 +816,7 @@ LIR has no frame states. HIR's `deopt` terminator is lowered to plain LIR code (
 | L7 | Block kinds: `cleanup` and `catch` blocks are reached only by unwind edges (from `invoke.unwind`, `throw.unwind`) or by jumps from other cleanup blocks; their first param is `exn`; cleanup ends in `resume` or a jump to a cleanup/catch; catch leaves only by `catchRet`; normal blocks never contain `exnValue`. |
 | L8 | A cleanup or catch block, and everything reachable from it before `resume`/`catchRet`, contains no `suspend` and no `tailCall`. |
 | L9 | `suspend` appears only in `coroutine` functions. |
-| L10 | `tailCall`'s callee convention equals the caller's signature shape (section 13.4), all its RC arguments are owned, and the caller owns nothing else at that point. |
+| L10 | `tailCall`'s callee is a generic entry and the caller's LLVM signature is the generic signature (section 13.4; how direct entries tail-call is Q13), all its RC arguments are owned, and the caller owns nothing else at that point. |
 | L11 | `loadRaw`, `storeRaw`, `raw`-typed arithmetic and `intrinsic` appear only in functions compiled from intrinsic-using modules. |
 | L12 | (D75) A `resumeEntry` function is called only from cold blocks lowered from HIR `deopt`; its params are the live values of its resume point in HIR₀, in `live` order, all owned. |
 | L13 | Refcount balance (section 10.4) holds. This rule runs only after Perceus; LIR-pre is checked with L1 to L12. |
@@ -1048,7 +1051,7 @@ Each JS function `f` becomes:
 | LIR function | Signature | Used by |
 |---|---|---|
 | `f.direct` | `(closure: ref borrowed, this: value, p₀ … pₙ₋₁: value or unboxed per speculation) → value` | `callKnown` with a matching argument count |
-| `f.generic` | `(closure: ref borrowed, this: value, newTarget: value, argc: i32, a₀ a₁ a₂ a₃: value, rest: value) → value` | every call through a closure; adapts to `f.direct` (fills missing params with undefined, builds `arguments`/rest from the extra args) |
+| `f.generic` | `(closure: ref borrowed, this: value borrowed, newTarget: value borrowed, argc: i32, a₀ a₁ a₂ a₃: value, rest: value) → value` | every call through a closure; adapts to `f.direct` (fills missing params with undefined, builds `arguments`/rest from the extra args) |
 | `f.resume.K` | `(live₀ … liveₙ₋₁: owned) → value`, one per resume point K used by a deopt site | deopt sequences only (section 9.7) |
 | `f.coro` | coroutine body (generators, async) | the generator/async runtime |
 
@@ -1725,7 +1728,117 @@ How the solver is reached, the budget, caching and use in the JIT are Q9 to Q12.
 
 ---
 
-## 21. Questions for the user
+## 21. Proposed additions from the implementation (pending user review)
+
+Building the IR (branch `ir`) found places where this document was silent or contradicted itself. Each addition below is **proposed, pending user review**; real shape choices are in section 22 (Q13, Q14).
+
+### 21.1 Modules (proposed)
+
+```ts
+type HModule = {
+  files: SourceFile[];                       // 21.6
+  strings: string[]; shapes: Shape[]; icSites: IcSite[]; envLayouts: EnvLayout[];
+  evalContracts: EvalContract[]; assumptions: Assumption[]; heapLocs: HeapLoc[];
+  generic: HFunc0[];                         // HIR₀ of every function, indexed by FuncId: frame states resolve here
+  funcs: HFunc[];                            // the current stage of every function, indexed by FuncId
+};
+type LModule = {
+  files: SourceFile[]; strings: string[]; shapes: Shape[]; icSites: IcSite[];
+  layouts: Layout[]; runtimeFns: RuntimeFn[]; externals: External[];   // 21.3
+  resumePoints: ResumeSig[];                 // 21.13
+  funcs: LFunc[];
+};
+```
+
+Structural sharing (D49) makes keeping `generic` beside `funcs` cheap.
+
+### 21.2 Stage as a sum type (proposed)
+
+```ts
+type HFunc = HFunc0 | HFuncS;
+type HFunc0 = HFuncBase & { stage: "generic"; resumePoints: ResumePoint[] };
+type HFuncS = HFuncBase & { stage: "speculated"; frameStates: FrameState[]; virtualObjects: VirtualObject[] };
+```
+
+H10 becomes a type fact: guards, `deopt`, stated `i32` and `materialize` are allowed only in `HFuncS`.
+
+### 21.3 Tables (proposed)
+
+```ts
+type Layout = { id: LayoutId; kind: CellKind | "stackObject"; fields: { ty: LType; offset: number }[];
+                tail: { k: "none" } | { k: "array"; elem: LType; lengthField: number } };
+type RuntimeFn = { id: RuntimeFnId; name: StringId; sig: LSig; mayThrow: boolean; mayCallJs: boolean;
+                   allocates: boolean; reads: boolean; writes: boolean };
+type External = { sym: Symbol_; sig: LSig; mayThrow: boolean };   // napi_* and C++; all effects assumed
+type EnvLayout = { id: EnvLayoutId; slots: { binding: BindingId; name: StringId }[] };
+type BindingId = Brand<number, "BindingId">;
+```
+
+`invoke` is required exactly for `mayThrow || mayCallJs` callees; `callRuntimeNT` for the rest.
+
+### 21.4 Spans in the text form (proposed)
+
+`@<fileId>:<start>..<end>` (UTF-16 offsets), printed after the instruction. It parses back exactly; line and column are derived, never printed.
+
+### 21.5 Binding links (proposed)
+
+`boxNew`, `envNew` slots and `ContractBinding` carry `binding: BindingId` (globals carry their name). `HFuncBase` gains `captures: BindingId[]`, so H15 checks `closure.captures.length === captures.length` of the target.
+
+### 21.6 Intrinsic modules and the machine constant (proposed)
+
+```ts
+type SourceFile = { id: FileId; path: StringId; importsIntrinsics: boolean };
+```
+
+H13 and L11 check the function's `span.file`. A new HIR op, `{ op: "machineInt"; m: "i1" | "i8" | "i16" | "i32" | "i64"; v: bigint }`, makes machine constants, including the `finally` tag. It is pure.
+
+### 21.7 Effects relative to HIR₀ (proposed)
+
+Every HIRₛ instruction with effect W or J carries `after: { func: FuncId; resume: ResumeId }`, the HIR₀ resume point right after it (the callee's own point when inlined). Passes keep it, since it is part of the instruction. H11's dataflow is: the current point is the `after` of the latest W/J instruction, and at a block join all predecessors must agree; every guard's frame state must name the current point.
+
+### 21.8 Invoke result (proposed)
+
+`invoke.normal` is an edge. Its target's first block parameter is the call result (when the callee returns a value), followed by the edge args. This matches the block-argument form of LIR (D48) and the existing example. The balance rule's "add the result" applies to that parameter.
+
+### 21.9 Operand types of speculated and LIR ops (proposed)
+
+| Op | Operand types |
+|---|---|
+| `i32` | `{int32}` both |
+| `f64`, `cmpNum` | `{int32, double}` both (int32 converts) |
+| `slotLoad`/`slotStore`/`shapeTransition` | `obj`: `shapes` fact containing the named shape |
+| `elemLoad`/`elemStore` | `arr`: `array` or `typedArray` matching `kind`; `index`: `{int32}` |
+| `arrayLength` | `array`; `stringLength`, `stringConcat`: `{string}` |
+| `boxLoad`/`boxStore` | `box`; `envLoad`/`envStore`: `env` with a slot in range |
+| `checkInit` | any JS type, `empty` allowed |
+| generic JS ops | `value` without `empty` (H17) |
+| LIR `iarith`/`icmp` | equal int widths; `farith`/`fcmp`: equal float widths; `boxInt32`: `int 32`; `boxF64`: `float 64`; `boxBool`: `int 1` |
+
+### 21.10 `newTarget` in the generic entry (proposed)
+
+Borrowed, like `this` (section 9.3 now says so).
+
+### 21.11 Immediates in `value` (proposed)
+
+A `value` is an RC type for the balance rule whatever it holds, so every owned `value` is consumed exactly once. At run time, `retain` and `release` of a non-cell do nothing; the fast path's cell test folds away for known immediates. `valueConst` results are static borrows, like `staticCell`.
+
+### 21.12 Tail-call signatures
+
+L10 now matches section 13.4: tail calls go to generic entries from functions with the generic signature. How a direct entry makes a proper tail call is Q13.
+
+### 21.13 Resume-entry signatures in LIR (proposed)
+
+`LModule.resumePoints` holds, per (function, resume point) that a deopt site uses, the LIR types of its live values, copied from HIR₀ at lowering. L12 checks calls against it. Its form follows the answer to Q1.
+
+### 21.14 NaN constants (proposed)
+
+The runtime canonicalises every NaN (section 3.1), so the IR does too. A HIR `number` or LIR `float` constant whose bits are a NaN must be the canonical quiet NaN (new rules H20 and L14). It prints as `NaN`, so the text form round-trips.
+
+### 21.15 The intrinsics table
+
+D67 decided one generated table but not its source; that is Q14.
+
+## 22. Questions for the user
 
 **Q1. Twin resume entries.**
 - A: one function per resume point, duplicating shared code. Cost: code size can grow with the square of a function's size.
@@ -1789,3 +1902,15 @@ How the solver is reached, the budget, caching and use in the JIT are Q9 to Q12.
 - A: libtsm carries z3. Cost: size and JIT latency.
 - B: no; evals inside JIT-compiled code count as unbounded (D82). Cost: less narrowing inside eval code.
 - Recommendation: B.
+
+**Q13. Proper tail calls from direct entries.** `musttail` needs the caller's and the callee's prototypes to match, and a direct entry has its own signature.
+- A: a function whose body has a tail call gets a direct entry with the generic signature. Cost: those functions lose unboxed parameters.
+- B: `tailcc` with `tail`, which LLVM guarantees to optimise for that convention even when signatures differ (to prove on llvm-proof for every target). Cost: depends on per-target backend support.
+- C: the tail call goes through a trampoline. Cost: slower calls.
+- Recommendation: A now, and B if the proof holds.
+
+**Q14. The source of the intrinsics table (D67).**
+- A: a TypeScript data module in `packages/intrinsics` (a typed `const` array of `IntrinsicDef`). The `.d.ts`, the Node simulation, the HIR ids and the LIR lowering are generated from it. Cost: a generator step in the build.
+- B: a JSON or TOML file. Cost: untyped, and needs its own schema check.
+- C: the `.d.ts` with annotations as the source. Cost: the effects and lowering are parsed out of comments.
+- Recommendation: A.
