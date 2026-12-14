@@ -22,6 +22,7 @@ export type FrontendInput = {
   readonly rootNames: readonly string[];
   readonly options: ts.CompilerOptions;
   readonly configDiagnostics: readonly ts.Diagnostic[];
+  readonly host: ts.CompilerHost | null;
 };
 
 export const createFrontend = (input: FrontendInput): FrontendResult => {
@@ -29,6 +30,7 @@ export const createFrontend = (input: FrontendInput): FrontendResult => {
     rootNames: input.rootNames,
     options: input.options,
     configFileParsingDiagnostics: input.configDiagnostics,
+    ...(input.host === null ? {} : { host: input.host }),
   });
   const early = [
     ...phased("config", program.getConfigFileParsingDiagnostics()),

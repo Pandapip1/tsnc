@@ -15,14 +15,20 @@ export const compile = (invocation: Invocation, host: CompilerHost): readonly Di
     return [plain("error", `no tsconfig.json found for ${invocation.input}`)];
   }
   const read = host.readConfig(configPath);
-  if (read.kind === "err") return [fromTypeScript({ phase: "config", diagnostic: read.error })];
+  if (read.kind === "err") return [fromTypeScript({ phase: "config", diagnostic: read.error }, { noEmitOnError: false })];
   const config = read.value;
+  const options = { ...config.options, noEmit: true };
   const result = createFrontend({
     rootNames: [invocation.input],
-    options: { ...config.options, noEmit: true },
+    options,
     configDiagnostics: config.errors,
+    host: null,
   });
-  return result.kind === "diagnostics"
-    ? result.diagnostics.map(fromTypeScript)
-    : [plain("error", "code generation is not implemented")];
+  if (result.kind === "program") return [plain("error", "code generation is not implemented")];
+  const diagnostics = result.diagnostics.map((phased) =>
+    fromTypeScript(phased, { noEmitOnError: config.options.noEmitOnError === true }),
+  );
+  return diagnostics.some((diagnostic) => diagnostic.level === "error")
+    ? diagnostics
+    : [...diagnostics, plain("error", "code generation is not implemented")];
 };
