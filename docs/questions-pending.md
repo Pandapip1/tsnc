@@ -524,3 +524,32 @@ The U1h agent finds libuv through pkg-config, the same way D21 finds ICU, and ad
 - **C. libuv vendored and built with the runtime.** Cost: a copy of libuv to keep current; a second build system in the repo.
 
 Recommendation: **A**, confirming what the agent did.
+
+### EE6. How tsnc decides sloppy or strict for JS input
+
+TypeScript 6 deprecates `alwaysStrict: false`. Today the early-error pass reads that option (early-errors/index.ts:161), and the gap check sets `ignoreDeprecations` to get sloppy code, which silences a checker.
+
+- **A. Spec rules only, for every input:** strictness comes from the Module goal, `"use strict"` directives and class bodies; no tsconfig option is read. Cost: a `.ts` script without a directive runs sloppy, unlike what tsc 6 emits.
+- **B. Follow TypeScript 6: every file is strict.** Cost: valid sloppy JS (`with`, Annex B functions, legacy octal) is rejected, against D16; about half the test262 sloppy variants fail.
+- **C. By file kind:** `.ts`, `.mts`, `.cts` are always strict (TypeScript 6 has no sloppy TS); `.js`, `.cjs`, `.mjs` follow the spec rules; no option is read. Cost: two rules to explain. The gap check then runs test262 as `.js` files, which also stops TS-only parses such as `a < b > (c)` as a generic call from applying.
+
+Recommendation: **C**.
+
+### EE7. `await` in a class field initializer: the spec text against a staging test
+
+test262 `staging/sm/fields/await-identifier-module-3.js` is `async () => class { x = await 1 }` in a module, marked as a parse error. In the current draft, FieldDefinition's Initializer takes [?Await] from the enclosing class (ClassElement[Yield, Await] to FieldDefinition[?Yield, ?Await]), and no early-error rule forbids `await` or `yield` there, so by the spec text it is valid. Engines and the staging test reject it; TypeScript reports TS1308.
+
+- **A. Follow the spec text and accept it.** The staging test stays a recorded divergence, and TS1308 there stays unowned under D132. Raising it with TC39 as a likely spec bug needs the user's approval to send.
+- **B. Follow the engines and the staging test:** add a rule that a field initializer has no [Await] or [Yield]. Cost: a rule the spec does not contain, with no clause to cite (against D100).
+
+Recommendation: **A**, with the TC39 report queued for approval.
+
+### EE8. Which Unicode data tsnc uses
+
+The early-error pass's RegExp pattern check and identifier rules (ID_Start, ID_Continue) must not use the host's data (principle 7, D115). ECMA-262 asks for the latest Unicode version.
+
+- **A. Pin one Unicode version's UCD files,** downloaded by URL with checksums (PropertyAliases, PropertyValueAliases, DerivedCoreProperties, DerivedGeneralCategory, Scripts, ScriptExtensions, emoji-data, emoji-sequences and the string properties); a script in the repo generates compact range tables, which are committed. Bumping the version is one line plus regeneration.
+- **B. The `@unicode/unicode-<version>` npm package** (as regexpu uses). Cost: an extra large dependency, no parsing code of our own.
+- **C. The system ICU tsnc links for Intl.** Cost: the data depends on the build host's ICU version; not reproducible.
+
+Recommendation: **A**, with the latest released Unicode version; runtime RegExp (CS13) and identifier handling use the same generated tables.
