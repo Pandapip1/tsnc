@@ -13,7 +13,7 @@ How the LIR verifier and the refcount-balance check can break, and what this fil
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { parseLir, verifyLirCountedModule, verifyLirModule } from "../src/ir/index.js";
-import type { LirDiagnostic, LirRule, LirWhy } from "../src/ir/index.js";
+import type { IntrinsicDef, LirDiagnostic, LirRule, LirWhy } from "../src/ir/index.js";
 
 const header = `lir
 strings [s"f"]
@@ -550,13 +550,13 @@ b2(): normal
   return v=%8`);
     expectRule(counted(text), "L13", "borrowInvalid");
   });
-  test("L13 a select of references is neither owned nor borrowed", () => {
+  test("L4 a select of references is a type error (D155)", () => {
     const text = one(`b0(%0: value): normal
   %1 = tagTest a=%0 test=int32${sp}
   %2 = select c=%1 a=%0 b=%0${sp}
-  %3 = retain a=%2${sp}
+  %3 = retain a=%0${sp}
   return v=%3`);
-    expectRule(counted(text), "L13", "retainInvalid");
+    expectRule(pre(text), "L4", "operandType");
   });
   test("L13 a loadRaw reference is a borrow invalidated by stores", () => {
     const text = one(`b0(%0: value): normal
@@ -625,5 +625,20 @@ b3(): normal
     expectRule(viaLoad, "L13", "borrowInvalid");
     const viaAlias = counted(loop(`%7 = kindTest a=%6 kinds=[box]${sp}`));
     expectRule(viaAlias, "L13", "borrowInvalid");
+  });
+  test("L4 an intrinsic with a reference result is a type error (D155)", () => {
+    const def = (result: IntrinsicDef["result"]): IntrinsicDef => ({
+      id: 0 as IntrinsicDef["id"],
+      name: "x",
+      params: [],
+      result,
+      effects: { throws: false, allocates: false, reads: false, writes: false },
+      lower: { k: "llvm", name: "x" },
+    });
+    const text = one(`b0(%0: value): normal\n  %1 = intrinsic id=intr0 args=[]${sp}\n  %2 = retain a=%0${sp}\n  return v=%2`);
+    const m = parseLir(lir(text)).module;
+    expectRule(verifyLirModule(m, [def({ k: "js" })]), "L4", "rcResult");
+    expectRule(verifyLirModule(m, [def({ k: "ref", kinds: ["box"] })]), "L4", "rcResult");
+    assert.ok(!verifyLirModule(m, [def({ k: "machine", m: "i64" })]).some((d) => d.why === "rcResult"));
   });
 });

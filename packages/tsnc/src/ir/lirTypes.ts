@@ -150,7 +150,7 @@ export const typeLOp = (
     }
     case "select": {
       const ta = typeOf(op.a);
-      return { checks: [{ v: op.c, ok: (t) => lEqual(t, L_I1) }, ...same(op.a, op.b, () => true)], result: ta ?? "bad" };
+      return { checks: [{ v: op.c, ok: (t) => lEqual(t, L_I1) }, ...same(op.a, op.b, (t) => !isRc(t))], result: ta ?? "bad" };
     }
     case "boxInt32":
       return { checks: [{ v: op.a, ok: (t) => lEqual(t, L_I32) }], result: L_VALUE };

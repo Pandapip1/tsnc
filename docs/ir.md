@@ -702,7 +702,7 @@ type LOp =
   | { op: "farith"; o: "add" | "sub" | "mul" | "div" | "rem" | "neg"; a: ValueId; b: ValueId | null }
   | { op: "fcmp"; o: "oeq" | "one" | "olt" | "ole" | "ogt" | "oge" | "ueq" | "une" | "uno"; a: ValueId; b: ValueId }
   | { op: "conv"; o: "zext" | "sext" | "trunc" | "sitofp" | "uitofp" | "fptosi" | "fpext" | "fptrunc" | "bitcast" | "toInt32"; a: ValueId; to: LType }
-  | { op: "select"; c: ValueId; a: ValueId; b: ValueId }
+  | { op: "select"; c: ValueId; a: ValueId; b: ValueId }      // c: int 1; a, b and the result: one type, never RC (D155)
   // tagged values
   | { op: "boxInt32"; a: ValueId } | { op: "boxF64"; a: ValueId } | { op: "boxBool"; a: ValueId }
   | { op: "boxRef"; a: ValueId }                               // ref → value; ownership moves (no count change)
@@ -817,7 +817,7 @@ LIR has no frame states. HIR's `deopt` terminator is lowered to plain LIR code (
 | L2 | Every use is dominated by its definition; block params dominate their block; edge args are uses at the end of the predecessor. |
 | L3 | Every edge passes exactly as many args as the target has params, each a subtype of the param type. |
 | L3a | (D48) A `tuple` value is used only by `extract` with an index in range; it is never an edge arg, call arg, frame-state slot or return value. |
-| L4 | Operand and result types per the op table; `boxRef`/`unboxRef` change type, never count. |
+| L4 | Operand and result types per the op table; `boxRef`/`unboxRef` change type, never count. An RC-typed `select` is a type error (lowering uses a branch with an owned block parameter), and no `intrinsic` has an RC result (D155). |
 | L5 | `unboxRef`, `unboxInt32`, `unboxF64`, `unboxBool`, `loadField` on a `value` are dominated by a `tagTest`/`kindTest` branch that proves the operand's tag and kind on every path (the "proven tag" dataflow), or the operand's type already proves it. |
 | L6 | A value of type `stack` is never stored (`storeField`, `storeSlot`, `initField`, `storeRaw`), returned, passed to an owned parameter, passed to `jsGeneric` or `external` callees, captured, or live across `suspend`. |
 | L7 | Block kinds: `cleanup` and `catch` blocks are reached only by unwind edges (from `invoke.unwind`, `throw.unwind`) or by jumps from other cleanup blocks; their first param is `exn`; cleanup ends in `resume` or a jump to a cleanup/catch; catch leaves only by `catchRet`; normal blocks never contain `exnValue`. |
@@ -1857,6 +1857,8 @@ Every HIRₛ instruction with effect W or J carries `after: { func: FuncId; resu
 | `checkInit` | any JS type, `empty` allowed |
 | generic JS ops | `value` without `empty` (H17) |
 | LIR `iarith`/`icmp` | equal int widths; `farith`/`fcmp`: equal float widths; `boxInt32`: `int 32`; `boxF64`: `float 64`; `boxBool`: `int 1` |
+| LIR `select` | `c`: `int 1`; `a`, `b` and the result: one type, not `value` or `ref` (D155) |
+| LIR `intrinsic` | result never `value` or `ref`: such intrinsics lower to the matching LIR op or runtime call (D155) |
 
 ### 21.10 `newTarget` in the generic entry (D99)
 

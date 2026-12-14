@@ -44,7 +44,7 @@ export type LirWhy = {
   readonly L2: "undefined" | "notDominated";
   readonly L3: "argCount" | "argType";
   readonly L3a: "tupleUse" | "extractIndex";
-  readonly L4: "operandType" | "operandCount" | "resultPresence" | "badRef" | "callForm";
+  readonly L4: "operandType" | "operandCount" | "resultPresence" | "badRef" | "callForm" | "rcResult";
   readonly L5: "unproven" | "kindUnproven";
   readonly L6: "stackEscapes" | "stackAcrossSuspend";
   readonly L7: "entry" | "unwindTarget" | "exnParam" | "cleanupExit" | "catchExit" | "exnValueInNormal" | "catchRetOutside" | "resumeOutside";

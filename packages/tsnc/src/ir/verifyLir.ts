@@ -277,6 +277,7 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
       if (inst.op.op === "float" && !canonicalFloat(inst.op.bits, inst.op.raw)) report("L14", "nanNotCanonical", where);
       if (inst.result !== null && isRcType(types.get(inst.result)) && !RC_PRODUCERS.has(inst.op.op))
         report("L15", "rcProducer", where, [inst.result]);
+      if (inst.op.op === "intrinsic" && inst.result !== null && isRcType(types.get(inst.result))) report("L4", "rcResult", where);
       if (inst.op.op === "callRuntimeNT") {
         const rt = module.runtimeFns[inst.op.fn];
         if (rt !== undefined && (rt.mayThrow || rt.mayCallJs)) report("L4", "callForm", where);
