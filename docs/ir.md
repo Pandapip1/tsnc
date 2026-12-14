@@ -327,7 +327,8 @@ type HOp =
   // allocation of JS objects
   | { op: "newObject"; proto: ValueId | "objectPrototype" | "null"; predicted: ShapeId | null }
   | { op: "newArray"; elems: (ValueId | "hole")[] }                 // D159: no spread, pure
-  | { op: "newArraySpread"; elems: (Arg | "hole")[] }               // D159: with spread elements, J
+  | { op: "newArraySpread"; before: (ValueId | "hole")[]; spread: ValueId; after: (Arg | "hole")[] }
+      // D159: elements before the first spread, the first spread, then the rest; at least one spread by construction; J
   | { op: "restArray"; from: number }                                // rest parameter
   | { op: "argumentsObject"; mapped: Binding["id"][] | null }        // null: unmapped (strict or non-simple params)
   // calls
@@ -584,7 +585,7 @@ The verifier is a pure function `verifyHir(module, func) → Diagnostic[]`. Each
 | H10 | Guards, `deopt`, `i32` with a state and `materialize` appear only in HIRₛ; `resumePoints` is non-empty only in HIR₀. |
 | H11 | Every frame state satisfies section 4.6: its slot count equals the resume point's `live` count; every slot's value is available at every use of the state; no W or J instruction lies between the state's resume point image and the guard (checked by the "current resume point" dataflow). |
 | H12 | `outer` chains are acyclic and end in a state of the function being verified; a `callResult` slot appears exactly once in every outer frame and never in the innermost frame, and the outer frame's resume point is the one right after the inlined call. |
-| H13 | Values of type `cell` appear only in functions compiled from modules that import `tsnc:intrinsics`, and only as operands of intrinsics whose parameter is `ref` (D157). Values of type `machine` appear only in functions compiled from modules that import `tsnc:intrinsics`, and never flow into JS ops; the one exception is a `finally` completion tag (section 7.4), which is an `i32` constant or phi used only by `switch` terminators and phis. |
+| H13 | Values of type `cell` appear only in functions compiled from modules that import `tsnc:intrinsics`, and never flow into JS ops or typed HIR ops; only an intrinsic's `ref` parameter, a phi or a frame state may take one (D157). Values of type `machine` appear only in functions compiled from modules that import `tsnc:intrinsics`, and never flow into JS ops; the one exception is a `finally` completion tag (section 7.4), which is an `i32` constant or phi used only by `switch` terminators and phis. |
 | H14 | Every binding with home `ssa` has no `boxNew`/`envStore` for it, and no binding named by a contract has home `ssa` or `captured`. |
 | H15 | The function is closed: every `closure` names an existing function whose capture count equals `captures.length`. |
 | H16 | No block is unreachable from the entry (unreachable blocks are deleted by the pass that made them, not by a later cleanup). |
@@ -596,7 +597,7 @@ H16 matters for principle 2: a pass leaves its output fully valid, so no "cleanu
 
 ### 4.9 Text form (HIR)
 
-A module prints as its interned tables (strings, files, bindings, shapes, IC sites, env layouts, contracts, assumptions, heap locations) in id order, then the `generic` functions (HIR₀) and the `funcs` (the current stage), one function per paragraph. Values print as `%n`, blocks as `bN`, strings as `s"..."` with JSON escapes, numbers by their shortest round-trip decimal (`Number.prototype.toString`) with `-0`, `NaN` and `Infinity` spelled out; IEEE bits are never shown. Each instruction is one line, with its span as `@file:start..end` (UTF-16 offsets, section 21.4) at the end. An op prints its leading run of atomic fields (values, blocks, edges, enums, numbers, strings) positionally, comma-separated, and the rest as `name=value` in type-definition order (D156); the parser also accepts the `name=value` spelling for positional fields. The printer never prints anything that depends on memory addresses, timing or hash order. `parse(print(m))` equals `m`, and `print(parse(t)) === t` for every printed `t`.
+A module prints as its interned tables (strings, files, bindings, shapes, IC sites, env layouts, contracts, assumptions, heap locations) in id order, then the `generic` functions (HIR₀) and the `funcs` (the current stage), one function per paragraph. Values print as `%n`, blocks as `bN`, strings as `s"..."` with JSON escapes, numbers by their shortest round-trip decimal (`Number.prototype.toString`) with `-0`, `NaN` and `Infinity` spelled out; IEEE bits are never shown. Each instruction is one line, with its span as `@file:start..end` (UTF-16 offsets, section 21.4) at the end. An op prints its leading run of atomic fields (values, blocks, edges, enums, numbers, strings) positionally, comma-separated, and the rest as `name=value` in type-definition order (D156). The printer never prints anything that depends on memory addresses, timing or hash order. `parse(print(m))` equals `m`, and `print(parse(t)) === t` for every printed `t`.
 
 This example is generated by the printer; the IR test suite checks that it parses and prints back unchanged (D156).
 
@@ -880,9 +881,11 @@ This example is generated by the printer and checked by the IR test suite (D156)
 
 ```tsnc-lir
 lir
-strings []
+strings [
+  s"app.ts"
+]
 files [
-  (id=file0 path=str0 importsIntrinsics=false)
+  (id=file0 path=s"app.ts" importsIntrinsics=false)
 ]
 shapes []
 icSites []

@@ -12,6 +12,7 @@ Diagnostics are compared as data, not as text.
 */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { swap } from "./ir-swap.js";
 import { parseHir, ParseError, verifyHir, verifyHirModule } from "../src/ir/index.js";
 import type { HFunc0, HirDiagnostic, HirRule, HirWhy, HModule, IntrinsicDef, VerifyContext } from "../src/ir/index.js";
 
@@ -168,7 +169,7 @@ const generic = fn(
 );
 
 const withEntries = (body: string, entry = "(func=fn0 resume=r0)"): string =>
-  body.replace(/^(b\d+: handler=\S+)$/gm, `$1 entry=${entry} origin=none`);
+  swap(body, /^(b\d+: handler=\S+)$/gm, `$1 entry=${entry} origin=none`);
 const speculated = (body: string, states = "(id=fs0 func=fn0 resume=r1 slots=[value(v=%3)] outer=none)", virtuals = ""): string =>
   fn(0, NORMAL, withEntries(body), specTables(states, virtuals), "speculated");
 
@@ -225,11 +226,11 @@ describe("HIR verifier: valid IR passes", () => {
 
 describe("HIR verifier: each rule rejects a minimal violation", () => {
   test("H1 ids out of order", () => {
-    const text = VALID["branchAndPhi"]!.replace("%4 = number", "%9 = number");
+    const text = swap(VALID["branchAndPhi"]!, "%4 = number", "%9 = number");
     expectRule(diagnose(text), "H1", "order");
   });
   test("H1 table id differs from its index", () => {
-    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("(id=fs0", "(id=fs3")), "H1", "tableId");
+    expectRule(diagnoseSpeculated(swap(VALID_SPECULATED, "(id=fs0", "(id=fs3")), "H1", "tableId");
   });
   test("H2 use of an undefined value", () => {
     expectRule(diagnose(body(`b0: handler=none\n  return %42`)), "H2", "undefined");
@@ -246,13 +247,13 @@ b2: handler=none
     expectRule(diagnose(text), "H2", "notDominated");
   });
   test("H3 phi with the wrong number of incoming values", () => {
-    expectRule(diagnose(VALID["branchAndPhi"]!.replace("[b0: %3, b1: %4]", "[b0: %3]")), "H3", "incomingCount");
+    expectRule(diagnose(swap(VALID["branchAndPhi"]!, "[b0: %3, b1: %4]", "[b0: %3]")), "H3", "incomingCount");
   });
   test("H3 phi incoming out of predecessor order", () => {
-    expectRule(diagnose(VALID["branchAndPhi"]!.replace("[b0: %3, b1: %4]", "[b1: %4, b0: %3]")), "H3", "incomingFrom");
+    expectRule(diagnose(swap(VALID["branchAndPhi"]!, "[b0: %3, b1: %4]", "[b1: %4, b0: %3]")), "H3", "incomingFrom");
   });
   test("H3 incoming value not a subtype of the phi type", () => {
-    expectRule(diagnose(VALID["branchAndPhi"]!.replace("phi value", "phi js(prims={int32} obj=none)")), "H3", "incomingType");
+    expectRule(diagnose(swap(VALID["branchAndPhi"]!, "phi value", "phi js(prims={int32} obj=none)")), "H3", "incomingType");
   });
   test("H3 phi in a block with one predecessor", () => {
     const text = body(`b0: handler=none
@@ -287,10 +288,10 @@ b1: handler=none
     expectRule(diagnose(text), "H5", "caseDuplicate");
   });
   test("H6 handler that does not start with caught", () => {
-    expectRule(diagnose(VALID["tryCatch"]!.replace("%6 = caught", "%6 = undefined")), "H6", "handlerStart");
+    expectRule(diagnose(swap(VALID["tryCatch"]!, "%6 = caught", "%6 = undefined")), "H6", "handlerStart");
   });
   test("H6 handler reached by a normal edge", () => {
-    expectRule(diagnose(VALID["tryCatch"]!.replace("return %5", "jump b2")), "H6", "handlerNormalEdge");
+    expectRule(diagnose(swap(VALID["tryCatch"]!, "return %5", "jump b2")), "H6", "handlerNormalEdge");
   });
   test("H6 caught outside a handler", () => {
     expectRule(diagnose(body(`b0: handler=none\n  %4 = caught${sp}\n  return %4`)), "H6", "caughtElsewhere");
@@ -299,22 +300,22 @@ b1: handler=none
     expectRule(diagnose(body(`b0: handler=b0\n  %4 = caught${sp}\n  return %4`)), "H6", "handlerIsEntry");
   });
   test("H7 handler uses a value defined inside the protected block", () => {
-    expectRule(diagnose(VALID["tryCatch"]!.replace('%7 = binary "+", %6, %4', '%7 = binary "+", %6, %5')), "H7", "handlerSees");
+    expectRule(diagnose(swap(VALID["tryCatch"]!, '%7 = binary "+", %6, %4', '%7 = binary "+", %6, %5')), "H7", "handlerSees");
   });
   test("H8 yield outside a generator", () => {
-    expectRule(diagnose(VALID["generator"]!.replace("generator(strict=true async=false)", NORMAL)), "H8", "yieldKind");
+    expectRule(diagnose(swap(VALID["generator"]!, "generator(strict=true async=false)", NORMAL)), "H8", "yieldKind");
   });
   test("H8 await outside an async function", () => {
     expectRule(diagnose(body(`b0: handler=none\n  await %1, b1, b1\nb1: handler=none\n  %4 = resumed${sp}\n  return %4`)), "H8", "awaitKind");
   });
   test("H8 suspension target without resumed", () => {
-    expectRule(diagnose(VALID["generator"]!.replace("%4 = resumed", "%4 = undefined")), "H8", "targetStart");
+    expectRule(diagnose(swap(VALID["generator"]!, "%4 = resumed", "%4 = undefined")), "H8", "targetStart");
   });
   test("H8 resumed outside a suspension target", () => {
     expectRule(diagnose(body(`b0: handler=none\n  %4 = resumed${sp}\n  return %4`)), "H8", "resumedElsewhere");
   });
   test("H9 tail call in sloppy code", () => {
-    expectRule(diagnose(VALID["tailCall"]!.replace(NORMAL, SLOPPY)), "H9", "tailCallKind");
+    expectRule(diagnose(swap(VALID["tailCall"]!, NORMAL, SLOPPY)), "H9", "tailCallKind");
   });
   test("H9 tail call inside a try region", () => {
     const text = body(`b0: handler=none
@@ -327,22 +328,22 @@ b2: handler=none
     expectRule(diagnose(text), "H9", "tailCallHandler");
   });
   test("H10 is a type fact: the parser rejects HIRs-only ops and terminators in HIR0", () => {
-    assert.throws(() => moduleOf(generic.replace("  %4 = number 1", `  guardAssumption asm0, fs0${sp}\n  %4 = number 1`)), ParseError);
+    assert.throws(() => moduleOf(swap(generic, "  %4 = number 1", `  guardAssumption asm0, fs0${sp}\n  %4 = number 1`)), ParseError);
     assert.throws(() => moduleOf(body(`b0: handler=none\n  deopt fs0`)), ParseError);
     assert.throws(() => moduleOf(body(`b0: handler=none\n  %4 = i32 add, %1, %1, fs0${sp}\n  return %1`)), ParseError);
     assert.throws(() => moduleOf(body(`b0: handler=none entry=(func=fn0 resume=r0)\n  return %1`)), ParseError);
   });
   test("H11 frame state slot count differs from the resume point", () => {
-    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("slots=[value(v=%3)]", "slots=[]")), "H11", "slotCount");
+    expectRule(diagnoseSpeculated(swap(VALID_SPECULATED, "slots=[value(v=%3)]", "slots=[]")), "H11", "slotCount");
   });
   test("H11 guard names a missing frame state", () => {
-    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("i32 add, %4, %5, fs0", "i32 add, %4, %5, fs4")), "H11", "badState");
+    expectRule(diagnoseSpeculated(swap(VALID_SPECULATED, "i32 add, %4, %5, fs0", "i32 add, %4, %5, fs4")), "H11", "badState");
   });
   test("H11 frame state slot not available at the guard", () => {
-    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("slots=[value(v=%3)]", "slots=[value(v=%6)]")), "H11", "slotUnavailable");
+    expectRule(diagnoseSpeculated(swap(VALID_SPECULATED, "slots=[value(v=%3)]", "slots=[value(v=%6)]")), "H11", "slotUnavailable");
   });
   test("H11 frame state names a missing resume point", () => {
-    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("resume=r1 slots", "resume=r5 slots")), "H11", "badResume");
+    expectRule(diagnoseSpeculated(swap(VALID_SPECULATED, "resume=r1 slots", "resume=r5 slots")), "H11", "badResume");
   });
   test("H12 cyclic outer chain", () => {
     const states = "(id=fs0 func=fn0 resume=r0 slots=[value(v=%3)] outer=fs1), (id=fs1 func=fn0 resume=r0 slots=[callResult] outer=fs0)";
@@ -389,6 +390,31 @@ b2: handler=none
     const narrower = [def(0, [], { k: "ref", kinds: ["box", "env", "dynEnv"] }), def(1, [{ k: "ref", kinds: ["box", "env"] }], null)];
     expectRule(diagnose(ok, { intrinsics: narrower, importsIntrinsics: true }), "H4", "operandType");
   });
+  test("H13 a cell may flow through a phi but not into a typed op (D157)", () => {
+    const def = (id: number, params: IntrinsicDef["params"], result: IntrinsicDef["result"]): IntrinsicDef => ({
+      id: id as IntrinsicDef["id"],
+      name: `i${id}`,
+      params,
+      result,
+      effects: { throws: false, allocates: false, reads: false, writes: false },
+      lower: { k: "llvm", name: "x" },
+    });
+    const intrinsics = [def(0, [], { k: "ref", kinds: ["box"] }), def(1, [{ k: "ref", kinds: ["box"] }], null)];
+    const phi = body(`b0: handler=none
+  %4 = intrinsic intr0 args=[%1]${sp}
+  %5 = toBoolean %1${sp}
+  branch %5, b1, b2
+b1: handler=none
+  jump b2
+b2: handler=none
+  %6 = phi cell(kinds=[box]) [b0: %4, b1: %4]
+  intrinsic intr1 args=[%6]${sp}
+  return %1`);
+    assert.deepStrictEqual(diagnose(swap(phi, "intrinsic intr0 args=[%1]", "intrinsic intr0 args=[]"), { intrinsics, importsIntrinsics: true }), []);
+    const typed = body(`b0: handler=none\n  %4 = intrinsic intr0 args=[]${sp}\n  %5 = inc %4${sp}\n  return %1`);
+    expectRule(diagnose(typed, { intrinsics, importsIntrinsics: true }), "H13", "cellIntoJs");
+    assert.ok(!diagnose(typed, { intrinsics, importsIntrinsics: true }).some((d) => d.rule === "H4"));
+  });
   test("H14 boxed binding whose home is ssa", () => {
     const text = body(`b0: handler=none\n  %4 = boxNew %1, bind0${sp}\n  return %1`);
     expectRule(diagnose(text, { bindings: '(id=bind0 name=s"x" kind=let home=ssa)' }), "H14", "ssaBoxed");
@@ -407,18 +433,26 @@ b2: handler=none
     expectRule(diagnose(text), "H15", "captureCount");
   });
   test("H11 resume links are typed: W or J without a link and pure ops with one do not parse", () => {
-    assert.throws(() => diagnoseSpeculated(VALID_SPECULATED.replace(" after=(func=fn0 resume=r1)", "")), ParseError);
-    assert.throws(() => diagnoseSpeculated(VALID_SPECULATED.replace("%5 = number 1", "%5 = number 1 after=(func=fn0 resume=r1)")), ParseError);
+    assert.throws(() => diagnoseSpeculated(swap(VALID_SPECULATED, " after=(func=fn0 resume=r1)", "")), ParseError);
+    assert.throws(() => diagnoseSpeculated(swap(VALID_SPECULATED, "%5 = number 1", "%5 = number 1 after=(func=fn0 resume=r1)")), ParseError);
   });
   test("H11 newArray is pure and newArraySpread needs its resume link, by type (D159)", () => {
-    const pure = VALID_SPECULATED.replace("%5 = number 1", "%5 = newArray elems=[%3, hole]").replace(
+    const pure = swap(swap(VALID_SPECULATED, "%5 = number 1", "%5 = newArray elems=[%3, hole]"), 
       "  %6 = i32 add, %4, %5, fs0",
       "  %6 = i32 add, %4, %4, fs0",
     );
     assert.deepStrictEqual(diagnoseSpeculated(pure), []);
-    assert.throws(() => diagnoseSpeculated(pure.replace("newArray elems=[%3, hole]", "newArray elems=[%3, hole] after=(func=fn0 resume=r1)")), ParseError);
-    assert.throws(() => diagnoseSpeculated(pure.replace("newArray elems=[%3, hole]", "newArraySpread elems=[(v=%3 spread=true)]")), ParseError);
-    assert.throws(() => diagnoseSpeculated(pure.replace("newArray elems=[%3, hole]", "newArray elems=[(v=%3 spread=true)]")), ParseError);
+    assert.throws(() => diagnoseSpeculated(swap(pure, "newArray elems=[%3, hole]", "newArray elems=[%3, hole] after=(func=fn0 resume=r1)")), ParseError);
+    assert.throws(() => diagnoseSpeculated(swap(pure, "newArray elems=[%3, hole]", "newArraySpread before=[] spread=%3 after=[]")), ParseError);
+    assert.throws(
+      () => diagnoseSpeculated(swap(pure, "newArray elems=[%3, hole]", "newArraySpread before=[%3] after=[] after=(func=fn0 resume=r1)")),
+      ParseError,
+    );
+    assert.deepStrictEqual(
+      diagnoseSpeculated(swap(pure, "newArray elems=[%3, hole]", "newArraySpread before=[] spread=%3 after=[hole] after=(func=fn0 resume=r1)")),
+      [],
+    );
+    assert.throws(() => diagnoseSpeculated(swap(pure, "newArray elems=[%3, hole]", "newArray elems=[(v=%3 spread=true)]")), ParseError);
   });
   test("H11 an intrinsic that writes needs its resume link", () => {
     const writer: IntrinsicDef = {
@@ -429,16 +463,16 @@ b2: handler=none
       effects: { throws: false, allocates: false, reads: false, writes: true },
       lower: { k: "llvm", name: "x" },
     };
-    const text = VALID_SPECULATED.replace("  %5 = number 1", "  intrinsic intr0 args=[]${sp}\n  %5 = number 1".replace("${sp}", sp));
+    const text = swap(VALID_SPECULATED, "  %5 = number 1", `  intrinsic intr0 args=[]${sp}\n  %5 = number 1`);
     const m = moduleOf(generic);
     const f = parseHir(header() + "generic\nfuncs\n" + text).module.funcs[0]!;
     expectRule(verifyHir(m, f, { strings: STRINGS, intrinsics: [writer] }), "H11", "afterLink");
   });
   test("H11 guard naming a state other than the current resume point", () => {
-    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("resume=r1 slots=[value(v=%3)]", "resume=r0 slots=[value(v=%3)]")), "H11", "notCurrent");
+    expectRule(diagnoseSpeculated(swap(VALID_SPECULATED, "resume=r1 slots=[value(v=%3)]", "resume=r0 slots=[value(v=%3)]")), "H11", "notCurrent");
   });
   test("H11 entry block not linked to the entry resume point", () => {
-    const text = VALID_SPECULATED.replace("b0: handler=none entry=(func=fn0 resume=r0) origin=none", "b0: handler=none entry=(func=fn0 resume=r1) origin=none");
+    const text = swap(VALID_SPECULATED, "b0: handler=none entry=(func=fn0 resume=r0) origin=none", "b0: handler=none entry=(func=fn0 resume=r1) origin=none");
     expectRule(diagnoseSpeculated(text), "H11", "entryPoint");
   });
   test("H11 predecessors disagree with a block's entry point", () => {
@@ -472,7 +506,7 @@ b2: handler=none entry=(func=fn0 resume=r1) origin=none
     );
     assert.deepStrictEqual(diagnose(g), []);
     expectRule(speculatedAgainst(g, spec), "H11", "joinDisagree");
-    const otherEntry = spec.replace("b2: handler=none entry=(func=fn0 resume=r1) origin=none", "b2: handler=none entry=(func=fn0 resume=r0) origin=none");
+    const otherEntry = swap(spec, "b2: handler=none entry=(func=fn0 resume=r1) origin=none", "b2: handler=none entry=(func=fn0 resume=r0) origin=none");
     expectRule(speculatedAgainst(g, otherEntry), "H11", "joinDisagree");
   });
   test("H11 a fresh resume point at a block start needs the matching block map entry (D160)", () => {
@@ -527,7 +561,7 @@ b2: handler=none entry=(func=fn0 resume=r2) origin=(func=fn0 block=b2)
     expectRule(verifyHir({ ...m, generic: [bad], funcs: [bad] }, bad, ctx()), "H20", "nanNotCanonical");
   });
   test("H4 invalid type in a guard", () => {
-    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("prims={int32} obj=none", "prims={} obj=none")), "H4", "badType");
+    expectRule(diagnoseSpeculated(swap(VALID_SPECULATED, "prims={int32} obj=none", "prims={} obj=none")), "H4", "badType");
   });
   test("H6 handler with phis", () => {
     const text = body(`b0: handler=none
@@ -542,11 +576,11 @@ b2: handler=none
     expectRule(diagnose(text), "H6", "handlerPhis");
   });
   test("H8 suspension target with phis", () => {
-    const text = VALID["generator"]!.replace("b1: handler=none\n  %4 = resumed", "b1: handler=none\n  %7 = phi value [b0: %1]\n  %4 = resumed");
+    const text = swap(VALID["generator"]!, "b1: handler=none\n  %4 = resumed", "b1: handler=none\n  %7 = phi value [b0: %1]\n  %4 = resumed");
     expectRule(diagnose(text), "H8", "targetPhis");
   });
   test("H8 suspension target that is also a handler", () => {
-    const text = VALID["generator"]!.replace("b0: handler=none\n  yield", "b0: handler=b3\n  yield");
+    const text = swap(VALID["generator"]!, "b0: handler=none\n  yield", "b0: handler=b3\n  yield");
     expectRule(diagnose(text), "H8", "targetIsHandler");
   });
   test("H14 contract binding at global home is accepted", () => {
@@ -573,7 +607,7 @@ b2: handler=none
   %5 = isEmpty %4${sp}
   return %1`);
     assert.deepStrictEqual(diagnose(ok), []);
-    expectRule(diagnose(ok.replace("%5 = isEmpty %4", "%5 = toBoolean %4")), "H17", "emptyOperand");
+    expectRule(diagnose(swap(ok, "%5 = isEmpty %4", "%5 = toBoolean %4")), "H17", "emptyOperand");
   });
   test("H17 forInNext value used by any consumer is allowed, other empty values are not", () => {
     const text = body(`b0: handler=none

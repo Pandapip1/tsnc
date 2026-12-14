@@ -179,7 +179,12 @@ export type HOpCommon =
       readonly predicted: ShapeId | null;
     }
   | { readonly op: "newArray"; readonly elems: readonly (ValueId | "hole")[] }
-  | { readonly op: "newArraySpread"; readonly elems: readonly (Arg | "hole")[] }
+  | {
+      readonly op: "newArraySpread";
+      readonly before: readonly (ValueId | "hole")[];
+      readonly spread: ValueId;
+      readonly after: readonly (Arg | "hole")[];
+    }
   | { readonly op: "restArray"; readonly from: number }
   | { readonly op: "argumentsObject"; readonly mapped: readonly BindingId[] | null }
   | { readonly op: "call"; readonly callee: ValueId; readonly thisArg: ValueId; readonly args: readonly Arg[] }

@@ -225,7 +225,7 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
         report("H13", "machineIntoJs", where, [u.v]);
         continue;
       }
-      if (t.k === "cell" && u.req.k !== "is") {
+      if (t.k === "cell" && !(u.req.k === "is" && u.req.ty.k === "cell")) {
         report("H13", "cellIntoJs", where, [u.v]);
         continue;
       }

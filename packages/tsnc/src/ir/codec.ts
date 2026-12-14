@@ -153,16 +153,16 @@ export const S = {
     atomic: true,
     print: (v: StringId, c: Ctx) => {
       const s = c.strings[v];
-      return s === undefined ? `str${v}` : `s${JSON.stringify(s)}`;
+      if (s === undefined) throw new RangeError(`string id ${v} is outside the string table`);
+      return `s${JSON.stringify(s)}`;
     },
     parse: (p: Parser) => {
-      if (p.isId("str")) return stringId(p.id("str"));
       const s = p.sstr();
       const i = p.strings.indexOf(s);
       if (i < 0) p.fail(`an interned string ${JSON.stringify(s)}`);
       return stringId(i);
     },
-    starts: (t: Tok) => t.k === "sstr" || idOf(t, "str") !== null,
+    starts: (t: Tok) => t.k === "sstr",
     is: (v: unknown): v is StringId => typeof v === "number",
   }),
   text: sch<string>({

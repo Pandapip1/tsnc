@@ -12,6 +12,7 @@ How the LIR verifier and the refcount-balance check can break, and what this fil
 */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { swap } from "./ir-swap.js";
 import { parseLir, verifyLirCountedModule, verifyLirModule } from "../src/ir/index.js";
 import type { IntrinsicDef, LirDiagnostic, LirRule, LirWhy } from "../src/ir/index.js";
 
@@ -159,7 +160,7 @@ const one = (body: string, sig = SIG_B, kind = "jsEntry(generic=false)"): string
 
 describe("LIR verifier: each rule rejects a minimal violation", () => {
   test("L1 ids out of order", () => {
-    expectRule(pre(fib.replace("%1 = tagTest", "%7 = tagTest"), twin), "L1", "order");
+    expectRule(pre(swap(fib, "%1 = tagTest", "%7 = tagTest"), twin), "L1", "order");
   });
   test("L1 entry params differ from the signature", () => {
     expectRule(pre(one(`b0(%0: raw): normal\n  trap internal`)), "L1", "entryParams");
@@ -186,7 +187,7 @@ b1(): normal
     expectRule(pre(text), "L3", "argCount");
   });
   test("L3 wrong number of edge arguments", () => {
-    expectRule(pre(catching.replace("catchRet b3(%3)", "catchRet b3()")), "L3", "argCount");
+    expectRule(pre(swap(catching, "catchRet b3(%3)", "catchRet b3()")), "L3", "argCount");
   });
   test("L3 edge argument of the wrong type", () => {
     const text = one(`b0(%0: value): normal
@@ -267,19 +268,19 @@ b2(): normal
     expectRule(pre(text), "L6", "stackAcrossSuspend");
   });
   test("L7 unwind edge into a normal block", () => {
-    expectRule(pre(catching.replace("b2(%2: exn): catch", "b2(%2: exn): normal")), "L7", "unwindTarget");
+    expectRule(pre(swap(catching, "b2(%2: exn): catch", "b2(%2: exn): normal")), "L7", "unwindTarget");
   });
   test("L7 catch block without an exn param", () => {
-    expectRule(pre(catching.replace("b2(%2: exn): catch", "b2(%2: value): catch")), "L7", "exnParam");
+    expectRule(pre(swap(catching, "b2(%2: exn): catch", "b2(%2: value): catch")), "L7", "exnParam");
   });
   test("L7 cleanup that does not end in resume", () => {
-    expectRule(pre(boxed.replace("resume %7", "trap internal")), "L7", "cleanupExit");
+    expectRule(pre(swap(boxed, "resume %7", "trap internal")), "L7", "cleanupExit");
   });
   test("L7 catch that leaves without catchRet", () => {
-    expectRule(pre(catching.replace("catchRet b3(%3)", "return %3")), "L7", "catchExit");
+    expectRule(pre(swap(catching, "catchRet b3(%3)", "return %3")), "L7", "catchExit");
   });
   test("L7 exnValue in a normal block", () => {
-    expectRule(pre(catching.replace("b2(%2: exn): catch", "b2(%2: exn): cleanup")), "L7", "cleanupExit");
+    expectRule(pre(swap(catching, "b2(%2: exn): catch", "b2(%2: exn): cleanup")), "L7", "cleanupExit");
     expectRule(pre(one(`b0(%0: value): normal\n  %1 = exnValue %0${sp}\n  return %0`)), "L7", "exnValueInNormal");
   });
   test("L7 entry block that is a handler", () => {
@@ -302,7 +303,7 @@ b3(): normal
     expectRule(pre(text), "L8", "suspendInHandler");
   });
   test("L9 suspend outside a coroutine", () => {
-    expectRule(pre(coroutine.replace("coroutine(promise=layout0)", "plain")), "L9", "suspendOutsideCoroutine");
+    expectRule(pre(swap(coroutine, "coroutine(promise=layout0)", "plain")), "L9", "suspendOutsideCoroutine");
   });
   test("L10 tail call with a borrowed argument", () => {
     const text = one(`b0(%0: value): normal\n  tailCall callee=func(func=fn1) args=[%0]`);
@@ -322,7 +323,7 @@ b3(): normal
     expectRule(pre(text, twin), "L12", "twinCaller");
   });
   test("L12 resume entry with a borrowed param", () => {
-    expectRule(pre(fib, twin.replace("(ty=value conv=owned)] ret", "(ty=value conv=borrowed)] ret")), "L12", "twinParams");
+    expectRule(pre(fib, swap(twin, "(ty=value conv=owned)] ret", "(ty=value conv=borrowed)] ret")), "L12", "twinParams");
   });
   test("L13 consuming a borrowed value", () => {
     expectRule(counted(one(`b0(%0: value): normal\n  release %0${sp}\n  %1 = valueConst 10${sp}\n  return %1`)), "L13", "consumedNotOwned");
@@ -331,7 +332,7 @@ b3(): normal
     expectRule(counted(one(`b0(%0: value): normal\n  %1 = retain %0${sp}\n  %2 = retain %0${sp}\n  return %1`)), "L13", "leakAtExit");
   });
   test("L13 leak on the exceptional exit of an invoke", () => {
-    expectRule(counted(boxed.replace("unwind=b2", "unwind=none")), "L13", "leakAtExit");
+    expectRule(counted(swap(boxed, "unwind=b2", "unwind=none")), "L13", "leakAtExit");
   });
   test("L13 predecessors disagree at a join", () => {
     const text = one(`b0(%0: value): normal
@@ -417,13 +418,13 @@ b2(%6: value): normal
     expectRule(pre(fib, wrong), "L12", "twinParams");
   });
   test("L12 twin called with a resume id that has no resume point", () => {
-    expectRule(pre(fib.replace("%5 = int i32, 0", "%5 = int i32, 7"), twin), "L12", "twinResume");
+    expectRule(pre(swap(fib, "%5 = int i32, 0", "%5 = int i32, 7"), twin), "L12", "twinResume");
   });
   test("L12 unused twin slot not filled with undefined", () => {
     const sigs = "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)]), (func=fn0 resume=r1 live=[])]";
-    const text = header.replace("resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + fib.replace("%5 = int i32, 0", "%5 = int i32, 1") + twin;
+    const text = swap(header, "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + swap(fib, "%5 = int i32, 0", "%5 = int i32, 1") + twin;
     expectRule(verifyLirModule(parseLir(text).module, []), "L12", "twinUnusedSlot");
-    const filled = text.replace(`  %4 = retain %0${sp}`, `  %4 = valueConst 10${sp}`);
+    const filled = swap(text, `  %4 = retain %0${sp}`, `  %4 = valueConst 10${sp}`);
     assert.deepStrictEqual(
       verifyLirModule(parseLir(filled).module, []).filter((d) => d.rule === "L12"),
       [],
@@ -431,28 +432,28 @@ b2(%6: value): normal
   });
   test("L12 resume points out of order: reported once, at the module", () => {
     const sigs = "resumePoints [(func=fn0 resume=r1 live=[]), (func=fn0 resume=r0 live=[(v=%0 ty=value)])]";
-    const text = header.replace("resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + fib + twin;
+    const text = swap(header, "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + fib + twin;
     const diags = verifyLirModule(parseLir(text).module, []).filter((d) => d.why === "resumeSigOrder");
     assert.deepStrictEqual(diags, [{ rule: "L12", why: "resumeSigOrder", at: { k: "module", table: "resumePoints", index: 1 }, values: [] }]);
     assert.deepStrictEqual(verifyLirCountedModule(parseLir(text).module, []).filter((d) => d.why === "resumeSigOrder").length, 1);
   });
   test("L12 resume table checked in a module with no functions", () => {
     const sigs = "resumePoints [(func=fn0 resume=r1 live=[]), (func=fn0 resume=r0 live=[])]";
-    const m = parseLir(header.replace("resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs)).module;
+    const m = parseLir(swap(header, "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs)).module;
     assert.deepStrictEqual(m.funcs.length, 0);
     assert.deepStrictEqual(verifyLirModule(m, []).map((d) => d.why), ["resumeSigOrder"]);
     assert.deepStrictEqual(verifyLirModule(parseLir(header).module, []), []);
   });
   test("L12 one value given two types in the resume table: reported once, at the module", () => {
     const sigs = "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)]), (func=fn0 resume=r1 live=[(v=%0 ty=raw)])]";
-    const text = header.replace("resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + fib + twin;
+    const text = swap(header, "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + fib + twin;
     const diags = verifyLirModule(parseLir(text).module, []).filter((d) => d.why === "resumeSigConflict");
     assert.deepStrictEqual(diags, [{ rule: "L12", why: "resumeSigConflict", at: { k: "module", table: "resumePoints", index: 1 }, values: [0] }]);
   });
   test("L12 a resume-table conflict does not hide independent twin errors", () => {
     const sigs = "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)]), (func=fn0 resume=r1 live=[(v=%0 ty=raw)])]";
-    const borrowedTwin = twin.replace("(ty=value conv=owned)] ret", "(ty=value conv=borrowed)] ret");
-    const text = header.replace("resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + fib.replace("%5 = int i32, 0", "%5 = int i32, 7") + borrowedTwin;
+    const borrowedTwin = swap(twin, "(ty=value conv=owned)] ret", "(ty=value conv=borrowed)] ret");
+    const text = swap(header, "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + swap(fib, "%5 = int i32, 0", "%5 = int i32, 7") + borrowedTwin;
     const whys = verifyLirModule(parseLir(text).module, []).filter((d) => d.rule === "L12").map((d) => d.why);
     assert.ok(whys.includes("resumeSigConflict"));
     assert.ok(whys.includes("twinParams"));
@@ -461,12 +462,12 @@ b2(%6: value): normal
   test("L12 a valid resume id under a conflicting table skips only the union comparison", () => {
     const sigs =
       "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)]), (func=fn0 resume=r1 live=[(v=%0 ty=raw)]), (func=fn0 resume=r2 live=[])]";
-    const text = header.replace("resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + fib.replace("%5 = int i32, 0", "%5 = int i32, 2") + twin;
+    const text = swap(header, "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + swap(fib, "%5 = int i32, 0", "%5 = int i32, 2") + twin;
     const whys = verifyLirModule(parseLir(text).module, []).filter((d) => d.rule === "L12").map((d) => d.why);
     assert.ok(whys.includes("resumeSigConflict"));
     assert.ok(!whys.includes("twinUnusedSlot"));
     assert.ok(!whys.includes("twinResume"));
-    const consistent = text.replace("(func=fn0 resume=r1 live=[(v=%0 ty=raw)])", "(func=fn0 resume=r1 live=[(v=%0 ty=value)])");
+    const consistent = swap(text, "(func=fn0 resume=r1 live=[(v=%0 ty=raw)])", "(func=fn0 resume=r1 live=[(v=%0 ty=value)])");
     assert.ok(verifyLirModule(parseLir(consistent).module, []).some((d) => d.why === "twinUnusedSlot"));
   });
   test("L5 unboxRef with kinds that no kindTest proved", () => {
@@ -502,7 +503,7 @@ b3(): normal
     expectRule(pre(one(`b0(%0: value): normal\n  catchRet b1()\nb1(): normal\n  %1 = retain %0${sp}\n  return %1`)), "L7", "catchRetOutside");
   });
   test("L7 resume outside a cleanup block", () => {
-    expectRule(pre(catching.replace("catchRet b3(%3)", "resume %2")), "L7", "resumeOutside");
+    expectRule(pre(swap(catching, "catchRet b3(%3)", "resume %2")), "L7", "resumeOutside");
   });
   test("L8 tail call inside a handler", () => {
     const text = fn(
@@ -595,8 +596,8 @@ b2(): normal
   %5 = retain %0${sp}
   return %5`);
     assert.deepStrictEqual(pre(ok), []);
-    expectRule(pre(ok.replace("%4 = select %1", "%4 = select %2")), "L4", "operandType");
-    expectRule(pre(ok.replace("%3 = int i32, 2", "%3 = int i64, 2")), "L4", "operandType");
+    expectRule(pre(swap(ok, "%4 = select %1", "%4 = select %2")), "L4", "operandType");
+    expectRule(pre(swap(ok, "%3 = int i32, 2", "%3 = int i64, 2")), "L4", "operandType");
   });
   test("L13 an alias of a load invalidated inside a loop is caught too", () => {
     const loop = (use: string): string =>
@@ -649,7 +650,7 @@ b3(): normal
     expectRule(pre(fromRaw), "L11", "notIntrinsicModule");
     assert.deepStrictEqual(pre(intToInt), []);
     const intrinsicModule = (text: string) =>
-      verifyLirModule(parseLir(lir(text).replace("importsIntrinsics=false", "importsIntrinsics=true")).module, []);
+      verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, []);
     assert.deepStrictEqual(intrinsicModule(toRaw), []);
     assert.deepStrictEqual(intrinsicModule(fromRaw), []);
   });

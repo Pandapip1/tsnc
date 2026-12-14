@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { swap } from "./ir-swap.js";
 import {
   blockId as b,
   frameStateId,
@@ -92,7 +93,7 @@ const hOps: HOpSamples = {
   copyDataProperties: { op: "copyDataProperties", target: v(0), src: v(1), excluded: [{ k: "name", s: s(1) }, { k: "value", v: v(2) }] },
   newObject: { op: "newObject", proto: "null", predicted: shapeId(0) },
   newArray: { op: "newArray", elems: [v(0), "hole", v(1)] },
-  newArraySpread: { op: "newArraySpread", elems: [{ v: v(0), spread: false }, "hole", { v: v(1), spread: true }] },
+  newArraySpread: { op: "newArraySpread", before: [v(0), "hole"], spread: v(1), after: [{ v: v(2), spread: true }, "hole", { v: v(0), spread: false }] },
   restArray: { op: "restArray", from: 2 },
   argumentsObject: { op: "argumentsObject", mapped: [bindingId(0)] },
   call: { op: "call", callee: v(0), thisArg: v(1), args: [{ v: v(2), spread: false }] },
@@ -372,7 +373,7 @@ const lModule = (): LModule => ({
     { func: funcId(0), resume: resumeId(2), live: [] },
   ],
   shapes: [],
-  icSites: [],
+  icSites: [{ id: icSiteId(0), access: "get", key: { k: "string", s: s(0) }, capacity: 4, span: sp }],
   layouts: [
     { id: L, kind: "box", fields: [{ ty: { k: "value" }, offset: 16 }], tail: { k: "none" } },
     { id: layoutId(1), kind: "stackObject", fields: [], tail: { k: "array", elem: { k: "value" }, lengthField: 0 } },
@@ -483,18 +484,26 @@ funcs
 
   test("malformed text is rejected, not repaired", () => {
     const good = printHir(H_STRINGS, { ...hModule(), funcs: [hModule().funcs[1]!] });
-    assert.throws(() => parseHir(good.replace("b0:", "b1:")), ParseError);
-    assert.throws(() => parseHir(good.replace("unreachable", "unreachabl")), ParseError);
-    assert.throws(() => parseHir(good.replace("strings [", "strings (")), ParseError);
-    assert.throws(() => parseHir(good.replace('s"f"', 's"f')), ParseError);
-    assert.throws(() => parseLir(printLir(["s"], lModule()).replace("capacity=4", "capacity=5").replace("kind=box", "kind=boxx")), ParseError);
+    assert.throws(() => parseHir(swap(good, "b0:", "b1:")), ParseError);
+    assert.throws(() => parseHir(swap(good, "unreachable", "unreachabl")), ParseError);
+    assert.throws(() => parseHir(swap(good, "strings [", "strings (")), ParseError);
+    assert.throws(() => parseHir(swap(good, 's"f"', 's"f')), ParseError);
+    const lir = printLir(["s"], lModule());
+    assert.throws(() => parseLir(swap(lir, "capacity=4", "capacity=5")), ParseError);
+    assert.throws(() => parseLir(swap(lir, "kind=box", "kind=boxx")), ParseError);
   });
 
-  test("strings outside the table print as ids and survive", () => {
+  test("a string id outside the table cannot be printed, and only s\"...\" parses", () => {
     const m = hModule();
     const f = m.funcs[1]!;
-    const m2: HModule = { ...m, funcs: [{ ...f, name: s(99) }] };
-    assert.deepStrictEqual(parseHir(printHir(H_STRINGS, m2)).module, m2);
+    assert.throws(() => printHir(H_STRINGS, { ...m, funcs: [{ ...f, name: s(99) }] }), RangeError);
+    const text = printHir(H_STRINGS, m);
+    assert.throws(() => parseHir(swap(text, 'name=s"" kind=evalCode', "name=str3 kind=evalCode")), ParseError);
+  });
+  test("the test helper refuses a substitution that matches nothing", () => {
+    assert.throws(() => swap("abc", "x", "y"), /matches nothing/);
+    assert.throws(() => swap("abc", /x/g, "y"), /matches nothing/);
+    assert.equal(swap("abc", /b/g, "y"), "ayc");
   });
   test("LIR floats print as decimals and NaN, never as bits", () => {
     const text = printLir(["s"], lModule());
@@ -503,12 +512,12 @@ funcs
   });
   test("the text form has one spelling: named positional fields and long widths are rejected (D156)", () => {
     const text = printHir(H_STRINGS, hModule());
-    assert.throws(() => parseHir(text.replace(/^(\s*%\d+ = )toNumeric (%\d+)/m, "$1toNumeric a=$2")), ParseError);
-    assert.throws(() => parseHir(text.replace(/^(\s*%\d+ = )binary "!==", /m, "$1binary \"!==\" ")), ParseError);
+    assert.throws(() => parseHir(swap(text, /^(\s*%\d+ = )toNumeric (%\d+)/m, "$1toNumeric a=$2")), ParseError);
+    assert.throws(() => parseHir(swap(text, /^(\s*%\d+ = )binary "!==", /m, "$1binary \"!==\" ")), ParseError);
     const lir = printLir(["s"], lModule());
     assert.ok(lir.includes("int i64, "));
-    assert.throws(() => parseLir(lir.replace("int i64, ", "int bits=64 v=")), ParseError);
-    assert.throws(() => parseLir(lir.replace("ty=i8", "ty=int(bits=8)")), ParseError);
+    assert.throws(() => parseLir(swap(lir, "int i64, ", "int bits=64 v=")), ParseError);
+    assert.throws(() => parseLir(swap(lir, "ty=i8", "ty=int(bits=8)")), ParseError);
   });
   test("the docs/ir.md examples are printer output (D156)", () => {
     const doc = readFileSync(join(import.meta.dirname, "..", "..", "..", "..", "docs", "ir.md"), "utf8");

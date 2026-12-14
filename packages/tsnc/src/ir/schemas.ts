@@ -235,7 +235,7 @@ const hOpCommonCases = [
   c("copyDataProperties", f("target", V), f("src", V), f("excluded", S.list(key))),
   c("newObject", f("proto", S.or(V, S.enum("objectPrototype", "null"))), f("predicted", S.opt(shape))),
   c("newArray", f("elems", S.list(S.or(S.enum("hole"), V)))),
-  c("newArraySpread", f("elems", S.list(S.or(S.enum("hole"), arg)))),
+  c("newArraySpread", f("before", S.list(S.or(S.enum("hole"), V))), f("spread", V), f("after", S.list(S.or(S.enum("hole"), arg)))),
   c("restArray", f("from", int)),
   c("argumentsObject", f("mapped", S.opt(S.list(S.id("bind", bindingId))))),
   c("call", f("callee", V), f("thisArg", V), f("args", args)),

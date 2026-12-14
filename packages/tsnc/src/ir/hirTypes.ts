@@ -315,7 +315,11 @@ export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[]): reado
     case "newArray":
       return op.elems.flatMap((e) => (e === "hole" ? [] : [{ v: e, req: J }]));
     case "newArraySpread":
-      return op.elems.flatMap((e) => (e === "hole" ? [] : [{ v: e.v, req: J }]));
+      return [
+        ...op.before.flatMap((e) => (e === "hole" ? [] : [{ v: e, req: J }])),
+        { v: op.spread, req: J },
+        ...op.after.flatMap((e) => (e === "hole" ? [] : [{ v: e.v, req: J }])),
+      ];
     case "call":
       return [{ v: op.callee, req: J }, { v: op.thisArg, req: J }, ...argUses(op.args)];
     case "construct":
