@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-changed=$(git diff --cached --name-only -- 'packages/*/src' 'packages/*/package.json' package.json package-lock.json tools/lang-census)
+changed=$(git diff --cached --name-only -- ':(glob)packages/*/src/**' ':(glob)packages/*/package.json' package.json package-lock.json ':(glob)tools/lang-census/**')
 [ -z "$changed" ] && exit 0
 echo "pre-commit: self-host set changed; running npm run census:check" >&2
 npm run -s build
