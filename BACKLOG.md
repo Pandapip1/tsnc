@@ -13,6 +13,14 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 
 ## Next
 
+- Revise docs/ir.md to D47 to D71 (branch `ir-draft`); conflicts back to the user.
+- tsm/tsnc: D69 (library entry, tsm test, target/<profile>, TS code to early-error table, scoped `tsm new`) and D70 (type errors as warnings, as tsc). Branch `tsm-n20`.
+- Verify musl's loader and symbol versioning (D68); fork musl and fix its loader if it ignores them; upstream (needs approval).
+- ELF symbol versioning per package version in tsnc's linking; link-time error for two versions in a static link (D68).
+- LLVM fork: CoroSplit frame maps (D29) with C-identifier section names on ELF (D62); starts after the IR revision.
+- IR code per the revised docs/ir.md; starts after the revision.
+- Prove `ptr addrspace(1)` -O2 quality and 64-bit address space on 32-bit targets (D63).
+
 - Harness: eval tests count normally, no xfail, real eval in the stand-in (D45); tsnc diagnostics decoder (D33) once tsnc's JSON format exists.
 - llvm-bindings fork: ORC JIT (D45).
 - tsm: library crate type and entry (`src/lib.ts`), test discovery and `tsm test`, target directory layout, version specifier of tsnc in new projects (see report of branch `tsm-cli`).
