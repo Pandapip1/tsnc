@@ -15,8 +15,8 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 
 - Harness: eval tests count normally, no xfail, real eval in the stand-in (D45); tsnc diagnostics decoder (D33) once tsnc's JSON format exists.
 - llvm-bindings fork: ORC JIT (D45).
-- tsm CLI: new (D42), build, run, test with npm-like discovery and flags (D41), profiles in the `tsm` field incl. Intl (D34, D21).
-- tsnc driver: rustc-style flags and JSON diagnostics with LSP ranges (D33).
+- tsm: library crate type and entry (`src/lib.ts`), test discovery and `tsm test`, target directory layout, version specifier of tsnc in new projects (see report of branch `tsm-cli`).
+- tsnc: code generation behind the driver; early-error to test262 phase mapping for checker diagnostics (docs/diagnostics.md).
 - LLVM fork (Pandapip1/llvm-project): CoroSplit emits frame maps for the cycle collector (D29), format from docs/ir.md; upstreamable patch; build on edamame.
 - Decide N19 (two versions of a package on glibc/musl and in static links).
 
@@ -38,6 +38,8 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 
 ## Later
 
+- Drop the vendored `packages/tsm/src/vendor/npm-get-workspaces.ts` once npm exports get-workspaces.
+- Upstream: npm export of get-workspaces (needs approval to send).
 - Node's own test suite runner for fs, path, process, timers, Buffer.
 - Deterministic differential program generator and npm test-suite corpus (D17).
 - Switch to a build of Pandapip1/TypeScript `ours` when it carries its first patch.
