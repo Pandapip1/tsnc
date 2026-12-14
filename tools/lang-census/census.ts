@@ -306,7 +306,12 @@ const targetsIn = (target: ts.Node): number => {
   return 1;
 };
 
+const bindingNames = (name: ts.BindingName): number =>
+  ts.isIdentifier(name) ? 1 : name.elements.reduce((n, e) => n + (ts.isOmittedExpression(e) ? 0 : bindingNames(e.name)), 0);
+
 const writeTargets = (node: ts.Node): number => {
+  if ((ts.isVariableDeclaration(node) || ts.isParameter(node)) && node.initializer !== undefined) return bindingNames(node.name);
+  if (ts.isPropertyDeclaration(node) && node.initializer !== undefined) return 1;
   if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
     return targetsIn(node.left);
   if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
@@ -592,7 +597,7 @@ const render = (self: readonly GroupResult[], harness: GroupResult, graph: Graph
     "",
     ...list(graph.unresolved),
     "",
-    "Calls that start code from a path (`new Worker`, `child_process.fork`, `spawn`, `exec`, `execFile` and their sync forms). The census does not follow them; each may run any file, so each is an unknown part of the self-host set:",
+    "Calls that start code from a path (`new Worker`, `child_process.fork`, `spawn`, `exec`, `execFile` and their sync forms). The census lists them and does not follow them; each may run any file, so the code each one starts is an unknown part of the self-host set:",
     "",
     ...list(self.flatMap((r) => r.starts).sort()),
     "",
@@ -600,7 +605,7 @@ const render = (self: readonly GroupResult[], harness: GroupResult, graph: Graph
     "",
     "## Write sites that concurrent activities could race on (D133)",
     "",
-    "An upper bound on the places that can write shared state, without points-to: every syntactic write target (each target of a destructuring assignment separately, `for-in`/`for-of` targets that are not declarations, increments, `delete`), every call site (`call`, `new`, tagged template, decorator; a call may write anything it can reach, which covers `Object.assign`, `defineProperty`, `Reflect.set`, `Date` setters, `RegExp.exec` updating `lastIndex`, `EventEmitter.on`, `push.apply` and every other built-in), and every site that may run code implicitly (property and element reads, which may run getters or Proxy traps; operators that may call `valueOf` or `toString`; template literals, spread, destructuring, `for-of`, `for-in`, `yield`, `await`). Local bindings are included, so this over-counts. `write targets in async functions` is the part of the first column directly inside an async function body; it is not a bound on anything.",
+    "An upper bound on the places that can write shared state, without points-to: every syntactic write target (each target of a destructuring assignment separately, each name bound by a declaration or parameter with an initialiser, each class field with an initialiser, `for-in`/`for-of` targets that are not declarations, increments, `delete`), every call site (`call`, `new`, tagged template, decorator; a call may write anything it can reach, which covers `Object.assign`, `defineProperty`, `Reflect.set`, `Date` setters, `RegExp.exec` updating `lastIndex`, `EventEmitter.on`, `push.apply` and every other built-in), and every site that may run code implicitly (property and element reads, which may run getters or Proxy traps; operators that may call `valueOf` or `toString`; template literals, spread, destructuring, `for-of`, `for-in`, `yield`, `await`). Local bindings are included, so this over-counts. `write targets in async functions` is the part of the first column directly inside an async function body; it is not a bound on anything.",
     "",
     "| group | async functions | awaits | Promise combinators | write targets | write targets in async functions | call sites | implicit-call sites | upper bound |",
     "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",

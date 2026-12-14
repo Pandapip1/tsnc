@@ -52,7 +52,7 @@ Specifiers that did not resolve:
 
 - source-map-support (require at node_modules/typescript/lib/typescript.js:8384)
 
-Calls that start code from a path (`new Worker`, `child_process.fork`, `spawn`, `exec`, `execFile` and their sync forms). The census does not follow them; each may run any file, so each is an unknown part of the self-host set:
+Calls that start code from a path (`new Worker`, `child_process.fork`, `spawn`, `exec`, `execFile` and their sync forms). The census lists them and does not follow them; each may run any file, so the code each one starts is an unknown part of the self-host set:
 
 - spawn at node_modules/@npmcli/promise-spawn/lib/index.js:43
 - spawn at packages/tsm/src/main.ts:143
@@ -61,17 +61,17 @@ Harness graph (not in the self-host set): 95 files, 1 dynamic sites, 0 unresolve
 
 ## Write sites that concurrent activities could race on (D133)
 
-An upper bound on the places that can write shared state, without points-to: every syntactic write target (each target of a destructuring assignment separately, `for-in`/`for-of` targets that are not declarations, increments, `delete`), every call site (`call`, `new`, tagged template, decorator; a call may write anything it can reach, which covers `Object.assign`, `defineProperty`, `Reflect.set`, `Date` setters, `RegExp.exec` updating `lastIndex`, `EventEmitter.on`, `push.apply` and every other built-in), and every site that may run code implicitly (property and element reads, which may run getters or Proxy traps; operators that may call `valueOf` or `toString`; template literals, spread, destructuring, `for-of`, `for-in`, `yield`, `await`). Local bindings are included, so this over-counts. `write targets in async functions` is the part of the first column directly inside an async function body; it is not a bound on anything.
+An upper bound on the places that can write shared state, without points-to: every syntactic write target (each target of a destructuring assignment separately, each name bound by a declaration or parameter with an initialiser, each class field with an initialiser, `for-in`/`for-of` targets that are not declarations, increments, `delete`), every call site (`call`, `new`, tagged template, decorator; a call may write anything it can reach, which covers `Object.assign`, `defineProperty`, `Reflect.set`, `Date` setters, `RegExp.exec` updating `lastIndex`, `EventEmitter.on`, `push.apply` and every other built-in), and every site that may run code implicitly (property and element reads, which may run getters or Proxy traps; operators that may call `valueOf` or `toString`; template literals, spread, destructuring, `for-of`, `for-in`, `yield`, `await`). Local bindings are included, so this over-counts. `write targets in async functions` is the part of the first column directly inside an async function body; it is not a bound on anything.
 
 | group | async functions | awaits | Promise combinators | write targets | write targets in async functions | call sites | implicit-call sites | upper bound |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| compiler | 0 | 0 | 0 | 3 | 0 | 142 | 282 | 427 |
+| compiler | 0 | 0 | 0 | 98 | 0 | 142 | 282 | 522 |
 | intrinsics | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | runtime | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| tsm | 16 | 27 | 0 | 4 | 2 | 398 | 571 | 973 |
-| typescript | 5 | 6 | 3 | 17123 | 8 | 75169 | 98046 | 190338 |
-| npm dependencies | 51 | 73 | 1 | 3341 | 103 | 7362 | 17315 | 28018 |
-| harness | 17 | 34 | 1 | 1118 | 12 | 2588 | 6203 | 9909 |
+| tsm | 16 | 27 | 0 | 182 | 51 | 398 | 571 | 1151 |
+| typescript | 5 | 6 | 3 | 39421 | 13 | 75169 | 98046 | 212636 |
+| npm dependencies | 51 | 73 | 1 | 7940 | 297 | 7362 | 17315 | 32617 |
+| harness | 17 | 34 | 1 | 2638 | 60 | 2588 | 6203 | 11429 |
 
 ## Built-ins by object (self-host set)
 
