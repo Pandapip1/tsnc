@@ -553,3 +553,21 @@ The early-error pass's RegExp pattern check and identifier rules (ID_Start, ID_C
 - **C. The system ICU tsnc links for Intl.** Cost: the data depends on the build host's ICU version; not reproducible.
 
 Recommendation: **A**, with the latest released Unicode version; runtime RegExp (CS13) and identifier handling use the same generated tables.
+
+### WIN1. Minimum Windows version for the shim's page mapping
+
+From U1h (`u1h-shim-link` 4671aa5). Mapping aligned 64 KiB page runs that can be partly unmapped, as on Linux, macOS and FreeBSD, needs VirtualAlloc2 placeholders (Windows 10 1803 or later).
+
+- **A. VirtualAlloc2 placeholders:** any page run can be unmapped page by page, the same on every OS. Cost: Windows 10 1803 or later.
+- **B. Plain VirtualAlloc** (already 64 KiB aligned): a run must be released whole. Cost: the allocator's unmap contract becomes whole-run on every OS (one behaviour everywhere), or Windows differs.
+
+Recommendation: **A**.
+
+### WIN2. C runtime for the windows-gnu target
+
+D65's windows-gnu target links through mingw-w64. nixpkgs offers mingw with msvcrt (`mingw-msvcrt-x86_64`, used by the U1h cross tests) or with UCRT.
+
+- **A. msvcrt.** Cost: the legacy runtime; weaker C99/UTF-8 support.
+- **B. UCRT,** the runtime Windows 10+ ships and MSVC uses. Cost: needs Windows 10 or the UCRT redistributable (matches WIN1 A anyway).
+
+Recommendation: **B**, so both Windows targets share one C runtime.
