@@ -171,4 +171,28 @@ These answer docs/ir.md section 16 (Q1 to Q21) and N19 to N21. They are requirem
 
 ## Open questions for the user
 
-None open. New ones are added here as they appear.
+The IR conflicts C1 to C10 are in docs/ir.md section 18 (branch `ir-draft`).
+
+### N22. TS codes that cover both JS early errors and legal JS (D69)
+
+TS1117 (duplicate object-literal properties: only a duplicate `__proto__` is a JS early error) and TS2300 (duplicate identifiers: an early error only for some declaration kinds) cannot be mapped by a table keyed only by TS code.
+
+- **A. Key the table by TS code plus a syntactic context check** (for example "the property name is `__proto__`, not computed, not shorthand").
+- **B. tsnc runs its own early-error pass over the AST** for these cases, independent of TS's checker codes.
+- **C. Leave them as warnings** (programs JS rejects would compile).
+
+Recommendation: **B** for the cases TS codes can't express, so the early-error rules live in one place written against the spec; the code table stays for the unambiguous codes.
+
+### N23. Shared or static library: profile setting or package setting (D22, D69)
+
+tsnc currently picks static per profile (`library: "static"`) or with `--static`. Cargo puts the library kind in `[lib] crate-type`, per package.
+
+- **A. A `tsm.lib` field per package** (`{ "kind": "shared" | "static" }`), like cargo's `[lib]`.
+- **B. Per profile** (current).
+- **C. Both, package default overridable per profile.**
+
+Recommendation: **A**.
+
+### N24. Should `tsm test` accept `--release` and `--profile`?
+
+D69 says tests build in the dev profile. `cargo test --release` exists. Recommendation: yes, dev by default.
