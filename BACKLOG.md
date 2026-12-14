@@ -17,7 +17,7 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 - IR code: HIR/LIR data structures, verifiers, text forms per docs/ir.md (branch `ir`).
 - tsm/tsnc: D69 (library entry, tsm test, target/<profile>, TS code to early-error table, scoped `tsm new`) and D70 (type errors as warnings, as tsc). Branch `tsm-n20`.
 - Done: musl loader binds by symbol version (Pandapip1/musl `symbol-versioning`/`ours` 85c1e34; libc-test test Pandapip1/libc-test `symbol-versioning` 06d8eb7; suite 14 to 13 FAIL, only diff is the new test).
-- GNU ld 2.46 mislinks a reference to `foo@V` (V the default version) when an earlier-linked library also defines `foo`; the binary crashes. Reproduce, fork binutils, fix, upstream (needs approval).
+- GNU ld 2.46 bug, reproduced (ld.bfd only; gold and lld correct): a reference to `foo@V2` (default version in liba.so) links to `foo@@V3` from an earlier libb.so; `-pie` gives an R_X86_64_NONE reloc and a call into libb. Repro in upstream/binutils-ld-default-version/. Suspected cause: override branch of `_bfd_elf_add_default_symbol` (bfd/elflink.c). Fork Pandapip1/binutils-gdb exists. Next: build master on edamame, confirm cause, fix on `fix-default-version-ref` with an ld-elfvers test, `make check-ld` before/after, merge into `ours`; upstream bugzilla report plus patch (needs approval).
 - Upstream the libc-test symbol-versioning test (needs approval to send).
 - Upstream the musl symbol-versioning patch (needs approval to send).
 - ELF symbol versioning per package version in tsnc's linking; link-time error for two versions in a static link (D68).
