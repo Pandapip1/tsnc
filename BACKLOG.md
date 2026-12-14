@@ -25,7 +25,10 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 - Prove `ptr addrspace(1)` -O2 quality and 64-bit address space on 32-bit targets (D63).
 
 - Harness: eval tests count normally, no xfail, real eval in the stand-in (D45); tsnc diagnostics decoder (D33) once tsnc's JSON format exists.
-- llvm-bindings fork: ORC JIT (D45).
+- llvm-bindings fork (Pandapip1/llvm-bindings `ours` a83ab54; shared libLLVM `ours` passed 170/170 on Linux x86_64 at b521241, incl. ORC LLJIT):
+  - test each of the 15 branches alone in upstream's static configuration (only create-target-machine-null ran: 138/138); squash fixups, drop [UNTESTED] prefixes; needs edamame.
+  - fix: Metadata and Attribute wrappers don't keep their owners alive; Values taken from a module before Linker consumes it dangle; AttrKind typings out of date.
+  - tsnc proof (proofs/llvm-bindings, branch `llvm-proof` 03b469a): re-pin the fork to a83ab54, commit package-lock.json, cap CMAKE_BUILD_PARALLEL_LEVEL; run on Linux x86_64 and macOS arm64 (Mac needs about 1 GB more free disk).
 - tsm: library crate type and entry (`src/lib.ts`), test discovery and `tsm test`, target directory layout, version specifier of tsnc in new projects (see report of branch `tsm-cli`).
 - tsnc: code generation behind the driver; early-error to test262 phase mapping for checker diagnostics (docs/diagnostics.md).
 - LLVM fork (Pandapip1/llvm-project): CoroSplit emits frame maps for the cycle collector (D29), format from docs/ir.md; upstreamable patch; build on edamame.
