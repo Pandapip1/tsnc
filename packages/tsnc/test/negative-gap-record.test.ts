@@ -15,6 +15,7 @@ const sourceFiles = async (): Promise<readonly string[]> => {
     ...pass,
     "packages/tsnc/src/negative-codes.ts",
     "packages/tsnc/src/frontend.ts",
+    "packages/tsnc/src/goal.ts",
     "packages/tsnc/src/diagnostic.ts",
     "harness/test262/negative-gap.ts",
     "harness/test262/frontmatter.ts",

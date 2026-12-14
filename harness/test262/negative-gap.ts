@@ -16,6 +16,7 @@ type NegativeTest = {
   readonly path: string;
   readonly phase: Phase;
   readonly variants: readonly Variant[];
+  readonly features: readonly string[];
 };
 
 type Gap = { readonly test: string; readonly variant: Variant; readonly codes: readonly string[] };
@@ -28,11 +29,18 @@ type FalsePositive = { readonly test: string; readonly variant: Variant; readonl
 
 type Unowned = { readonly test: string; readonly variant: Variant; readonly codes: readonly string[] };
 
+type Decisions = { readonly D145: string; readonly D148: string; readonly D173: string };
+
+type Divergence = { readonly test: string; readonly variant: Variant; readonly decision: keyof Decisions };
+
+type ProposalRejection = { readonly test: string; readonly variant: Variant; readonly features: readonly string[] };
+
 type SourceFingerprint = { readonly files: readonly string[]; readonly typescript: string; readonly sha256: string };
 
 type GapRecord = {
   readonly sources: SourceFingerprint;
-  readonly pending: { readonly EE3: string; readonly EE4: string };
+  readonly decisions: Decisions;
+  readonly divergences: readonly Divergence[];
   readonly tests: number;
   readonly variants: number;
   readonly rejected: number;
@@ -43,6 +51,7 @@ type GapRecord = {
     readonly directories: readonly string[];
     readonly variants: number;
     readonly falsePositives: readonly FalsePositive[];
+    readonly proposalRejections: readonly ProposalRejection[];
     readonly ambiguousCodes: readonly Ambiguous[];
   };
 };
@@ -106,9 +115,11 @@ const testsIn = async (suite: string, root: string, negative: boolean): Promise<
       const source = await readFile(file, 'utf8');
       const phase = phaseOf(source);
       const variants = variantsOf(source);
+      const parsed = parseFrontmatter(source);
+      const features = parsed.tag === 'invalid' ? [] : parsed.meta.features;
       if (variants.tag === 'invalid-metadata') return { tests: [], invalid: [{ test: relative(suite, file), message: variants.message }] };
-      if (negative && (phase === 'parse' || phase === 'resolution')) return { tests: [{ path: file, phase, variants: variants.variants }], invalid: [] };
-      if (!negative && phase === 'none') return { tests: [{ path: file, phase: 'parse', variants: variants.variants }], invalid: [] };
+      if (negative && (phase === 'parse' || phase === 'resolution')) return { tests: [{ path: file, phase, variants: variants.variants, features }], invalid: [] };
+      if (!negative && phase === 'none') return { tests: [{ path: file, phase: 'parse', variants: variants.variants, features }], invalid: [] };
       return { tests: [], invalid: [] };
     }),
   );
@@ -118,20 +129,16 @@ const testsIn = async (suite: string, root: string, negative: boolean): Promise<
   };
 };
 
-const optionsFor = (variant: Variant): ts.CompilerOptions => ({
+const options: ts.CompilerOptions = {
   target: ts.ScriptTarget.ES2025,
   module: ts.ModuleKind.ESNext,
   moduleResolution: ts.ModuleResolutionKind.Bundler,
-  moduleDetection: variant === "module" ? ts.ModuleDetectionKind.Force : ts.ModuleDetectionKind.Legacy,
   allowJs: true,
   checkJs: false,
   noLib: true,
   types: [],
   noEmit: true,
-  strict: false,
-  alwaysStrict: false,
-  ignoreDeprecations: "6.0",
-});
+};
 
 const hostFor = (virtualPath: string, text: string, options: ts.CompilerOptions): ts.CompilerHost => {
   const base = ts.createCompilerHost(options, true);
@@ -160,8 +167,7 @@ const codesFor = async (
 ): Promise<Outcome> => {
   const source = await read(test.path);
   const text = variant === "strict" ? `"use strict";\n${source}` : source;
-  const virtualPath = join(dirname(test.path), `${basename(test.path, ".js")}.tsnc-negative.ts`);
-  const options = optionsFor(variant);
+  const virtualPath = join(dirname(test.path), `${basename(test.path, ".js")}.tsnc-negative.${variant === "module" ? "mjs" : "js"}`);
   const result = createFrontend({
     rootNames: [virtualPath],
     options,
@@ -183,7 +189,7 @@ const codesFor = async (
   return { rejected: fatal.length > 0, codes: codesOf(named), fatalCodes: codesOf(fatal), unowned: [...new Set(unowned)].sort() };
 };
 
-const control: NegativeTest = { path: join(tmpdir(), "negative-gap-control.js"), phase: "parse", variants: ["sloppy"] };
+const control: NegativeTest = { path: join(tmpdir(), "negative-gap-control.js"), phase: "parse", variants: ["sloppy"], features: [] };
 
 type Run = { readonly test: NegativeTest; readonly variant: Variant; readonly outcome: Outcome };
 
@@ -201,6 +207,7 @@ const sourceFiles = async (root: string): Promise<readonly string[]> => {
     ...pass,
     "packages/tsnc/src/negative-codes.ts",
     "packages/tsnc/src/frontend.ts",
+    "packages/tsnc/src/goal.ts",
     "packages/tsnc/src/diagnostic.ts",
     "harness/test262/negative-gap.ts",
     "harness/test262/frontmatter.ts",
@@ -215,9 +222,18 @@ const fingerprint = async (root: string): Promise<SourceFingerprint> => {
   return { files, typescript: ts.version, sha256: hash.digest("hex") };
 };
 
-const pending: GapRecord["pending"] = {
-  EE3: "proposal syntax (import.source, import.defer, import phase modifiers) is rejected as not part of ECMA-262; its false positives cite ES:sec-meta-properties or ES:sec-imports",
-  EE4: "early errors in modules reached only through import() are fatal at compile time; the dynamic-import eval-script-code-target false positives cite ES:sec-module-semantics-static-semantics-early-errors",
+const decisions: Decisions = {
+  D145: "valid tests of proposals listed under 'Proposed language features' in test262's features.txt are correct rejections: positives.proposalRejections",
+  D148: "await in a class field initializer follows the spec text and is accepted; the staging test that rejects it is a recorded divergence",
+  D173: "early errors in modules reached only through import() are warnings and compile to a stub that rejects with the SyntaxError",
+};
+
+const divergences: ReadonlyMap<string, keyof Decisions> = new Map([["test/staging/sm/fields/await-identifier-module-3.js", "D148"]]);
+
+const proposedFeatures = async (suite: string): Promise<ReadonlySet<string>> => {
+  const lines = (await readFile(join(suite, "features.txt"), "utf8")).split("\n");
+  const end = lines.findIndex((line) => line.startsWith("## Standard language features"));
+  return new Set(lines.slice(0, end).map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#")));
 };
 
 const run = async (suite: string, root: string): Promise<GapRecord> => {
@@ -229,12 +245,24 @@ const run = async (suite: string, root: string): Promise<GapRecord> => {
   const negativeRuns = await runAll(negatives.tests, read);
   const positiveRuns = await runAll(positives.flatMap((found) => found.tests), read);
   const name = (entry: Run): string => relative(suite, entry.test.path);
-  const gaps: readonly Gap[] = negativeRuns.filter((entry) => !entry.outcome.rejected).map((entry) => ({ test: name(entry), variant: entry.variant, codes: entry.outcome.codes }));
+  const accepted = negativeRuns.filter((entry) => !entry.outcome.rejected);
+  const gaps: readonly Gap[] = accepted
+    .filter((entry) => !divergences.has(name(entry)))
+    .map((entry) => ({ test: name(entry), variant: entry.variant, codes: entry.outcome.codes }));
+  const diverging: readonly Divergence[] = accepted.flatMap((entry) => {
+    const decision = divergences.get(name(entry));
+    return decision === undefined ? [] : [{ test: name(entry), variant: entry.variant, decision }];
+  });
+  const proposals = await proposedFeatures(suite);
+  const proposalFeaturesOf = (entry: Run): readonly string[] => entry.test.features.filter((feature) => proposals.has(feature));
   const unownedTableCodes: readonly Unowned[] = [...negativeRuns, ...positiveRuns]
     .filter((entry) => entry.outcome.unowned.length > 0)
     .map((entry) => ({ test: name(entry), variant: entry.variant, codes: entry.outcome.unowned }));
+  const proposalRejections: readonly ProposalRejection[] = positiveRuns
+    .filter((entry) => entry.outcome.rejected && proposalFeaturesOf(entry).length > 0)
+    .map((entry) => ({ test: name(entry), variant: entry.variant, features: proposalFeaturesOf(entry) }));
   const falsePositives: readonly FalsePositive[] = positiveRuns
-    .filter((entry) => entry.outcome.rejected)
+    .filter((entry) => entry.outcome.rejected && proposalFeaturesOf(entry).length === 0)
     .map((entry) => ({ test: name(entry), variant: entry.variant, fatalCodes: entry.outcome.fatalCodes }));
   const ambiguous: readonly Ambiguous[] = positiveRuns.flatMap((entry) => {
     const hits = entry.outcome.codes.filter((code) => ambiguousCodes.includes(code));
@@ -243,14 +271,15 @@ const run = async (suite: string, root: string): Promise<GapRecord> => {
   const invalid = [...negatives.invalid, ...positives.flatMap((found) => found.invalid)];
   return {
     sources: await fingerprint(root),
-    pending,
+    decisions,
+    divergences: diverging,
     tests: negatives.tests.length,
     variants: negativeRuns.length,
-    rejected: negativeRuns.length - gaps.length,
+    rejected: negativeRuns.length - accepted.length,
     gaps,
     unownedTableCodes,
     invalidMetadata: [...new Map(invalid.map((entry) => [entry.test, entry])).values()].sort((a, b) => a.test.localeCompare(b.test)),
-    positives: { directories: positiveDirectories, variants: positiveRuns.length, falsePositives, ambiguousCodes: ambiguous },
+    positives: { directories: positiveDirectories, variants: positiveRuns.length, falsePositives, proposalRejections, ambiguousCodes: ambiguous },
   };
 };
 
