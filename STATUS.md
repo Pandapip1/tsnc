@@ -12,17 +12,17 @@ Setup 95%. Compiler 0%: IR code waits on the user's review of docs/ir.md (D35).
 
 ## Landed
 
-- `main`: DESIGN.md decisions D1 to D46, open N19; BACKLOG.md ordered.
+- `main`: DESIGN.md decisions D1 to D46; BACKLOG.md ordered.
+- `main` b6abb14 (reviewed, PASS): npm workspaces, tsnc frontend, typed package.json and package-lock v3 library (13/13 tests).
+- `main` 5a190f4 (reviewed, PASS): harness: test262 runner, differential runner, compare, fixed-point check, Node stand-in; eval real; self-check 6/6 (test262 slice 65/65, corpus 8/8).
 
 ## In review or running
 
-- `workspace` 127ce4e: npm workspaces, tsnc frontend, typed package.json/lockfile library (12/12 tests); fourth re-review running.
-- `harness` b10ef13: test262 runner, differential runner, compare, fixed-point check; eval real; self-check 6/6 (slice 65/65, corpus 8/8); re-review running.
-- `tsm-cli`: tsnc driver (rustc-style flags, JSON diagnostics, D33), tsm new/build/run/test, profiles (D34, D41, D42); in progress.
+- `tsm-cli`: tsnc driver (rustc-style flags, JSON diagnostics, D33), tsm new/build/run/test, profiles (D34, D41, D42); 29/29 tests; review FAILED on 6 items (tsconfig crash, hand-rolled arg parsing, partial npm workspace filter, signal exit, duplication); fixes running.
 - LLVM: fork Pandapip1/llvm-bindings, 12 branches merged into `ours`; ORC (D45) being added; build and tests on edamame (Mac disk below the 3 GB floor).
 
 ## Waiting on the user
 
 - docs/ir.md review and its Q1 to Q21.
-- DESIGN.md N19 (two versions of a package on glibc/musl and in static links).
+- DESIGN.md N19 (two versions of a package on glibc/musl and in static links), N20 (tsm/tsnc details), N21 (are TS type errors fatal).
 - Approval of the frame-map format (docs/ir.md section 12) before forking LLVM for D29.
