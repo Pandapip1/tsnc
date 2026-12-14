@@ -17,21 +17,24 @@ import type { LirDiagnostic, LirRule, LirWhy } from "../src/ir/index.js";
 
 const header = `lir
 strings [s"f"]
+files [(id=file0 path=s"f" importsIntrinsics=false)]
 shapes []
 icSites []
 layouts [
-  (kind=box fields=[(offset=16 ty=value)])
+  (id=layout0 kind=box fields=[(ty=value offset=16)] tail=none),
+  (id=layout1 kind=stackObject fields=[(ty=value offset=0)] tail=none)
 ]
 runtimeFns [
-  (name=(mangled="rt_add") decl=(sig=(params=[(ty=value conv=borrowed), (ty=value conv=borrowed)] ret=(ty=value conv=owned)) mayThrow=true))
+  (id=rt0 name=s"f" sig=(params=[(ty=value conv=borrowed), (ty=value conv=borrowed)] ret=(ty=value conv=owned)) mayThrow=true mayCallJs=true allocates=true reads=true writes=true),
+  (id=rt1 name=s"f" sig=(params=[] ret=none) mayThrow=false mayCallJs=false allocates=false reads=false writes=false)
 ]
 externals []
-intrinsics []
 `;
 
-const sp = " ; @0:0..1";
+const sp = " @0:0..1";
 const SIG_B = "sig=(params=[(ty=value conv=borrowed)] ret=(ty=value conv=owned))";
 const SIG_O = "sig=(params=[(ty=value conv=owned)] ret=(ty=value conv=owned))";
+const SIG_TWIN = "sig=(params=[(ty=int(bits=32) conv=owned), (ty=value conv=owned)] ret=(ty=value conv=owned))";
 
 const fn = (id: number, body: string, sig = SIG_B, kind = "jsEntry(generic=false)"): string => `
 func fn${id} name=(mangled="f${id}") linkage=internal ${sig} kind=${kind} span=@0:0..1 {
@@ -39,7 +42,7 @@ ${body}
 }
 `;
 
-const resumeEntry = fn(1, `b0(%0: value): normal\n  return v=%0`, SIG_O, "resumeEntry(of=fn0 resume=r0)");
+const twin = fn(1, `b0(%0: int(bits=32), %1: value): normal\n  return v=%1`, SIG_TWIN, "twin(of=fn0)");
 
 const fib = fn(
   0,
@@ -48,13 +51,14 @@ const fib = fn(
   branch cond=%1 then=b1() else=b2() weight=elseCold
 b1(): normal
   %2 = unboxInt32 a=%0${sp}
-  %3 = boxInt32 a=%2${sp}
+  %3 = retain a=%0${sp}
   return v=%3
 b2(): normal
   %4 = retain a=%0${sp}
-  %5 = invoke callee=func(func=fn1) args=[%4] normal=b3 unwind=none
-b3(): normal
-  return v=%5`,
+  %5 = int bits=32 v=0${sp}
+  invoke callee=func(func=fn1) args=[%5, %4] normal=b3() unwind=none
+b3(%6: value): normal
+  return v=%6`,
 );
 
 const boxed = fn(
@@ -67,8 +71,8 @@ const boxed = fn(
   %4 = loadField base=%3 layout=layout0 field=0${sp}
   %5 = retain a=%4${sp}
   release a=%3${sp}
-  %6 = invoke callee=runtime(fn=rt0) args=[%5, %0] normal=b1 unwind=b2
-b1(): normal
+  invoke callee=runtime(fn=rt0) args=[%5, %0] normal=b1() unwind=b2
+b1(%6: value): normal
   release a=%5${sp}
   return v=%6
 b2(%7: exn): cleanup
@@ -79,8 +83,8 @@ b2(%7: exn): cleanup
 const catching = fn(
   0,
   `b0(%0: value): normal
-  %1 = invoke callee=runtime(fn=rt0) args=[%0, %0] normal=b1 unwind=b2
-b1(): normal
+  invoke callee=runtime(fn=rt0) args=[%0, %0] normal=b1() unwind=b2
+b1(%1: value): normal
   return v=%1
 b2(%2: exn): catch
   %3 = exnValue e=%2${sp}
@@ -104,8 +108,8 @@ b2(): normal
 );
 
 const lir = (...funcs: string[]): string => header + funcs.join("");
-const pre = (...funcs: string[]): readonly LirDiagnostic[] => verifyLirModule(parseLir(lir(...funcs)));
-const counted = (...funcs: string[]): readonly LirDiagnostic[] => verifyLirCountedModule(parseLir(lir(...funcs)));
+const pre = (...funcs: string[]): readonly LirDiagnostic[] => verifyLirModule(parseLir(lir(...funcs)), []);
+const counted = (...funcs: string[]): readonly LirDiagnostic[] => verifyLirCountedModule(parseLir(lir(...funcs)), []);
 
 const expectRule = <R extends LirRule>(diags: readonly LirDiagnostic[], rule: R, why: LirWhy[R]): void => {
   assert.ok(
@@ -116,7 +120,7 @@ const expectRule = <R extends LirRule>(diags: readonly LirDiagnostic[], rule: R,
 
 describe("LIR verifier: valid IR passes", () => {
   const cases: Record<string, string[]> = {
-    fib: [fib, resumeEntry],
+    fib: [fib, twin],
     boxed: [boxed],
     catching: [catching],
     coroutine: [coroutine],
@@ -131,7 +135,7 @@ const one = (body: string, sig = SIG_B, kind = "jsEntry(generic=false)"): string
 
 describe("LIR verifier: each rule rejects a minimal violation", () => {
   test("L1 ids out of order", () => {
-    expectRule(pre(fib.replace("%1 = tagTest", "%7 = tagTest"), resumeEntry), "L1", "order");
+    expectRule(pre(fib.replace("%1 = tagTest", "%7 = tagTest"), twin), "L1", "order");
   });
   test("L1 entry params differ from the signature", () => {
     expectRule(pre(one(`b0(%0: raw): normal\n  trap reason=internal`)), "L1", "entryParams");
@@ -150,15 +154,12 @@ b2(): normal
   return v=%2`);
     expectRule(pre(text), "L2", "notDominated");
   });
-  test("L2 invoke result into a block with other predecessors", () => {
+  test("L3 invoke whose normal block lacks the result parameter", () => {
     const text = one(`b0(%0: value): normal
-  %1 = tagTest a=%0 test=int32${sp}
-  branch cond=%1 then=b1() else=b2() weight=none
+  invoke callee=runtime(fn=rt0) args=[%0, %0] normal=b1() unwind=none
 b1(): normal
-  %2 = invoke callee=runtime(fn=rt0) args=[%0, %0] normal=b2 unwind=none
-b2(): normal
   trap reason=internal`);
-    expectRule(pre(text), "L2", "invokeResult");
+    expectRule(pre(text), "L3", "argCount");
   });
   test("L3 wrong number of edge arguments", () => {
     expectRule(pre(catching.replace("catchRet edge=b3(%3)", "catchRet edge=b3()")), "L3", "argCount");
@@ -197,7 +198,7 @@ b1(%2: value): normal
     expectRule(pre(one(`b0(%0: value): normal\n  %1 = allocStack layout=layout9${sp}\n  return v=%0`)), "L4", "badRef");
   });
   test("L4 call with the wrong argument count", () => {
-    expectRule(pre(one(`b0(%0: value): normal\n  %1 = invoke callee=runtime(fn=rt0) args=[%0] normal=b1 unwind=none\nb1(): normal\n  return v=%1`)), "L4", "operandCount");
+    expectRule(pre(one(`b0(%0: value): normal\n  invoke callee=runtime(fn=rt0) args=[%0] normal=b1() unwind=none\nb1(%1: value): normal\n  return v=%1`)), "L4", "operandCount");
   });
   test("L5 unbox without a tag test", () => {
     expectRule(pre(one(`b0(%0: value): normal\n  %1 = unboxInt32 a=%0${sp}\n  return v=%0`)), "L5", "unproven");
@@ -215,7 +216,7 @@ b2(): normal
   });
   test("L6 stack value stored to the heap", () => {
     const text = one(`b0(%0: value): normal
-  %1 = allocStack layout=layout0${sp}
+  %1 = allocStack layout=layout1${sp}
   %2 = loadShape a=%0${sp}
   %3 = alloc layout=layout0 shape=%2${sp}
   storeRaw ptr=%2 offset=0 val=%1${sp}
@@ -227,10 +228,10 @@ b2(): normal
     const text = fn(
       0,
       `b0(%0: value): normal
-  %1 = allocStack layout=layout0${sp}
+  %1 = allocStack layout=layout1${sp}
   suspend final=false resume=b1 destroy=b2
 b1(): normal
-  %2 = loadField base=%1 layout=layout0 field=0${sp}
+  %2 = loadField base=%1 layout=layout1 field=0${sp}
   %3 = retain a=%0${sp}
   return v=%3
 b2(): normal
@@ -264,8 +265,8 @@ b2(): normal
     const text = fn(
       0,
       `b0(%0: value): normal
-  %1 = invoke callee=runtime(fn=rt0) args=[%0, %0] normal=b1 unwind=b2
-b1(): normal
+  invoke callee=runtime(fn=rt0) args=[%0, %0] normal=b1() unwind=b2
+b1(%1: value): normal
   return v=%1
 b2(%2: exn): cleanup
   suspend final=false resume=b3 destroy=b3
@@ -281,14 +282,23 @@ b3(): normal
   });
   test("L10 tail call with a borrowed argument", () => {
     const text = one(`b0(%0: value): normal\n  tailCall callee=func(func=fn1) args=[%0]`);
-    expectRule(counted(text, resumeEntry.replace("resumeEntry(of=fn0 resume=r0)", "plain")), "L10", "ownedArgs");
+    const generic = fn(1, `b0(%0: value): normal\n  return v=%0`, SIG_O, "jsEntry(generic=true)");
+    expectRule(counted(text, generic), "L10", "ownedArgs");
+  });
+  test("L10 tail call to an entry that is not generic", () => {
+    const text = one(`b0(%0: value): normal\n  %1 = retain a=%0${sp}\n  tailCall callee=func(func=fn1) args=[%1]`);
+    expectRule(pre(text, fn(1, `b0(%0: value): normal\n  return v=%0`, SIG_O, "plain")), "L10", "notGenericCallee");
+  });
+  test("L10 tail call from a function that is not a JS entry", () => {
+    const text = one(`b0(%0: value): normal\n  %1 = retain a=%0${sp}\n  tailCall callee=jsGeneric(closure=%0) args=[%1]`, SIG_B, "plain");
+    expectRule(pre(text), "L10", "callerNotJsEntry");
   });
   test("L12 resume entry called outside a cold block", () => {
-    const text = one(`b0(%0: value): normal\n  %1 = retain a=%0${sp}\n  %2 = invoke callee=func(func=fn1) args=[%1] normal=b1 unwind=none\nb1(): normal\n  return v=%2`);
-    expectRule(pre(text, resumeEntry), "L12", "resumeEntryCaller");
+    const text = one(`b0(%0: value): normal\n  %1 = retain a=%0${sp}\n  %2 = int bits=32 v=0${sp}\n  invoke callee=func(func=fn1) args=[%2, %1] normal=b1() unwind=none\nb1(%3: value): normal\n  return v=%3`);
+    expectRule(pre(text, twin), "L12", "twinCaller");
   });
   test("L12 resume entry with a borrowed param", () => {
-    expectRule(pre(fib, resumeEntry.replace(SIG_O, SIG_B)), "L12", "resumeEntryParams");
+    expectRule(pre(fib, twin.replace("(ty=value conv=owned)] ret", "(ty=value conv=borrowed)] ret")), "L12", "twinParams");
   });
   test("L13 consuming a borrowed value", () => {
     expectRule(counted(one(`b0(%0: value): normal\n  release a=%0${sp}\n  %1 = valueConst raw=10${sp}\n  return v=%1`)), "L13", "consumedNotOwned");
@@ -334,13 +344,40 @@ b2(): normal
   %3 = alloc layout=layout0 shape=%1${sp}
   initField base=%3 layout=layout0 field=0 val=%2${sp}
   %4 = loadField base=%3 layout=layout0 field=0${sp}
-  %5 = invoke callee=runtime(fn=rt0) args=[%0, %0] normal=b1 unwind=none
-b1(): normal
-  %6 = invoke callee=runtime(fn=rt0) args=[%4, %5] normal=b2 unwind=none
-b2(): normal
+  invoke callee=runtime(fn=rt0) args=[%0, %0] normal=b1() unwind=none
+b1(%5: value): normal
+  invoke callee=runtime(fn=rt0) args=[%4, %5] normal=b2() unwind=none
+b2(%6: value): normal
   release a=%5${sp}
   release a=%3${sp}
   return v=%6`);
     expectRule(counted(text), "L13", "borrowInvalid");
+  });
+  test("L4 invoke of a runtime function that cannot throw or call JS", () => {
+    const text = one(`b0(%0: value): normal\n  invoke callee=runtime(fn=rt1) args=[] normal=b1() unwind=none\nb1(): normal\n  %1 = retain a=%0${sp}\n  return v=%1`);
+    expectRule(pre(text), "L4", "callForm");
+  });
+  test("L4 callRuntimeNT of a runtime function that may throw", () => {
+    expectRule(pre(one(`b0(%0: value): normal\n  %1 = callRuntimeNT fn=rt0 args=[%0, %0]${sp}\n  return v=%1`)), "L4", "callForm");
+  });
+  test("L11 raw memory access outside an intrinsic-using module", () => {
+    expectRule(pre(one(`b0(%0: value): normal\n  %1 = loadShape a=%0${sp}\n  %2 = loadRaw ptr=%1 offset=0 ty=int(bits=64)${sp}\n  %3 = retain a=%0${sp}\n  return v=%3`)), "L11", "notIntrinsicModule");
+  });
+  test("L14 float constant with a non-canonical NaN", () => {
+    expectRule(pre(one(`b0(%0: value): normal\n  %1 = float bits=64 raw=9221120237041090561${sp}\n  %2 = retain a=%0${sp}\n  return v=%2`)), "L14", "nanNotCanonical");
+  });
+  test("L15 RC value produced by an op that is not a reference producer", () => {
+    const text = one(`b0(%0: value): normal
+  %1 = tagTest a=%0 test=int32${sp}
+  %2 = retain a=%0${sp}
+  %3 = retain a=%0${sp}
+  %4 = select c=%1 a=%2 b=%3${sp}
+  release a=%3${sp}
+  return v=%2`);
+    expectRule(pre(text), "L15", "rcProducer");
+  });
+  test("L16 reference stored with storeRaw", () => {
+    const text = one(`b0(%0: value): normal\n  %1 = loadShape a=%0${sp}\n  storeRaw ptr=%1 offset=0 val=%0${sp}\n  %2 = retain a=%0${sp}\n  return v=%2`);
+    expectRule(pre(text), "L16", "storeRawRc");
   });
 });

@@ -13,35 +13,48 @@ Diagnostics are compared as data, not as text.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { parseHir, verifyHir, verifyHirModule } from "../src/ir/index.js";
-import type { HirDiagnostic, HirRule, HirWhy, HModule } from "../src/ir/index.js";
+import type { HFunc0, HirDiagnostic, HirRule, HirWhy, HModule, IntrinsicDef } from "../src/ir/index.js";
 
-const header = (extra = ""): string => `hir
+const parseIntrinsic = (): IntrinsicDef => ({
+  id: 0 as IntrinsicDef["id"],
+  name: 1 as IntrinsicDef["name"],
+  params: [],
+  result: { k: "machine", m: "i32" },
+  effects: { throws: false, allocates: false, reads: false, writes: false },
+  lower: { k: "llvm", name: "x" },
+});
+
+const header = (importsIntrinsics = false): string => `hir
 strings [s"f", s"x"]
+files [(id=file0 path=s"f" importsIntrinsics=${importsIntrinsics})]
 shapes [
   (id=shape0 kind=object proto=null props=[] inlineSlots=0 extensible=true dictionary=false acyclic=false trace=(words=[] tail=none) origin=builtin(name=s"f"))
 ]
 icSites []
-evalContracts []
+envLayouts [(id=envl0 slots=[(binding=bind0 name=s"x")])]
+evalContracts [
+  (id=contract0 span=@0:0..1 strict=false scopes=[(kind=function bindings=[(name=s"x" binding=bind0 kind=let writable=true mayBeUninitialised=true slot=0 envSlot=none)] dynSlot=none)] thisSlot=global newTargetSlot=unavailable homeObjectSlot=unavailable superCallAllowed=false argumentsAllowed=true privateNames=[] varTarget=own)
+]
 assumptions [(id=asm0 fact=builtinIntact(builtin=s"f"))]
 heapLocs []
-intrinsics [${extra}]
 `;
 
 const NORMAL = "normal(strict=true thisMode=strict constructorKind=none)";
 const SLOPPY = "normal(strict=false thisMode=sloppy constructorKind=none)";
 
-const fn = (id: number, kind: string, body: string, tables = ""): string => `
-func fn${id} name=s"f" kind=${kind} restParam=false span=@0:0..1 {
+const genericTables = (resumePoints = "", bindings = ""): string => `  resumePoints [${resumePoints}]\n  bindings [${bindings}]`;
+const specTables = (frameStates: string, virtualObjects = "", bindings = ""): string =>
+  `  frameStates [${frameStates}]\n  virtualObjects [${virtualObjects}]\n  bindings [${bindings}]`;
+
+const fn = (id: number, kind: string, body: string, tables = genericTables(), stage = "generic", captures = ""): string => `
+func fn${id} stage=${stage} name=s"f" kind=${kind} restParam=false captures=[${captures}] span=@0:0..1 {
   params (%0: value, %1: value, %2: value, %3: value)
-${tables || "  frameStates []\n  virtualObjects []\n  resumePoints []\n  bindings []"}
+${tables}
 ${body}
 }
 `;
 
-const tablesOf = (frameStates: string, resumePoints = "", virtualObjects = ""): string =>
-  `  frameStates [${frameStates}]\n  virtualObjects [${virtualObjects}]\n  resumePoints [${resumePoints}]\n  bindings []`;
-
-const sp = " ; @0:0..1";
+const sp = " @0:0..1";
 
 const VALID: Record<string, string> = {
   branchAndPhi: fn(
@@ -108,7 +121,7 @@ b3: handler=none
     `b0: handler=none
   %4 = forInStart obj=%1${sp}
   %5 = empty${sp}
-  %6 = boxNew init=%5${sp}
+  %6 = boxNew init=%5 binding=bind0${sp}
   jump edge=b1
 b1: handler=none
   %7 = forInNext it=%4${sp}
@@ -121,6 +134,19 @@ b2: handler=none
 b3: handler=none
   boxStore box=%6 val=%7${sp}
   jump edge=b1`,
+    genericTables("", "(id=bind0 name=s\"x\" kind=let home=box)"),
+  ),
+  finallyTag: fn(
+    0,
+    NORMAL,
+    `b0: handler=none
+  %4 = machineInt m=i32 v=1${sp}
+  %5 = machineInt m=i32 v=0${sp}
+  switch on=%4 cases=[(lit=%5 edge=b1)] dflt=b2
+b1: handler=none
+  return v=%1
+b2: handler=none
+  throw v=%1`,
   ),
   tailCall: fn(
     0,
@@ -138,28 +164,31 @@ const generic = fn(
   %4 = number bits=1${sp}
   %5 = binary o="+" a=%3 b=%4${sp}
   return v=%5`,
-  tablesOf("", "(id=r0 block=b0 after=1 live=[%3])"),
+  genericTables("(id=r0 block=b0 after=1 live=[%3])"),
 );
 
 const speculated = (body: string, states = "(id=fs0 func=fn0 resume=r0 slots=[value(v=%3)] outer=none)", virtuals = ""): string =>
-  fn(0, NORMAL, body, tablesOf(states, "", virtuals));
+  fn(0, NORMAL, body, specTables(states, virtuals), "speculated");
 
 const VALID_SPECULATED = speculated(
   `b0: handler=none
-  setProp obj=%1 key=name(s=s"x") val=%3 strict=true${sp}
+  setProp obj=%1 key=name(s=s"x") val=%3 strict=true after=(func=fn0 resume=r0)${sp}
   %4 = guardKind v=%3 prims={int32} obj=none state=fs0${sp}
   %5 = number bits=1${sp}
   %6 = i32 o=add a=%4 b=%5 state=fs0${sp}
   return v=%6`,
 );
 
-const moduleOf = (...funcs: string[]): HModule => parseHir(header() + funcs.join(""));
+const moduleText = (funcs: readonly string[], importsIntrinsics = false): string =>
+  header(importsIntrinsics) + "generic\n" + funcs.join("") + "funcs\n" + funcs.join("");
+const moduleOf = (...funcs: string[]): HModule => parseHir(moduleText(funcs));
 
-const diagnose = (text: string): readonly HirDiagnostic[] => verifyHirModule(moduleOf(text));
+const diagnose = (text: string, intrinsics: readonly IntrinsicDef[] = [], importsIntrinsics = false): readonly HirDiagnostic[] =>
+  verifyHirModule(parseHir(moduleText([text], importsIntrinsics)), intrinsics);
 const diagnoseSpeculated = (text: string): readonly HirDiagnostic[] => {
   const m = moduleOf(generic);
-  const f = parseHir(header() + text).funcs[0]!;
-  return verifyHir(m, f);
+  const f = parseHir(header() + "generic\nfuncs\n" + text).funcs[0]!;
+  return verifyHir(m, f, []);
 };
 
 const expectRule = <R extends HirRule>(diags: readonly HirDiagnostic[], rule: R, why: HirWhy[R]): void => {
@@ -289,7 +318,7 @@ b2: handler=none
   });
   test("H10 guard in a function that has resume points", () => {
     const text = generic.replace("  %4 = number bits=1", `  guardAssumption a=asm0 state=fs0${sp}\n  %4 = number bits=1`);
-    expectRule(diagnose(text), "H10", "bothStages");
+    expectRule(verifyHirModule(moduleOf(text), []), "H10", "bothStages");
   });
   test("H11 frame state slot count differs from the resume point", () => {
     expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("slots=[value(v=%3)]", "slots=[]")), "H11", "slotCount");
@@ -320,9 +349,66 @@ b2: handler=none
     expectRule(diagnoseSpeculated(speculated(`b0: handler=none\n  deopt state=fs0`, states)), "H12", "outerResume");
   });
   test("H13 machine value flowing into a JS op", () => {
-    const intr = `(id=intr0 name=s"x" params=[] result=machine(m=i32) effects=(throws=false allocates=false reads=false writes=false) lower=llvm(name="x"))`;
-    const m = parseHir(header(intr) + body(`b0: handler=none\n  %4 = intrinsic id=intr0 args=[]${sp}\n  %5 = toBoolean a=%4${sp}\n  return v=%1`));
-    expectRule(verifyHirModule(m), "H13", "machineIntoJs");
+    const intr = parseIntrinsic();
+    const text = body(`b0: handler=none\n  %4 = intrinsic id=intr0 args=[]${sp}\n  %5 = toBoolean a=%4${sp}\n  return v=%1`);
+    expectRule(diagnose(text, [intr], true), "H13", "machineIntoJs");
+  });
+  test("H13 machine value outside an intrinsic-using module", () => {
+    const text = body(`b0: handler=none\n  %4 = machineInt m=i64 v=3${sp}\n  %5 = toBoolean a=%4${sp}\n  return v=%1`);
+    expectRule(diagnose(text), "H13", "notIntrinsicModule");
+  });
+  test("H14 boxed binding whose home is ssa", () => {
+    const text = fn(0, NORMAL, `b0: handler=none\n  %4 = boxNew init=%1 binding=bind0${sp}\n  return v=%1`, genericTables("", "(id=bind0 name=s\"x\" kind=let home=ssa)"));
+    expectRule(diagnose(text), "H14", "ssaBoxed");
+  });
+  test("H14 contract naming a binding that is not boxed", () => {
+    const text = fn(
+      0,
+      SLOPPY,
+      `b0: handler=none\n  %4 = maybeDirectEval callee=%1 args=[] contract=contract0${sp}\n  return v=%4`,
+      genericTables("(id=r0 block=b0 after=1 live=[])", "(id=bind0 name=s\"x\" kind=let home=captured(index=0))"),
+    );
+    expectRule(diagnose(text), "H14", "contractHome");
+  });
+  test("H15 closure with the wrong number of captures", () => {
+    const text = fn(0, NORMAL, `b0: handler=none\n  %4 = closure func=fn0 captures=[%1] home=none${sp}\n  return v=%4`);
+    expectRule(diagnose(text), "H15", "captureCount");
+  });
+  test("H11 W or J instruction without its resume link", () => {
+    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace(" after=(func=fn0 resume=r0)", "")), "H11", "afterLink");
+  });
+  test("H11 guard naming a state other than the current resume point", () => {
+    const states = "(id=fs0 func=fn0 resume=r0 slots=[value(v=%3)] outer=none), (id=fs1 func=fn0 resume=r1 slots=[] outer=none)";
+    const g = fn(
+      0,
+      NORMAL,
+      `b0: handler=none\n  setProp obj=%1 key=name(s=s"x") val=%3 strict=true${sp}\n  setProp obj=%1 key=name(s=s"x") val=%3 strict=true${sp}\n  return v=%3`,
+      genericTables("(id=r0 block=b0 after=1 live=[%3]), (id=r1 block=b0 after=2 live=[])"),
+    );
+    const spec = fn(
+      0,
+      NORMAL,
+      `b0: handler=none
+  setProp obj=%1 key=name(s=s"x") val=%3 strict=true after=(func=fn0 resume=r1)${sp}
+  %4 = guardKind v=%3 prims={int32} obj=none state=fs0${sp}
+  return v=%4`,
+      specTables(states),
+      "speculated",
+    );
+    const m = parseHir(moduleText([g]));
+    const f = parseHir(header() + "generic\nfuncs\n" + spec).funcs[0]!;
+    expectRule(verifyHir(m, f, []), "H11", "notCurrent");
+  });
+  test("H20 NaN constant that is not the canonical NaN", () => {
+    const m = moduleOf(body(`b0: handler=none\n  %4 = number bits=NaN${sp}\n  return v=%4`));
+    const f = m.generic[0]!;
+    const blk = f.graph.blocks[0]!;
+    const inst = blk.insts[0]!;
+    const bad: HFunc0 = {
+      ...f,
+      graph: { blocks: [{ ...blk, insts: [{ ...inst, op: { op: "number", bits: 0x7ff8_0000_0000_0001n } }] }] },
+    };
+    expectRule(verifyHir({ ...m, generic: [bad], funcs: [bad] }, bad, []), "H20", "nanNotCanonical");
   });
   test("H15 closure of a missing function", () => {
     expectRule(diagnose(body(`b0: handler=none\n  %4 = closure func=fn9 captures=[] home=none${sp}\n  return v=%4`)), "H15", "badFunc");
@@ -334,12 +420,12 @@ b2: handler=none
     expectRule(diagnose(body(`b0: handler=none\n  jump edge=b7`)), "H16", "badBlock");
   });
   test("H17 possibly-empty value used by a JS op", () => {
-    const text = body(`b0: handler=none
+    const text = fn(0, NORMAL, `b0: handler=none
   %4 = empty${sp}
-  %5 = boxNew init=%4${sp}
+  %5 = boxNew init=%4 binding=bind0${sp}
   %6 = boxLoad box=%5${sp}
   %7 = binary o="+" a=%6 b=%1${sp}
-  return v=%7`);
+  return v=%7`, genericTables("", "(id=bind0 name=s\"x\" kind=let home=box)"));
     expectRule(diagnose(text), "H17", "emptyOperand");
   });
 });

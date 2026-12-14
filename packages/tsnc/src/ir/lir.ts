@@ -6,12 +6,12 @@ import type {
   IcSiteId,
   IntrinsicId,
   LayoutId,
-  ResumeId,
   RuntimeFnId,
   Span,
+  StringId,
   ValueId,
 } from "./skeleton.js";
-import type { CellKind, IcSite, IntrinsicDef, Shape, Symbol_ } from "./tables.js";
+import type { CellKind, IcSite, Shape, SourceFile, Symbol_ } from "./tables.js";
 
 export type IntBits = 1 | 8 | 16 | 32 | 64;
 export type FloatBits = 32 | 64;
@@ -37,7 +37,7 @@ export type LFuncKind =
   | { readonly k: "plain" }
   | { readonly k: "jsEntry"; readonly generic: boolean }
   | { readonly k: "coroutine"; readonly promise: LayoutId }
-  | { readonly k: "resumeEntry"; readonly of: FuncId; readonly resume: ResumeId }
+  | { readonly k: "twin"; readonly of: FuncId }
   | { readonly k: "cxxExport"; readonly of: FuncId };
 
 export type BlockKind = { readonly k: "normal" } | { readonly k: "cleanup" } | { readonly k: "catch" };
@@ -102,7 +102,7 @@ export type LOpName = LOp["op"];
 
 export type LInst = { readonly result: ValueId | null; readonly span: Span; readonly op: LOp };
 
-export type Edge = ArgJoin<LType>["edge"];
+export type LEdge = ArgJoin<LType>["edge"];
 
 export type Callee =
   | { readonly k: "func"; readonly func: FuncId }
@@ -111,33 +111,32 @@ export type Callee =
   | { readonly k: "external"; readonly sym: Symbol_ };
 
 export type LTerm =
-  | { readonly t: "jump"; readonly edge: Edge }
+  | { readonly t: "jump"; readonly edge: LEdge }
   | {
       readonly t: "branch";
       readonly cond: ValueId;
-      readonly then: Edge;
-      readonly else: Edge;
+      readonly then: LEdge;
+      readonly else: LEdge;
       readonly weight: "none" | "thenCold" | "elseCold";
     }
   | {
       readonly t: "switchInt";
       readonly on: ValueId;
-      readonly cases: readonly { readonly v: bigint; readonly edge: Edge }[];
-      readonly dflt: Edge;
+      readonly cases: readonly { readonly v: bigint; readonly edge: LEdge }[];
+      readonly dflt: LEdge;
     }
   | {
       readonly t: "invoke";
-      readonly result: ValueId | null;
       readonly callee: Callee;
       readonly args: readonly ValueId[];
-      readonly normal: BlockId;
+      readonly normal: LEdge;
       readonly unwind: BlockId | null;
     }
   | { readonly t: "tailCall"; readonly callee: Callee; readonly args: readonly ValueId[] }
   | { readonly t: "return"; readonly v: ValueId | null }
   | { readonly t: "throw"; readonly v: ValueId; readonly unwind: BlockId | null }
   | { readonly t: "resume"; readonly e: ValueId }
-  | { readonly t: "catchRet"; readonly edge: Edge }
+  | { readonly t: "catchRet"; readonly edge: LEdge }
   | { readonly t: "suspend"; readonly final: boolean; readonly resume: BlockId; readonly destroy: BlockId }
   | { readonly t: "trap"; readonly reason: "unreachable" | "internal" };
 
@@ -156,20 +155,35 @@ export type LFunc = {
   readonly span: Span;
 };
 
-export type LayoutField = { readonly offset: number; readonly ty: LType };
-export type Layout = { readonly kind: CellKind; readonly fields: readonly LayoutField[] };
+export type LayoutTail = { readonly k: "none" } | { readonly k: "array"; readonly elem: LType; readonly lengthField: number };
 
-export type Decl = { readonly sig: LSig; readonly mayThrow: boolean };
-export type RuntimeFnDecl = { readonly name: Symbol_; readonly decl: Decl };
-export type ExternalDecl = { readonly sym: Symbol_; readonly decl: Decl };
+export type Layout = {
+  readonly id: LayoutId;
+  readonly kind: CellKind | "stackObject";
+  readonly fields: readonly { readonly ty: LType; readonly offset: number }[];
+  readonly tail: LayoutTail;
+};
+
+export type RuntimeFn = {
+  readonly id: RuntimeFnId;
+  readonly name: StringId;
+  readonly sig: LSig;
+  readonly mayThrow: boolean;
+  readonly mayCallJs: boolean;
+  readonly allocates: boolean;
+  readonly reads: boolean;
+  readonly writes: boolean;
+};
+
+export type External = { readonly sym: Symbol_; readonly sig: LSig; readonly mayThrow: boolean };
 
 export type LModule = {
+  readonly files: readonly SourceFile[];
   readonly strings: readonly string[];
   readonly shapes: readonly Shape[];
   readonly icSites: readonly IcSite[];
   readonly layouts: readonly Layout[];
-  readonly runtimeFns: readonly RuntimeFnDecl[];
-  readonly externals: readonly ExternalDecl[];
-  readonly intrinsics: readonly IntrinsicDef[];
+  readonly runtimeFns: readonly RuntimeFn[];
+  readonly externals: readonly External[];
   readonly funcs: readonly LFunc[];
 };

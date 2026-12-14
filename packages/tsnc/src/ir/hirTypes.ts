@@ -1,6 +1,6 @@
-import type { HModule, HOp, HType, ObjFact, PrimSet, PropDef, StaticRef } from "./hir.js";
+import type { ElemKind, HOp, HType, ObjFact, PrimSet, PropDef, StaticRef } from "./hir.js";
 import { PRIM_EMPTY, PRIM_NONEMPTY, primSet } from "./hir.js";
-import type { MachineOrJs, MachineType } from "./tables.js";
+import type { IntrinsicDef, MachineOrJs, MachineType } from "./tables.js";
 import type { ShapeId, ValueId } from "./skeleton.js";
 
 const js = (prims: PrimSet, obj: ObjFact | null): HType => ({ k: "js", prims, obj });
@@ -75,7 +75,7 @@ const numberType = (bits: bigint): HType => {
 export const fromMachineOrJs = (t: MachineOrJs): HType =>
   t.k === "machine" ? { k: "machine", m: t.m } : t.k === "js" ? T_VALUE : T_OBJECT;
 
-export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, module: HModule): HType | null => {
+export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, intrinsics: readonly IntrinsicDef[]): HType | null => {
   switch (op.op) {
     case "undefined":
       return T_UNDEFINED;
@@ -171,11 +171,13 @@ export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, m
     case "restArray":
       return T_ARRAY;
     case "intrinsic": {
-      const def = module.intrinsics[op.id];
+      const def = intrinsics[op.id];
       return def === undefined || def.result === null ? null : fromMachineOrJs(def.result);
     }
     case "closure":
       return T_CALLABLE;
+    case "machineInt":
+      return { k: "machine", m: op.m };
     case "boxNew":
       return { k: "box" };
     case "envNew":
@@ -221,7 +223,7 @@ export type Req =
   | { readonly k: "scope" }
   | { readonly k: "iterRecord" }
   | { readonly k: "forInIter" }
-  | { readonly k: "elems" }
+  | { readonly k: "elems"; readonly kind: ElemKind }
   | { readonly k: "captured" }
   | { readonly k: "machine"; readonly m: MachineType }
   | { readonly k: "switchOn" };
@@ -238,7 +240,7 @@ const keyUses = (key: { readonly k: string; readonly v?: ValueId }): Use[] =>
 
 const argUses = (args: readonly { readonly v: ValueId }[]): Use[] => args.map((a) => ({ v: a.v, req: J }));
 
-export const operandUses = (op: HOp, module: HModule, isEmptySource: (v: ValueId) => boolean): readonly Use[] => {
+export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[], isEmptySource: (v: ValueId) => boolean): readonly Use[] => {
   switch (op.op) {
     case "undefined":
     case "null":
@@ -260,6 +262,7 @@ export const operandUses = (op: HOp, module: HModule, isEmptySource: (v: ValueId
     case "guardAssumption":
     case "caught":
     case "resumed":
+    case "machineInt":
       return op.op === "superCall" ? argUses(op.args) : [];
     case "unary":
     case "toNumeric":
@@ -313,7 +316,7 @@ export const operandUses = (op: HOp, module: HModule, isEmptySource: (v: ValueId
     case "maybeDirectEval":
       return [{ v: op.callee, req: J }, ...argUses(op.args)];
     case "intrinsic": {
-      const def = module.intrinsics[op.id];
+      const def = intrinsics[op.id];
       return op.args.map((v, i) => {
         const p = def?.params[i];
         return { v, req: p === undefined || p.k !== "machine" ? J : { k: "machine", m: p.m } };
@@ -383,9 +386,9 @@ export const operandUses = (op: HOp, module: HModule, isEmptySource: (v: ValueId
     case "shapeTransition":
       return [{ v: op.obj, req: shapeReq(op.from) }, { v: op.val, req: J }];
     case "elemLoad":
-      return [{ v: op.arr, req: { k: "elems" } }, { v: op.index, req: is(T_INT32) }];
+      return [{ v: op.arr, req: { k: "elems", kind: op.kind } }, { v: op.index, req: is(T_INT32) }];
     case "elemStore":
-      return [{ v: op.arr, req: { k: "elems" } }, { v: op.index, req: is(T_INT32) }, { v: op.val, req: J }];
+      return [{ v: op.arr, req: { k: "elems", kind: op.kind } }, { v: op.index, req: is(T_INT32) }, { v: op.val, req: J }];
     case "arrayLength":
       return [{ v: op.arr, req: is(T_ARRAY) }];
     case "stringLength":
@@ -431,6 +434,8 @@ const propDefUses = (def: PropDef): Use[] => {
 const staticRefUses = (r: StaticRef): Use[] =>
   r.k === "box" ? [{ v: r.box, req: { k: "box" } }] : r.k === "env" ? [{ v: r.env, req: { k: "env" } }] : [];
 
+const ARRAY_KINDS: readonly ElemKind[] = ["packedInt32", "packedDouble", "packedValue", "holeyValue"];
+
 export const satisfies = (t: HType, req: Req): boolean => {
   switch (req.k) {
     case "js":
@@ -448,7 +453,11 @@ export const satisfies = (t: HType, req: Req): boolean => {
     case "captured":
       return t.k === "js" || t.k === "box";
     case "elems":
-      return t.k === "js" && t.prims === 0 && (t.obj?.k === "array" || t.obj?.k === "typedArray");
+      return (
+        t.k === "js" &&
+        t.prims === 0 &&
+        (ARRAY_KINDS.includes(req.kind) ? t.obj?.k === "array" : t.obj?.k === "typedArray" && t.obj.elem === req.kind)
+      );
     case "machine":
       return t.k === "machine" && t.m === req.m;
     case "switchOn":
@@ -478,7 +487,7 @@ const fx = (letters: string, reads: HeapPart | null = null, writes: HeapPart | n
 const PURE = fx("");
 const FULL = fx("TJA");
 
-export const effectsOf = (op: HOp, module: HModule): Effects => {
+export const effectsOf = (op: HOp, intrinsics: readonly IntrinsicDef[]): Effects => {
   switch (op.op) {
     case "undefined":
     case "null":
@@ -494,6 +503,7 @@ export const effectsOf = (op: HOp, module: HModule): Effects => {
     case "cmpNum":
     case "caught":
     case "resumed":
+    case "machineInt":
       return PURE;
     case "unary":
       return op.o === "not" || op.o === "typeof" ? PURE : FULL;
@@ -564,7 +574,7 @@ export const effectsOf = (op: HOp, module: HModule): Effects => {
     case "dynamicImport":
       return fx("A", "*", "*");
     case "intrinsic": {
-      const def = module.intrinsics[op.id];
+      const def = intrinsics[op.id];
       if (def === undefined) return FULL;
       return {
         throws: def.effects.throws,

@@ -41,7 +41,7 @@ import {
   bindingId,
   fileId,
 } from "../src/ir/index.js";
-import type { HModule, HOp, HTerm, HType, LModule, LOp, LTerm, LType, Span } from "../src/ir/index.js";
+import type { HFunc0, HFuncS, HModule, HOp, HTerm, HType, LModule, LOp, LTerm, LType, Span } from "../src/ir/index.js";
 
 const sp: Span = { file: fileId(0), start: 3, end: 9 };
 const VALUE: HType = { k: "js", prims: primSet(["undefined", "null", "boolean", "int32", "double", "string", "symbol", "bigint"]), obj: { k: "anyObject" } };
@@ -102,7 +102,8 @@ const hOps: HOpSamples = {
   newTargetValue: { op: "newTargetValue" },
   homeObject: { op: "homeObject" },
   importMeta: { op: "importMeta" },
-  boxNew: { op: "boxNew", init: v(0) },
+  machineInt: { op: "machineInt", m: "i64", v: -(2n ** 63n) },
+  boxNew: { op: "boxNew", init: v(0), binding: bindingId(0) },
   boxLoad: { op: "boxLoad", box: v(0) },
   boxStore: { op: "boxStore", box: v(0), val: v(1) },
   envNew: { op: "envNew", layout: envLayoutId(2), parent: v(0) },
@@ -183,11 +184,58 @@ const doubles = [0, -0, 1, -1.5, Number.NaN, Infinity, -Infinity, 5e-324, 2 ** 5
 const hModule = (): HModule => {
   const ops = Object.values(hOps);
   const insts = [
-    ...ops.map((op, i) => ({ result: v(100 + i), span: sp, hint: hTypes[i % hTypes.length]!, op })),
-    ...doubles.map((d) => ({ result: null, span: sp, hint: null, op: { op: "number" as const, bits: bitsOf(d) } })),
+    ...ops.map((op, i) => ({
+      result: v(100 + i),
+      span: sp,
+      hint: hTypes[i % hTypes.length]!,
+      after: i % 2 === 0 ? { func: funcId(0), resume: resumeId(i) } : null,
+      op,
+    })),
+    ...doubles.map((d) => ({ result: null, span: sp, hint: null, after: null, op: { op: "number" as const, bits: bitsOf(d) } })),
   ];
   const terms = Object.values(hTerms);
+  const speculated: HFuncS = {
+    stage: "speculated",
+    id: funcId(0),
+    name: s(0),
+    kind: { k: "normal", strict: true, thisMode: "lexical", constructorKind: "none" },
+    params: hTypes.map((ty, i) => ({ id: v(i), ty })),
+    restParam: true,
+    graph: {
+      blocks: [
+        {
+          join: [{ id: v(50), ty: VALUE, incoming: [{ from: b(1), v: v(0) }, { from: b(2), v: v(1) }] }],
+          insts,
+          term: terms[0]!,
+          extra: { handler: null },
+        },
+        ...terms.slice(1).map((term, i) => ({ join: [], insts: [], term, extra: { handler: i % 2 === 0 ? b(0) : null } })),
+      ],
+    },
+    frameStates: [{ id: fs0, func: funcId(0), resume: resumeId(0), slots: [{ k: "const", c: { op: "string", s: s(1) } }], outer: null }],
+    virtualObjects: [{ shape: shapeId(0), fields: [{ k: "virtual", obj: 0 }] }],
+    bindings: [{ id: bindingId(0), name: s(0), kind: "catchParam", home: { k: "env", layout: envLayoutId(0), slot: 2 } }],
+    captures: [bindingId(0)],
+    span: sp,
+  };
+  const generic: HFunc0 = {
+    stage: "generic",
+    id: funcId(1),
+    name: s(3),
+    kind: { k: "evalCode", contract: null, strict: false },
+    params: [],
+    restParam: false,
+    graph: { blocks: [{ join: [], insts: [], term: { t: "unreachable" }, extra: { handler: null } }] },
+    resumePoints: [{ id: resumeId(0), block: b(0), after: 0, live: [v(0), v(3)] }],
+    bindings: [],
+    captures: [],
+    span: sp,
+  };
   return {
+    files: [{ id: fileId(0), path: s(0), importsIntrinsics: true }],
+    envLayouts: [{ id: envLayoutId(0), slots: [{ binding: bindingId(0), name: s(1) }] }],
+    generic: [generic],
+    funcs: [speculated, generic],
     strings: ["f", 'quote " back \\ nl \n tab \t', "é中\ud800 lone", ""],
     shapes: [
       {
@@ -209,7 +257,7 @@ const hModule = (): HModule => {
         id: contractId(0),
         span: sp,
         strict: false,
-        scopes: [{ kind: "with", bindings: [{ name: s(0), kind: "let", writable: true, mayBeUninitialised: true, slot: 0, envSlot: null }], dynSlot: 1 }],
+        scopes: [{ kind: "with", bindings: [{ name: s(0), binding: bindingId(0), kind: "let", writable: true, mayBeUninitialised: true, slot: 0, envSlot: null }], dynSlot: 1 }],
         thisSlot: "global",
         newTargetSlot: 2,
         homeObjectSlot: "unavailable",
@@ -224,54 +272,6 @@ const hModule = (): HModule => {
       { id: assumptionId(1), fact: { k: "varExtensionEmpty", site: contractId(0) } },
     ],
     heapLocs: [{ k: "prop", site: { k: "inst", func: funcId(0), v: v(4) }, key: { k: "symbol", wk: "toStringTag" } }, { k: "globalAny" }],
-    intrinsics: [
-      {
-        id: intrinsicId(0),
-        name: s(0),
-        params: [{ k: "machine", m: "i64" }, { k: "ref", kinds: ["box", "env"] }],
-        result: null,
-        effects: { throws: false, allocates: false, reads: true, writes: false },
-        lower: { k: "lop", op: "loadRaw" },
-      },
-    ],
-    funcs: [
-      {
-        id: funcId(0),
-        name: s(0),
-        kind: { k: "normal", strict: true, thisMode: "lexical", constructorKind: "none" },
-        params: hTypes.map((ty, i) => ({ id: v(i), ty })),
-        restParam: true,
-        graph: {
-          blocks: [
-            {
-              join: [{ id: v(50), ty: VALUE, incoming: [{ from: b(1), v: v(0) }, { from: b(2), v: v(1) }] }],
-              insts,
-              term: terms[0]!,
-              extra: { handler: null },
-            },
-            ...terms.slice(1).map((term, i) => ({ join: [], insts: [], term, extra: { handler: i % 2 === 0 ? b(0) : null } })),
-          ],
-        },
-        frameStates: [{ id: fs0, func: funcId(0), resume: resumeId(0), slots: [{ k: "const", c: { op: "string", s: s(1) } }], outer: null }],
-        virtualObjects: [{ shape: shapeId(0), fields: [{ k: "virtual", obj: 0 }] }],
-        resumePoints: [{ id: resumeId(0), block: b(0), after: 2, live: [v(0), v(3)] }],
-        bindings: [{ id: bindingId(0), name: s(0), kind: "catchParam", home: { k: "env", layout: envLayoutId(0), slot: 2 } }],
-        span: sp,
-      },
-      {
-        id: funcId(1),
-        name: s(3),
-        kind: { k: "evalCode", contract: null, strict: false },
-        params: [],
-        restParam: false,
-        graph: { blocks: [{ join: [], insts: [], term: { t: "unreachable" }, extra: { handler: null } }] },
-        frameStates: [],
-        virtualObjects: [],
-        resumePoints: [],
-        bindings: [],
-        span: sp,
-      },
-    ],
   };
 };
 
@@ -331,7 +331,7 @@ const lTerms: LTermSamples = {
   jump: { t: "jump", edge: { to: b(0), args: [] } },
   branch: { t: "branch", cond: v(0), then: { to: b(0), args: [v(1)] }, else: { to: b(1), args: [] }, weight: "elseCold" },
   switchInt: { t: "switchInt", on: v(0), cases: [{ v: -1n, edge: { to: b(0), args: [] } }], dflt: { to: b(0), args: [v(2), v(3)] } },
-  invoke: { t: "invoke", result: v(9), callee: { k: "external", sym: { mangled: "napi_get_undefined" } }, args: [v(0)], normal: b(0), unwind: null },
+  invoke: { t: "invoke", callee: { k: "external", sym: { mangled: "napi_get_undefined" } }, args: [v(0)], normal: { to: b(0), args: [v(1)] }, unwind: null },
   tailCall: { t: "tailCall", callee: { k: "jsGeneric", closure: v(0) }, args: [] },
   return: { t: "return", v: null },
   throw: { t: "throw", v: v(0), unwind: b(1) },
@@ -353,20 +353,34 @@ const lTypes: readonly LType[] = [
 ];
 
 const lModule = (): LModule => ({
+  files: [{ id: fileId(0), path: s(0), importsIntrinsics: false }],
   strings: ["s"],
   shapes: [],
   icSites: [],
-  layouts: [{ kind: "box", fields: [{ offset: 0, ty: { k: "value" } }] }],
-  runtimeFns: [{ name: { mangled: "rt_add" }, decl: { sig: { params: [{ ty: { k: "value" }, conv: "borrowed" }], ret: { ty: { k: "value" }, conv: "owned" } }, mayThrow: true } }],
-  externals: [{ sym: { mangled: "napi_get_undefined" }, decl: { sig: { params: [], ret: null }, mayThrow: false } }],
-  intrinsics: [],
+  layouts: [
+    { id: L, kind: "box", fields: [{ ty: { k: "value" }, offset: 16 }], tail: { k: "none" } },
+    { id: layoutId(1), kind: "stackObject", fields: [], tail: { k: "array", elem: { k: "value" }, lengthField: 0 } },
+  ],
+  runtimeFns: [
+    {
+      id: runtimeFnId(0),
+      name: s(0),
+      sig: { params: [{ ty: { k: "value" }, conv: "borrowed" }], ret: { ty: { k: "value" }, conv: "owned" } },
+      mayThrow: true,
+      mayCallJs: false,
+      allocates: true,
+      reads: true,
+      writes: false,
+    },
+  ],
+  externals: [{ sym: { mangled: "napi_get_undefined" }, sig: { params: [], ret: null }, mayThrow: false }],
   funcs: [
     {
       id: funcId(0),
       name: { mangled: "_ZN3app1fEv" },
       linkage: "exportCxx",
       sig: { params: lTypes.map((ty) => ({ ty, conv: "borrowed" as const })), ret: { ty: { k: "value" }, conv: "owned" } },
-      kind: { k: "resumeEntry", of: funcId(0), resume: resumeId(2) },
+      kind: { k: "twin", of: funcId(0) },
       graph: {
         blocks: [
           {
@@ -378,7 +392,7 @@ const lModule = (): LModule => ({
           ...Object.values(lTerms)
             .filter((t) => t.t !== "invoke")
             .map((term, i) => ({ join: [], insts: [], term, extra: i % 3 === 0 ? { k: "cleanup" as const } : { k: "catch" as const } })),
-          { join: [], insts: [], term: { ...lTerms.invoke, result: null, unwind: b(2) }, extra: { k: "normal" } },
+          { join: [], insts: [], term: { ...lTerms.invoke, unwind: b(2) }, extra: { k: "normal" } },
         ],
       },
       span: sp,
@@ -417,23 +431,26 @@ describe("IR text form", () => {
 strings [
   s"f"
 ]
+files [
+  (id=file0 path=s"f" importsIntrinsics=false)
+]
 shapes []
 icSites []
+envLayouts []
 evalContracts []
 assumptions []
 heapLocs []
-intrinsics []
 
-func fn0 name=s"f" kind=normal(strict=true thisMode=strict constructorKind=none) restParam=false span=@0:0..40 {
+generic
+
+func fn0 stage=generic name=s"f" kind=normal(strict=true thisMode=strict constructorKind=none) restParam=false captures=[] span=@0:0..40 {
   params (%0: js(prims={} obj=callable), %1: value, %2: value, %3: value)
-  frameStates []
-  virtualObjects []
   resumePoints []
   bindings []
 b0: handler=none
-  %4 = number bits=1 ; @0:3..4
-  %5 = binary o="<" a=%3 b=%4 hint=js(prims={boolean} obj=none) ; @0:3..10
-  %6 = toBoolean a=%5 ; @0:3..10
+  %4 = number bits=1 @0:3..4
+  %5 = binary o="<" a=%3 b=%4 hint=js(prims={boolean} obj=none) @0:3..10
+  %6 = toBoolean a=%5 @0:3..10
   branch cond=%6 then=b1 else=b2
 b1: handler=none
   jump edge=b2
@@ -441,6 +458,8 @@ b2: handler=none
   %7 = phi value [b0: %3, b1: %4]
   return v=%7
 }
+
+funcs
 `;
     assert.equal(printHir(parseHir(text)), text);
   });

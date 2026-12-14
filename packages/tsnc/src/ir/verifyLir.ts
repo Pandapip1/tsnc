@@ -1,6 +1,7 @@
 import type { LirDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
-import type { Decl, LBlock, LFunc, LModule, LOp, LTerm, LType, TagTest } from "./lir.js";
-import { calleeArgChecks, calleeDecl, convOf, lEqual, lSubtype, lSuccs, typeLOp } from "./lirTypes.js";
+import type { LBlock, LFunc, LModule, LOp, LTerm, LType, TagTest } from "./lir.js";
+import type { IntrinsicDef } from "./tables.js";
+import { calleeArgChecks, calleeDecl, convOf, isRc, lEqual, lSubtype, lSuccs, typeLOp } from "./lirTypes.js";
 import type { Check } from "./lirTypes.js";
 import { checkBalance } from "./balance.js";
 import { blockId, cfgOf, dominates } from "./skeleton.js";
@@ -8,8 +9,7 @@ import type { BlockId, Cfg, ValueId } from "./skeleton.js";
 
 type Def =
   | { readonly k: "param"; readonly block: BlockId }
-  | { readonly k: "inst"; readonly block: BlockId; readonly index: number; readonly op: LOp }
-  | { readonly k: "invoke"; readonly block: BlockId; readonly normal: BlockId };
+  | { readonly k: "inst"; readonly block: BlockId; readonly index: number; readonly op: LOp };
 
 type Point = { readonly block: BlockId; readonly index: number };
 
@@ -91,7 +91,7 @@ const termOperands = (term: LTerm): readonly ValueId[] => {
     case "switchInt":
       return [term.on, ...term.cases.flatMap((c) => c.edge.args), ...term.dflt.args];
     case "invoke":
-      return [...(term.callee.k === "jsGeneric" ? [term.callee.closure] : []), ...term.args];
+      return [...(term.callee.k === "jsGeneric" ? [term.callee.closure] : []), ...term.args, ...term.normal.args];
     case "tailCall":
       return [...(term.callee.k === "jsGeneric" ? [term.callee.closure] : []), ...term.args];
     case "return":
@@ -123,7 +123,21 @@ const implied = (t: TagTest): readonly TagTest[] =>
 
 const intersect = (a: readonly Fact[], b: readonly Fact[]): Fact[] => a.filter((x) => b.includes(x));
 
-export const verifyLir = (module: LModule, func: LFunc): readonly LirDiagnostic[] => {
+const RC_PRODUCERS: ReadonlySet<LOp["op"]> = new Set([
+  "alloc", "allocVar", "allocReuse", "staticCell", "valueConst", "retain", "boxInt32", "boxF64", "boxBool", "boxRef",
+  "unboxRef", "loadField", "loadSlot", "loadRaw", "callRuntimeNT", "extract", "exnValue",
+]);
+const isRcType = (t: LType | undefined): boolean => t !== undefined && isRc(t);
+const canonicalFloat = (bits: 32 | 64, raw: bigint): boolean => {
+  if (bits === 64) {
+    const nan = (raw & 0x7ff0_0000_0000_0000n) === 0x7ff0_0000_0000_0000n && (raw & 0x000f_ffff_ffff_ffffn) !== 0n;
+    return !nan || raw === 0x7ff8_0000_0000_0000n;
+  }
+  const nan = (raw & 0x7f80_0000n) === 0x7f80_0000n && (raw & 0x007f_ffffn) !== 0n;
+  return !nan || raw === 0x7fc0_0000n;
+};
+
+export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] => {
   const out: LirDiagnostic[] = [];
   const report = <R extends LirRule>(rule: R, why: LirWhy[R], where: Where, values: readonly ValueId[] = []): void => {
     out.push({ rule, why, func: func.id, where, values } as LirDiagnostic);
@@ -132,6 +146,7 @@ export const verifyLir = (module: LModule, func: LFunc): readonly LirDiagnostic[
   const n = blocks.length;
   const inRange = (b: BlockId): boolean => Number.isInteger(b) && b >= 0 && b < n;
   const block = (b: BlockId): LBlock => blocks[b]!;
+  const intrinsicModule = module.files[func.span.file]?.importsIntrinsics ?? false;
   const cfg: Cfg = cfgOf(n, (b) => lSuccs(block(b).term).map((s) => s.to).filter(inRange));
 
   const defs = new Map<ValueId, Def>();
@@ -156,23 +171,16 @@ export const verifyLir = (module: LModule, func: LFunc): readonly LirDiagnostic[
     blk.insts.forEach((inst, i) => {
       if (inst.result !== null) define(inst.result, { k: "inst", block: b, index: i, op: inst.op }, { k: "inst", block: b, index: i });
     });
-    const t = blk.term;
-    if (t.t === "invoke" && t.result !== null) define(t.result, { k: "invoke", block: b, normal: t.normal }, { k: "term", block: b });
   });
   const typeOf = (v: ValueId): LType | undefined => types.get(v);
   const order = [...cfg.rpo, ...blocks.map((_, i) => blockId(i)).filter((b) => !cfg.reachable[b])];
   const typings = new Map<string, ReturnType<typeof typeLOp>>();
   for (const b of order) {
     block(b).insts.forEach((inst, i) => {
-      const ty = typeLOp(inst.op, typeOf, module);
+      const ty = typeLOp(inst.op, typeOf, module, intrinsics);
       typings.set(`${b}:${i}`, ty);
       if (inst.result !== null && ty.result !== null && ty.result !== "bad") types.set(inst.result, ty.result);
     });
-    const t = block(b).term;
-    if (t.t === "invoke" && t.result !== null) {
-      const ret = calleeDecl(t.callee, module)?.sig.ret?.ty;
-      if (ret !== undefined) types.set(t.result, ret);
-    }
   }
 
   const preds = cfg.preds;
@@ -184,8 +192,6 @@ export const verifyLir = (module: LModule, func: LFunc): readonly LirDiagnostic[
         return dominates(cfg, d.block, at.block);
       case "inst":
         return d.block === at.block ? d.index < at.index : dominates(cfg, d.block, at.block);
-      case "invoke":
-        return preds[d.normal]!.length === 1 && dominates(cfg, d.normal, at.block);
     }
   };
   const checkUse = (v: ValueId, at: Point, where: Where): boolean => {
@@ -197,11 +203,6 @@ export const verifyLir = (module: LModule, func: LFunc): readonly LirDiagnostic[
     return true;
   };
 
-  blocks.forEach((blk, bi) => {
-    const t = blk.term;
-    if (t.t === "invoke" && t.result !== null && inRange(t.normal) && preds[t.normal]!.length !== 1)
-      report("L2", "invokeResult", { k: "term", block: blockId(bi) }, [t.result]);
-  });
 
   const runChecks = (checks: readonly Check[], where: Where): void => {
     for (const c of checks) {
@@ -234,6 +235,16 @@ export const verifyLir = (module: LModule, func: LFunc): readonly LirDiagnostic[
         const val = inst.op.val;
         if (typeOf(val)?.k === "stack") report("L6", "stackEscapes", where, [val]);
       }
+      if (inst.op.op === "storeRaw" && isRcType(typeOf(inst.op.val))) report("L16", "storeRawRc", where, [inst.op.val]);
+      if ((inst.op.op === "loadRaw" || inst.op.op === "storeRaw" || inst.op.op === "intrinsic") && !intrinsicModule)
+        report("L11", "notIntrinsicModule", where);
+      if (inst.op.op === "float" && !canonicalFloat(inst.op.bits, inst.op.raw)) report("L14", "nanNotCanonical", where);
+      if (inst.result !== null && isRcType(types.get(inst.result)) && !RC_PRODUCERS.has(inst.op.op))
+        report("L15", "rcProducer", where, [inst.result]);
+      if (inst.op.op === "callRuntimeNT") {
+        const rt = module.runtimeFns[inst.op.fn];
+        if (rt !== undefined && (rt.mayThrow || rt.mayCallJs)) report("L4", "callForm", where);
+      }
     });
 
     const term = blk.term;
@@ -254,7 +265,7 @@ export const verifyLir = (module: LModule, func: LFunc): readonly LirDiagnostic[
       if (term.v !== null && typeOf(term.v)?.k === "stack") report("L6", "stackEscapes", tw, [term.v]);
     }
     if (term.t === "invoke" || term.t === "tailCall") {
-      const decl: Decl | undefined = calleeDecl(term.callee, module);
+      const decl = calleeDecl(term.callee, module);
       if (decl === undefined) report("L4", "badRef", tw);
       else {
         if (decl.sig.params.length !== callArgs.length) report("L4", "operandCount", tw);
@@ -265,18 +276,22 @@ export const verifyLir = (module: LModule, func: LFunc): readonly LirDiagnostic[
           const k = term.callee.k;
           if (k === "jsGeneric" || k === "external" || convOf(decl.sig, i) === "owned") report("L6", "stackEscapes", tw, [v]);
         });
-        if (term.t === "invoke" && (term.result === null) !== (decl.sig.ret === null)) report("L4", "resultPresence", tw);
+        if (term.t === "invoke" && !decl.needsInvoke) report("L4", "callForm", tw);
+        if (term.t === "tailCall") {
+          if (!decl.genericEntry) report("L10", "notGenericCallee", tw);
+          if (func.kind.k !== "jsEntry" && func.kind.k !== "twin") report("L10", "callerNotJsEntry", tw);
+        }
       }
       if (term.callee.k === "func") {
         const callee = module.funcs[term.callee.func];
-        if (callee?.kind.k === "resumeEntry") {
+        if (callee?.kind.k === "twin") {
           const cold = blocks.some((pb, pi) => {
             const pt = pb.term;
             if (pt.t !== "branch" || pt.weight === "none") return false;
             const coldTo = pt.weight === "thenCold" ? pt.then.to : pt.else.to;
             return preds[coldTo]!.length === 1 && preds[coldTo]![0] === pi && dominates(cfg, coldTo, b);
           });
-          if (!cold) report("L12", "resumeEntryCaller", tw);
+          if (!cold) report("L12", "twinCaller", tw);
         }
       }
     }
@@ -296,12 +311,16 @@ export const verifyLir = (module: LModule, func: LFunc): readonly LirDiagnostic[
       if (s.args === "none") {
         if (target.join.length !== 0) report("L3", "argCount", tw);
       } else {
-        if (s.args.length !== target.join.length) report("L3", "argCount", tw);
-        else
+        const ret = term.t === "invoke" && s.via === "normal" ? (calleeDecl(term.callee, module)?.sig.ret?.ty ?? null) : null;
+        const offset = ret === null ? 0 : 1;
+        if (s.args.length + offset !== target.join.length) report("L3", "argCount", tw);
+        else {
+          if (ret !== null && !lSubtype(ret, target.join[0]!.ty)) report("L3", "argType", tw);
           s.args.forEach((v, i) => {
             const t = typeOf(v);
-            if (t !== undefined && !lSubtype(t, target.join[i]!.ty)) report("L3", "argType", tw, [v]);
+            if (t !== undefined && !lSubtype(t, target.join[i + offset]!.ty)) report("L3", "argType", tw, [v]);
           });
+        }
       }
       if (target.extra.k !== "normal") {
         const fromCleanupJump = term.t === "jump" && blk.extra.k === "cleanup";
@@ -340,8 +359,11 @@ export const verifyLir = (module: LModule, func: LFunc): readonly LirDiagnostic[
     }
   });
 
-  if (func.kind.k === "resumeEntry" && func.sig.params.some((p) => p.conv !== "owned"))
-    report("L12", "resumeEntryParams", { k: "func" });
+  if (func.kind.k === "twin") {
+    const [first, ...rest] = func.sig.params;
+    if (first === undefined || !lEqual(first.ty, { k: "int", bits: 32 }) || rest.some((p) => isRc(p.ty) && p.conv !== "owned"))
+      report("L12", "twinParams", { k: "func" });
+  }
 
   checkProvenTags(func, cfg, typeOf, report);
   checkStackAcrossSuspend(func, cfg, typeOf, report);
@@ -415,13 +437,10 @@ const checkStackAcrossSuspend = (func: LFunc, cfg: Cfg, typeOf: (v: ValueId) => 
   while (changed) {
     changed = false;
     for (let i = n - 1; i >= 0; i--) {
-      const blk = blocks[i]!;
-      const t = blk.term;
-      const invokeResult = t.t === "invoke" ? t.result : null;
       const liveOut: ValueId[] = [];
       cfg.succs[i]!.forEach((s) =>
         liveIn[s]!.forEach((v) => {
-          if (v !== invokeResult && !liveOut.includes(v)) liveOut.push(v);
+          if (!liveOut.includes(v)) liveOut.push(v);
         }),
       );
       const { defined, used } = useDef[i]!;
@@ -443,13 +462,14 @@ const checkStackAcrossSuspend = (func: LFunc, cfg: Cfg, typeOf: (v: ValueId) => 
   });
 };
 
-export const verifyLirModule = (module: LModule): readonly LirDiagnostic[] => module.funcs.flatMap((f) => verifyLir(module, f));
+export const verifyLirModule = (module: LModule, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] =>
+  module.funcs.flatMap((f) => verifyLir(module, f, intrinsics));
 
-export const verifyLirCounted = (module: LModule, func: LFunc): readonly LirDiagnostic[] => [
-  ...verifyLir(module, func),
-  ...checkBalance(module, func),
+export const verifyLirCounted = (module: LModule, func: LFunc, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] => [
+  ...verifyLir(module, func, intrinsics),
+  ...checkBalance(module, func, intrinsics),
 ];
 
-export const verifyLirCountedModule = (module: LModule): readonly LirDiagnostic[] =>
-  module.funcs.flatMap((f) => verifyLirCounted(module, f));
+export const verifyLirCountedModule = (module: LModule, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] =>
+  module.funcs.flatMap((f) => verifyLirCounted(module, f, intrinsics));
 

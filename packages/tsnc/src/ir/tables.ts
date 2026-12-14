@@ -1,8 +1,10 @@
 import type { LOpName } from "./lir.js";
 import type {
+  BindingId,
+  EnvLayoutId,
+  FileId,
   ValueId,
   ContractId,
-  EnvLayoutId,
   FuncId,
   IntrinsicId,
   PrivateNameId,
@@ -125,6 +127,7 @@ export type BindingKind = "var" | "let" | "const" | "class" | "param" | "functio
 
 export type ContractBinding = {
   readonly name: StringId;
+  readonly binding: BindingId;
   readonly kind: BindingKind;
   readonly writable: boolean;
   readonly mayBeUninitialised: boolean;
@@ -204,3 +207,10 @@ export type IntrinsicDef = {
   readonly lower: IntrinsicLowering;
 };
 
+
+export type SourceFile = { readonly id: FileId; readonly path: StringId; readonly importsIntrinsics: boolean };
+
+export type EnvLayout = {
+  readonly id: EnvLayoutId;
+  readonly slots: readonly { readonly binding: BindingId; readonly name: StringId }[];
+};

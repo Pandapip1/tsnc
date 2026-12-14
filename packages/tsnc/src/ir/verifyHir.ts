@@ -1,10 +1,11 @@
 import type { HirDiagnostic, HirRule, HirWhy, Where } from "./diagnostic.js";
-import type { FrameState, HBlock, HFunc, HInst, HModule, HOp, HTerm, HType, PrimSet, StateSlot } from "./hir.js";
-import { hasEmpty, isSubtype, isValidType, operandUses, resultType, satisfies, T_BOOLEAN } from "./hirTypes.js";
+import type { FrameState, HBlock, HFunc, HFunc0, HFuncS, HInst, HModule, HOp, HTerm, HType, PrimSet, ResumeLink, StateSlot } from "./hir.js";
+import type { IntrinsicDef } from "./tables.js";
+import { effectsOf, hasEmpty, isSubtype, isValidType, operandUses, resultType, satisfies, T_BOOLEAN } from "./hirTypes.js";
 import { PRIM_EMPTY } from "./hir.js";
 import type { Use } from "./hirTypes.js";
 import { blockId, cfgOf, dominates } from "./skeleton.js";
-import type { BlockId, FrameStateId, ValueId } from "./skeleton.js";
+import type { BlockId, Cfg, FrameStateId, ValueId } from "./skeleton.js";
 
 type Def =
   | { readonly k: "param" }
@@ -13,7 +14,9 @@ type Def =
 
 type Point = { readonly block: BlockId; readonly index: number };
 
-const CONST_OPS: ReadonlySet<HOp["op"]> = new Set(["undefined", "null", "empty", "bool", "number", "string", "bigint"]);
+const CONST_OPS: ReadonlySet<HOp["op"]> = new Set(["undefined", "null", "empty", "bool", "number", "string", "bigint", "machineInt"]);
+const CANONICAL_NAN = 0x7ff8_0000_0000_0000n;
+const isNanBits = (bits: bigint): boolean => (bits & 0x7ff0_0000_0000_0000n) === 0x7ff0_0000_0000_0000n && (bits & 0x000f_ffff_ffff_ffffn) !== 0n;
 const SPEC_OPS: ReadonlySet<HOp["op"]> = new Set(["guardKind", "guardShape", "guardAssumption", "materialize"]);
 const CALL_OPS: ReadonlySet<HOp["op"]> = new Set(["call", "construct", "callKnown", "superCall", "maybeDirectEval"]);
 
@@ -75,7 +78,7 @@ const opState = (op: HOp): FrameStateId | null => {
   }
 };
 
-const slotValues = (slot: StateSlot, func: HFunc, seen: readonly number[] = []): readonly ValueId[] => {
+const slotValues = (slot: StateSlot, func: HFuncS, seen: readonly number[] = []): readonly ValueId[] => {
   switch (slot.k) {
     case "value":
       return [slot.v];
@@ -104,6 +107,8 @@ const constKey = (op: HOp): string | null => {
       return `s${op.s}`;
     case "bigint":
       return `B${op.s}`;
+    case "machineInt":
+      return `m${op.m}:${op.v}`;
     default:
       return null;
   }
@@ -124,7 +129,7 @@ const isStrict = (f: HFunc): boolean => {
   }
 };
 
-export const verifyHir = (module: HModule, func: HFunc): readonly HirDiagnostic[] => {
+export const verifyHir = (module: HModule, func: HFunc, intrinsics: readonly IntrinsicDef[]): readonly HirDiagnostic[] => {
   const out: HirDiagnostic[] = [];
   const report = <R extends HirRule>(rule: R, why: HirWhy[R], where: Where, values: readonly ValueId[] = []): void => {
     out.push({ rule, why, func: func.id, where, values } as HirDiagnostic);
@@ -176,7 +181,7 @@ export const verifyHir = (module: HModule, func: HFunc): readonly HirDiagnostic[
   for (const b of order) {
     block(b).insts.forEach((inst) => {
       if (inst.result === null) return;
-      const t = resultType(inst.op, typeOf, module);
+      const t = resultType(inst.op, typeOf, intrinsics);
       if (t !== null) types.set(inst.result, t);
     });
   }
@@ -234,7 +239,9 @@ export const verifyHir = (module: HModule, func: HFunc): readonly HirDiagnostic[
   const normalTargets = new Set<BlockId>();
   blocks.forEach((blk) => normalEdges(blk.term).filter(inRange).forEach((t) => normalTargets.add(t)));
 
-  const hirZero = func.resumePoints.length > 0;
+  const hirZero = func.stage === "generic";
+  const states: readonly FrameState[] = func.stage === "speculated" ? func.frameStates : [];
+  const stateOk = (st: FrameStateId): boolean => st >= 0 && st < states.length;
   const stateUses: { state: FrameStateId; at: Point; where: Where }[] = [];
 
   const checkRefs = (op: HOp, where: Where): void => {
@@ -255,7 +262,7 @@ export const verifyHir = (module: HModule, func: HFunc): readonly HirDiagnostic[
         case "newObject":
           return op.predicted !== null && !shapeOk(op.predicted);
         case "intrinsic":
-          return op.id < 0 || op.id >= module.intrinsics.length;
+          return op.id < 0 || op.id >= intrinsics.length;
         case "maybeDirectEval":
           return op.contract < 0 || op.contract >= module.evalContracts.length;
         case "guardAssumption":
@@ -264,6 +271,10 @@ export const verifyHir = (module: HModule, func: HFunc): readonly HirDiagnostic[
           return op.mapped !== null && !op.mapped.every((b) => b >= 0 && b < func.bindings.length);
         case "guardKind":
           return !isValidType({ k: "js", prims: op.prims, obj: op.obj });
+        case "envNew":
+          return op.layout < 0 || op.layout >= module.envLayouts.length;
+        case "boxNew":
+          return op.binding < 0 || op.binding >= func.bindings.length;
         default:
           return false;
       }
@@ -298,22 +309,56 @@ export const verifyHir = (module: HModule, func: HFunc): readonly HirDiagnostic[
       });
     });
 
+    const cursor: { current: ResumeLink | null } = { current: null };
     blk.insts.forEach((inst: HInst, i) => {
       const where: Where = { k: "inst", block: b, index: i };
       const at = { block: b, index: i };
       checkRefs(inst.op, where);
-      if ((resultType(inst.op, typeOf, module) === null) !== (inst.result === null)) report("H4", "resultPresence", where);
+      if ((resultType(inst.op, typeOf, intrinsics) === null) !== (inst.result === null)) report("H4", "resultPresence", where);
       if (inst.hint !== null && !isValidType(inst.hint)) report("H4", "badType", where);
-      checkUses(operandUses(inst.op, module, isEmptySource), at, where);
+      checkUses(operandUses(inst.op, intrinsics, isEmptySource), at, where);
       if (inst.op.op === "caught" && !(i === 0 && handlers.has(b))) report("H6", "caughtElsewhere", where);
       if (inst.op.op === "resumed" && !(i === 0 && suspendTargetSet.has(b))) report("H8", "resumedElsewhere", where);
       const st = opState(inst.op);
       if (hirZero && (SPEC_OPS.has(inst.op.op) || st !== null)) report("H10", "bothStages", where);
       if (st !== null) stateUses.push({ state: st, at, where });
-      if (inst.op.op === "closure" && (inst.op.func < 0 || inst.op.func >= module.funcs.length)) report("H15", "badFunc", where);
-      if (inst.op.op === "materialize") {
+      if (inst.op.op === "closure") {
+        const target = module.funcs[inst.op.func];
+        if (target === undefined) report("H15", "badFunc", where);
+        else if (target.captures.length !== inst.op.captures.length) report("H15", "captureCount", where);
+      }
+      if (inst.op.op === "materialize" && func.stage === "speculated") {
         const vo = inst.op.obj;
         vo.fields.forEach((f) => slotValues(f, func).forEach((v) => checkUse(v, at, where)));
+      }
+      if (inst.op.op === "number" && isNanBits(inst.op.bits) && inst.op.bits !== CANONICAL_NAN) report("H20", "nanNotCanonical", where);
+      if (inst.op.op === "envLoad" || inst.op.op === "envStore") {
+        const t = typeOf(inst.op.env);
+        const layout = t?.k === "env" ? module.envLayouts[t.layout] : undefined;
+        if (t?.k === "env" && (layout === undefined || inst.op.slot < 0 || inst.op.slot >= layout.slots.length))
+          report("H4", "operandType", where, [inst.op.env]);
+      }
+      if (inst.op.op === "boxNew" && func.bindings[inst.op.binding]?.home.k === "ssa") report("H14", "ssaBoxed", where);
+      if (inst.op.op === "maybeDirectEval") {
+        const contract = module.evalContracts[inst.op.contract];
+        contract?.scopes.forEach((scope) =>
+          scope.bindings.forEach((cb) => {
+            const home = func.bindings[cb.binding]?.home.k;
+            if (home !== "box" && home !== "env") report("H14", "contractHome", where);
+          }),
+        );
+      }
+      const effects = effectsOf(inst.op, intrinsics);
+      const writesOrCalls = effects.callsJs || effects.writes !== null;
+      if (func.stage === "speculated" && writesOrCalls) {
+        const link = inst.after;
+        if (link === null || module.generic[link.func]?.resumePoints[link.resume] === undefined) report("H11", "afterLink", where);
+        else cursor.current = link;
+      } else if (inst.after !== null) report("H11", "afterLink", where);
+      const current = cursor.current;
+      if (func.stage === "speculated" && st !== null && current !== null && stateOk(st)) {
+        const fs = func.frameStates[st]!;
+        if (fs.func !== current.func || fs.resume !== current.resume) report("H11", "notCurrent", where);
       }
     });
 
@@ -348,6 +393,11 @@ export const verifyHir = (module: HModule, func: HFunc): readonly HirDiagnostic[
     }
     if (term.t === "deopt") {
       if (hirZero) report("H10", "bothStages", tw);
+      const current = cursor.current;
+      if (func.stage === "speculated" && current !== null && stateOk(term.state)) {
+        const fs = func.frameStates[term.state]!;
+        if (fs.func !== current.func || fs.resume !== current.resume) report("H11", "notCurrent", tw);
+      }
       stateUses.push({ state: term.state, at: tat, where: tw });
     }
   });
@@ -376,7 +426,7 @@ export const verifyHir = (module: HModule, func: HFunc): readonly HirDiagnostic[
         }),
       );
       ub.insts.forEach((inst, i) =>
-        operandUses(inst.op, module, isEmptySource).forEach((x) => {
+        operandUses(inst.op, intrinsics, isEmptySource).forEach((x) => {
           if (!atStartOfAll(x.v)) report("H7", "handlerSees", { k: "inst", block: u, index: i }, [x.v]);
         }),
       );
@@ -401,6 +451,26 @@ export const verifyHir = (module: HModule, func: HFunc): readonly HirDiagnostic[
   func.bindings.forEach((bd, i) => {
     if (bd.id !== i) report("H1", "tableId", { k: "func" });
   });
+  if (!(module.files[func.span.file]?.importsIntrinsics ?? false)) {
+    const machineUseOk = new Map<ValueId, boolean>();
+    for (const [v, t] of types) if (t.k === "machine") machineUseOk.set(v, t.m === "i32");
+    blocks.forEach((blk) => {
+      blk.insts.forEach((inst) => operandUses(inst.op, intrinsics, isEmptySource).forEach((u) => machineUseOk.has(u.v) && machineUseOk.set(u.v, false)));
+      const t = blk.term;
+      if (t.t !== "switch") termUses(t).forEach((u) => machineUseOk.has(u.v) && machineUseOk.set(u.v, false));
+    });
+    const bad = [...machineUseOk].filter(([, ok]) => !ok).map(([v]) => v).sort((a, b) => a - b);
+    if (bad.length > 0) report("H13", "notIntrinsicModule", { k: "func" }, bad);
+  }
+  if (func.stage === "generic") verifyResumePoints(func, report, inRange);
+  else verifyFrameStates(module, func, report, stateUses, defs, available, cfg);
+  return out;
+};
+
+type Report = <R extends HirRule>(rule: R, why: HirWhy[R], where: Where, values?: readonly ValueId[]) => void;
+
+const verifyResumePoints = (func: HFunc0, report: Report, inRange: (b: BlockId) => boolean): void => {
+  const block = (b: BlockId) => func.graph.blocks[b]!;
   func.resumePoints.forEach((rp, i) => {
     if (rp.id !== i) report("H1", "tableId", { k: "func" });
     const ok =
@@ -410,20 +480,38 @@ export const verifyHir = (module: HModule, func: HFunc): readonly HirDiagnostic[
       rp.live.every((v, k) => k === 0 || v > rp.live[k - 1]!);
     if (!ok) report("H11", "badResume", { k: "func" }, rp.live);
   });
+};
 
+const verifyFrameStates = (
+  module: HModule,
+  func: HFuncS,
+  report: Report,
+  stateUses: readonly { state: FrameStateId; at: Point; where: Where }[],
+  defs: ReadonlyMap<ValueId, Def>,
+  available: (v: ValueId, at: Point) => boolean,
+  cfg: Cfg,
+): void => {
   const states = func.frameStates;
+  const stateOk = (st: FrameStateId): boolean => st >= 0 && st < states.length;
+  const constBad = (slot: StateSlot): boolean =>
+    slot.k === "const" && slot.c.op === "number" && isNanBits(slot.c.bits) && slot.c.bits !== CANONICAL_NAN;
+  states.forEach((fs, i) => {
+    if (fs.slots.some(constBad)) report("H20", "nanNotCanonical", { k: "frameState", state: i as FrameStateId });
+  });
+  func.virtualObjects.forEach((vo) => {
+    if (vo.fields.some(constBad)) report("H20", "nanNotCanonical", { k: "func" });
+  });
   const outerOf = new Set<FrameStateId>();
   states.forEach((fs, i) => {
     if (fs.id !== i) report("H1", "tableId", { k: "frameState", state: fs.id });
     if (fs.outer !== null) outerOf.add(fs.outer);
   });
-  const stateOk = (s: FrameStateId): boolean => s >= 0 && s < states.length;
 
   states.forEach((fs: FrameState, index) => {
     const self = index as FrameStateId;
     const where: Where = { k: "frameState", state: self };
     if (fs.outer !== null && !stateOk(fs.outer)) report("H11", "badState", where);
-    const target = module.funcs[fs.func];
+    const target = module.generic[fs.func];
     const rp = target?.resumePoints[fs.resume];
     if (rp === undefined) report("H11", "badResume", where);
     else if (rp.live.length !== fs.slots.length) report("H11", "slotCount", where);
@@ -475,7 +563,9 @@ export const verifyHir = (module: HModule, func: HFunc): readonly HirDiagnostic[
     }
   }
 
-  return out;
 };
 
-export const verifyHirModule = (module: HModule): readonly HirDiagnostic[] => module.funcs.flatMap((f) => verifyHir(module, f));
+export const verifyHirModule = (module: HModule, intrinsics: readonly IntrinsicDef[]): readonly HirDiagnostic[] => [
+  ...module.generic.flatMap((f) => verifyHir(module, f, intrinsics)),
+  ...module.funcs.flatMap((f) => (f.stage === "speculated" ? verifyHir(module, f, intrinsics) : [])),
+];

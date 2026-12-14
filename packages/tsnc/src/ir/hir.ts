@@ -20,12 +20,13 @@ import type {
 import type {
   Assumption,
   BindingKind,
+  EnvLayout,
   EvalContract,
   HeapLoc,
   IcSite,
-  IntrinsicDef,
   MachineType,
   Shape,
+  SourceFile,
   TypedElem,
   WellKnownSymbol,
 } from "./tables.js";
@@ -189,7 +190,8 @@ export type HOp =
   | { readonly op: "newTargetValue" }
   | { readonly op: "homeObject" }
   | { readonly op: "importMeta" }
-  | { readonly op: "boxNew"; readonly init: ValueId }
+  | { readonly op: "machineInt"; readonly m: MachineIntType; readonly v: bigint }
+  | { readonly op: "boxNew"; readonly init: ValueId; readonly binding: BindingId }
   | { readonly op: "boxLoad"; readonly box: ValueId }
   | { readonly op: "boxStore"; readonly box: ValueId; readonly val: ValueId }
   | { readonly op: "envNew"; readonly layout: EnvLayoutId; readonly parent: ValueId | null }
@@ -275,10 +277,15 @@ export type HOp =
 
 export type HOpName = HOp["op"];
 
+export type MachineIntType = "i1" | "i8" | "i16" | "i32" | "i64";
+
+export type ResumeLink = { readonly func: FuncId; readonly resume: ResumeId };
+
 export type HInst = {
   readonly result: ValueId | null;
   readonly span: Span;
   readonly hint: HType | null;
+  readonly after: ResumeLink | null;
   readonly op: HOp;
 };
 
@@ -349,27 +356,35 @@ export type FuncKind =
   | { readonly k: "classFieldInit" }
   | { readonly k: "evalCode"; readonly contract: ContractId | null; readonly strict: boolean };
 
-export type HFunc = {
+type HFuncBase = {
   readonly id: FuncId;
   readonly name: StringId;
   readonly kind: FuncKind;
   readonly params: readonly Param<HType>[];
   readonly restParam: boolean;
   readonly graph: HGraph;
-  readonly frameStates: readonly FrameState[];
-  readonly virtualObjects: readonly VirtualObject[];
-  readonly resumePoints: readonly ResumePoint[];
   readonly bindings: readonly Binding[];
+  readonly captures: readonly BindingId[];
   readonly span: Span;
 };
 
+export type HFunc0 = HFuncBase & { readonly stage: "generic"; readonly resumePoints: readonly ResumePoint[] };
+export type HFuncS = HFuncBase & {
+  readonly stage: "speculated";
+  readonly frameStates: readonly FrameState[];
+  readonly virtualObjects: readonly VirtualObject[];
+};
+export type HFunc = HFunc0 | HFuncS;
+
 export type HModule = {
+  readonly files: readonly SourceFile[];
   readonly strings: readonly string[];
   readonly shapes: readonly Shape[];
   readonly icSites: readonly IcSite[];
+  readonly envLayouts: readonly EnvLayout[];
   readonly evalContracts: readonly EvalContract[];
   readonly assumptions: readonly Assumption[];
   readonly heapLocs: readonly HeapLoc[];
-  readonly intrinsics: readonly IntrinsicDef[];
+  readonly generic: readonly HFunc0[];
   readonly funcs: readonly HFunc[];
 };

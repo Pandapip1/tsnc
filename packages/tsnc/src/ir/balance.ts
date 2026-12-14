@@ -1,5 +1,7 @@
 import type { LirDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
-import type { Decl, LFunc, LModule, LOp, LTerm, LType } from "./lir.js";
+import type { LFunc, LModule, LOp, LTerm, LType } from "./lir.js";
+import type { IntrinsicDef } from "./tables.js";
+import type { CalleeDecl } from "./lirTypes.js";
 import { calleeDecl, convOf, isRc, lSuccs, typeLOp } from "./lirTypes.js";
 import { blockId, cfgOf } from "./skeleton.js";
 import { opOperands } from "./verifyLir.js";
@@ -34,12 +36,15 @@ const symmetricDiff = (a: Own, b: Own): ValueId[] => {
 };
 
 const invalidatesLoads = (op: LOp): boolean =>
+  op.op === "alloc" ||
+  op.op === "allocVar" ||
+  op.op === "allocReuse" ||
   op.op === "storeField" || op.op === "storeSlot" || op.op === "clearField" || op.op === "clearSlot" || op.op === "storeRaw";
 
 type InstOwnership = {
   readonly consumes: readonly ValueId[];
   readonly borrows: readonly ValueId[];
-  readonly result: "owned" | "load" | "static" | "alias" | "move" | "immediate" | "none";
+  readonly result: "owned" | "load" | "static" | "alias" | "move" | "none";
 };
 
 const ownershipOf = (op: LOp, rc: (v: ValueId) => boolean, module: LModule): InstOwnership => {
@@ -77,11 +82,11 @@ const ownershipOf = (op: LOp, rc: (v: ValueId) => boolean, module: LModule): Ins
     case "boxInt32":
     case "boxF64":
     case "boxBool":
-      return { consumes: [], borrows: [], result: "immediate" };
+      return { consumes: [], borrows: [], result: "static" };
     case "select":
       return { consumes: [], borrows: rcOnly([op.a, op.b]), result: "alias" };
     case "callRuntimeNT": {
-      const d = module.runtimeFns[op.fn]?.decl;
+      const d = module.runtimeFns[op.fn];
       const consumes = d === undefined ? [] : op.args.filter((v, i) => rc(v) && convOf(d.sig, i) === "owned");
       return { consumes, borrows: op.args.filter((v) => rc(v) && !consumes.includes(v)), result: "owned" };
     }
@@ -90,7 +95,7 @@ const ownershipOf = (op: LOp, rc: (v: ValueId) => boolean, module: LModule): Ins
   }
 };
 
-export const checkBalance = (module: LModule, func: LFunc): readonly LirDiagnostic[] => {
+export const checkBalance = (module: LModule, func: LFunc, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] => {
   const out: LirDiagnostic[] = [];
   const report = <R extends LirRule>(rule: R, why: LirWhy[R], where: Where, values: readonly ValueId[] = []): void => {
     out.push({ rule, why, func: func.id, where, values } as LirDiagnostic);
@@ -105,13 +110,8 @@ export const checkBalance = (module: LModule, func: LFunc): readonly LirDiagnost
   for (const b of cfg.rpo) {
     const blk = blocks[b]!;
     for (const inst of blk.insts) {
-      const t = typeLOp(inst.op, (v) => types.get(v), module).result;
+      const t = typeLOp(inst.op, (v) => types.get(v), module, intrinsics).result;
       if (inst.result !== null && t !== null && t !== "bad") types.set(inst.result, t);
-    }
-    const term = blk.term;
-    if (term.t === "invoke" && term.result !== null) {
-      const ret = calleeDecl(term.callee, module)?.sig.ret?.ty;
-      if (ret !== undefined) types.set(term.result, ret);
     }
   }
   const rc = (v: ValueId): boolean => {
@@ -120,7 +120,6 @@ export const checkBalance = (module: LModule, func: LFunc): readonly LirDiagnost
   };
 
   const borrows = new Map<ValueId, Borrow>();
-  const immediates = new Set<ValueId>();
   func.sig.params.forEach((p, i) => {
     const id = blocks[0]?.join[i]?.id;
     if (id !== undefined && p.conv === "borrowed" && isRc(p.ty)) borrows.set(id, { k: "always" });
@@ -147,7 +146,7 @@ export const checkBalance = (module: LModule, func: LFunc): readonly LirDiagnost
         })
       : blocks[b]!.join.filter((p) => isRc(p.ty)).map((p) => p.id);
 
-  const declOf = (term: LTerm): Decl | undefined =>
+  const declOf = (term: LTerm): CalleeDecl | undefined =>
     term.t === "invoke" || term.t === "tailCall" ? calleeDecl(term.callee, module) : undefined;
 
   const walk = (b: BlockId, start: State, emit: boolean): { out: State; edges: { to: BlockId; state: State }[] } => {
@@ -158,7 +157,7 @@ export const checkBalance = (module: LModule, func: LFunc): readonly LirDiagnost
       if (emit) report(rule, why, where, values);
     };
     const valid = (v: ValueId, seen: readonly ValueId[] = []): boolean => {
-      if (own.includes(v) || immediates.has(v)) return true;
+      if (own.includes(v)) return true;
       if (seen.includes(v)) return false;
       const br = borrows.get(v);
       if (br === undefined) return false;
@@ -172,7 +171,6 @@ export const checkBalance = (module: LModule, func: LFunc): readonly LirDiagnost
       }
     };
     const consume = (v: ValueId, where: Where, rule: "L13" | "L10" = "L13"): void => {
-      if (immediates.has(v)) return;
       const next = remove(own, v);
       if (next === null) {
         if (rule === "L10") fail("L10", "ownedArgs", where, [v]);
@@ -209,9 +207,6 @@ export const checkBalance = (module: LModule, func: LFunc): readonly LirDiagnost
           break;
         case "static":
           borrows.set(r, { k: "always" });
-          break;
-        case "immediate":
-          immediates.add(r);
           break;
         case "alias":
           borrows.set(r, { k: "alias", of: o.borrows });
@@ -266,8 +261,13 @@ export const checkBalance = (module: LModule, func: LFunc): readonly LirDiagnost
         killLoads();
         if (term.unwind !== null) edges.push({ to: term.unwind, state: { own, loads } });
         else leaveEmpty();
-        const withResult = term.result !== null && rc(term.result) ? [...own, term.result] : own;
-        edges.push({ to: term.normal, state: { own: withResult, loads } });
+        const offset = decl?.sig.ret === null || decl === undefined ? 0 : 1;
+        const params = inRange(term.normal.to) ? blocks[term.normal.to]!.join : [];
+        term.normal.args.forEach((v, i) => {
+          const p = params[i + offset];
+          if (p !== undefined && isRc(p.ty)) consume(v, tw);
+        });
+        edges.push({ to: term.normal.to, state: { own, loads } });
         break;
       }
       case "tailCall": {

@@ -15,17 +15,18 @@ import {
   hOpSch,
   hTermSch,
   hTypeSch,
+  envLayoutSch,
   icSiteSch,
-  intrinsicSch,
   layoutSch,
   lFuncKindSch,
-  LOP_NAMES,
   lOpSch,
   lSigSch,
   lTermSch,
   lTypeSch,
+  resumeLinkSch,
   resumePointSch,
   runtimeFnSch,
+  sourceFileSch,
   shapeSch,
   symbolSch,
   virtualObjectSch,
@@ -55,7 +56,6 @@ const hType: Sch = {
   starts: () => true,
 };
 
-const intrinsic = intrinsicSch(LOP_NAMES);
 const table = (name: string, sch: Sch, rows: readonly unknown[], c: Ctx): string =>
   rows.length === 0 ? `${name} []\n` : `${name} [\n${rows.map((r) => `  ${print(sch, r, c)}`).join(",\n")}\n]\n`;
 const parseTable = <T>(p: Parser, name: string, sch: Sch): T[] => {
@@ -77,11 +77,6 @@ const parseStrings = (p: Parser): string[] => {
   return xs;
 };
 
-const casesWithout = (sch: Sch, tag: string, drop: string): Sch => {
-  if (sch.t !== "sum") return sch;
-  return { ...sch, cases: sch.cases.map(([name, fields]) => [name, name === tag ? fields.filter(([n]) => n !== drop) : fields] as const) };
-};
-
 const opLine = (sch: Sch, v: unknown, c: Ctx): string => {
   if (sch.t !== "sum") return print(sch, v, c);
   const tag = (v as Record<string, unknown>)[sch.tag] as string;
@@ -101,28 +96,37 @@ export const printHir = (m: HModule): string => {
   const head =
     "hir\n" +
     stringsTable(m.strings) +
+    table("files", sourceFileSch, m.files, c) +
     table("shapes", shapeSch, m.shapes, c) +
     table("icSites", icSiteSch, m.icSites, c) +
+    table("envLayouts", envLayoutSch, m.envLayouts, c) +
     table("evalContracts", contractSch, m.evalContracts, c) +
     table("assumptions", assumptionSch, m.assumptions, c) +
-    table("heapLocs", heapLocSch, m.heapLocs, c) +
-    table("intrinsics", intrinsic, m.intrinsics, c);
-  return head + m.funcs.map((f) => "\n" + printHFunc(f, c)).join("");
+    table("heapLocs", heapLocSch, m.heapLocs, c);
+  return (
+    head +
+    "\ngeneric\n" +
+    m.generic.map((f) => "\n" + printHFunc(f, c)).join("") +
+    "\nfuncs\n" +
+    m.funcs.map((f) => "\n" + printHFunc(f, c)).join("")
+  );
 };
 
 const printHFunc = (f: HFunc, c: Ctx): string => {
   const lines: string[] = [];
   lines.push(
-    `func fn${f.id} name=${print(S.str, f.name, c)} kind=${print(funcKindSch, f.kind, c)} restParam=${f.restParam} span=${print(S.span, f.span, c)} {`,
+    `func fn${f.id} stage=${f.stage} name=${print(S.str, f.name, c)} kind=${print(funcKindSch, f.kind, c)} restParam=${f.restParam} captures=${print(S.list(S.id("bind")), f.captures, c)} span=${print(S.span, f.span, c)} {`,
   );
   lines.push(`  params (${f.params.map((p) => `%${p.id}: ${print(hType, p.ty, c)}`).join(", ")})`);
   const sub = (name: string, sch: Sch, rows: readonly unknown[]): void => {
     if (rows.length === 0) lines.push(`  ${name} []`);
     else lines.push(`  ${name} [`, ...rows.map((r, i) => `    ${print(sch, r, c)}${i < rows.length - 1 ? "," : ""}`), "  ]");
   };
-  sub("frameStates", frameStateSch, f.frameStates);
-  sub("virtualObjects", virtualObjectSch, f.virtualObjects);
-  sub("resumePoints", resumePointSch, f.resumePoints);
+  if (f.stage === "generic") sub("resumePoints", resumePointSch, f.resumePoints);
+  else {
+    sub("frameStates", frameStateSch, f.frameStates);
+    sub("virtualObjects", virtualObjectSch, f.virtualObjects);
+  }
   sub("bindings", bindingSch, f.bindings);
   f.graph.blocks.forEach((b, i) => {
     lines.push(`b${i}: handler=${b.extra.handler === null ? "none" : `b${b.extra.handler}`}`);
@@ -136,22 +140,29 @@ const printHFunc = (f: HFunc, c: Ctx): string => {
 };
 
 const printHInst = (inst: HInst, c: Ctx): string =>
-  `${inst.result === null ? "" : `%${inst.result} = `}${opLine(hOpSch, inst.op, c)}${inst.hint === null ? "" : ` hint=${print(hType, inst.hint, c)}`} ; ${print(S.span, inst.span, c)}`;
+  `${inst.result === null ? "" : `%${inst.result} = `}${opLine(hOpSch, inst.op, c)}` +
+  `${inst.hint === null ? "" : ` hint=${print(hType, inst.hint, c)}`}` +
+  `${inst.after === null ? "" : ` after=${print(resumeLinkSch, inst.after, c)}`} ${print(S.span, inst.span, c)}`;
 
 export const parseHir = (text: string): HModule => {
   const p = new Parser(lex(text), []);
   p.word("hir");
   const strings = parseStrings(p);
   p.strings = strings;
+  const files = parseTable(p, "files", sourceFileSch);
   const shapes = parseTable(p, "shapes", shapeSch);
   const icSites = parseTable(p, "icSites", icSiteSch);
+  const envLayouts = parseTable(p, "envLayouts", envLayoutSch);
   const evalContracts = parseTable(p, "evalContracts", contractSch);
   const assumptions = parseTable(p, "assumptions", assumptionSch);
   const heapLocs = parseTable(p, "heapLocs", heapLocSch);
-  const intrinsics = parseTable(p, "intrinsics", intrinsic);
+  p.word("generic");
+  const generic: unknown[] = [];
+  while (!p.isWord("funcs")) generic.push(parseHFunc(p));
+  p.word("funcs");
   const funcs: unknown[] = [];
   while (!p.done()) funcs.push(parseHFunc(p));
-  return { strings, shapes, icSites, evalContracts, assumptions, heapLocs, intrinsics, funcs } as unknown as HModule;
+  return { files, strings, shapes, icSites, envLayouts, evalContracts, assumptions, heapLocs, generic, funcs } as unknown as HModule;
 };
 
 const parseParams = (p: Parser, ty: Sch): { id: number; ty: unknown }[] => {
@@ -171,17 +182,20 @@ const parseHFunc = (p: Parser): unknown => {
   p.word("func");
   const id = p.id("fn");
   const head = p.fields([
+    ["stage", S.enum("generic", "speculated")],
     ["name", S.str],
     ["kind", funcKindSch],
     ["restParam", S.bool],
+    ["captures", S.list(S.id("bind"))],
     ["span", S.span],
   ]);
   p.punct("{");
   p.word("params");
   const params = parseParams(p, hType);
-  const frameStates = parseTable(p, "frameStates", frameStateSch);
-  const virtualObjects = parseTable(p, "virtualObjects", virtualObjectSch);
-  const resumePoints = parseTable(p, "resumePoints", resumePointSch);
+  const stageTables =
+    head["stage"] === "generic"
+      ? { resumePoints: parseTable(p, "resumePoints", resumePointSch) }
+      : { frameStates: parseTable(p, "frameStates", frameStateSch), virtualObjects: parseTable(p, "virtualObjects", virtualObjectSch) };
   const bindings = parseTable(p, "bindings", bindingSch);
   const blocks: unknown[] = [];
   while (!p.isPunct("}")) {
@@ -215,14 +229,14 @@ const parseHFunc = (p: Parser): unknown => {
         const result = p.id("%");
         p.punct("=");
         insts.push(parseHInstRest(p, result));
-      } else if (atWordIn(p, H_TERMS)) {
-        term = parseOpLine(p, hTermSch);
-      } else insts.push(parseHInstRest(p, null));
+      } else if (atWordIn(p, H_TERMS)) term = parseOpLine(p, hTermSch);
+      else insts.push(parseHInstRest(p, null));
     }
     blocks.push({ join, insts, term: term as HTerm, extra: { handler } });
   }
   p.punct("}");
-  return { id, ...head, params, graph: { blocks }, frameStates, virtualObjects, resumePoints, bindings };
+  const { stage, ...rest } = head;
+  return { stage, id, ...rest, params, graph: { blocks }, ...stageTables, bindings };
 };
 
 const H_TERMS = hTermSch.t === "sum" ? hTermSch.cases.map(([n]) => n) : [];
@@ -234,14 +248,19 @@ const atWordIn = (p: Parser, words: readonly string[]): boolean => {
 const parseHInstRest = (p: Parser, result: number | null): unknown => {
   const op = parseOpLine(p, hOpSch);
   let hint: unknown = null;
+  let after: unknown = null;
   if (p.isWord("hint")) {
     p.word("hint");
     p.punct("=");
     hint = p.value(hType);
   }
-  p.punct(";");
+  if (p.isWord("after")) {
+    p.word("after");
+    p.punct("=");
+    after = p.value(resumeLinkSch);
+  }
   const span = p.value(S.span);
-  return { result, span, hint, op };
+  return { result, span, hint, after, op };
 };
 
 export const printLir = (m: LModule): string => {
@@ -249,16 +268,14 @@ export const printLir = (m: LModule): string => {
   const head =
     "lir\n" +
     stringsTable(m.strings) +
+    table("files", sourceFileSch, m.files, c) +
     table("shapes", shapeSch, m.shapes, c) +
     table("icSites", icSiteSch, m.icSites, c) +
     table("layouts", layoutSch, m.layouts, c) +
     table("runtimeFns", runtimeFnSch, m.runtimeFns, c) +
-    table("externals", externalSch, m.externals, c) +
-    table("intrinsics", intrinsic, m.intrinsics, c);
+    table("externals", externalSch, m.externals, c);
   return head + m.funcs.map((f) => "\n" + printLFunc(f, c)).join("");
 };
-
-const lTermNoResult = casesWithout(lTermSch, "invoke", "result");
 
 const printLFunc = (f: LFunc, c: Ctx): string => {
   const lines: string[] = [];
@@ -268,16 +285,14 @@ const printLFunc = (f: LFunc, c: Ctx): string => {
   f.graph.blocks.forEach((b, i) => {
     lines.push(`b${i}(${b.join.map((p) => `%${p.id}: ${print(lTypeSch, p.ty, c)}`).join(", ")}): ${print(blockKindSch, b.extra, c)}`);
     for (const inst of b.insts) lines.push(`  ${printLInst(inst, c)}`);
-    const t = b.term;
-    const prefix = t.t === "invoke" && t.result !== null ? `%${t.result} = ` : "";
-    lines.push(`  ${prefix}${opLine(lTermNoResult, t, c)}`);
+    lines.push(`  ${opLine(lTermSch, b.term, c)}`);
   });
   lines.push("}");
   return lines.join("\n") + "\n";
 };
 
 const printLInst = (inst: LInst, c: Ctx): string =>
-  `${inst.result === null ? "" : `%${inst.result} = `}${opLine(lOpSch, inst.op, c)} ; ${print(S.span, inst.span, c)}`;
+  `${inst.result === null ? "" : `%${inst.result} = `}${opLine(lOpSch, inst.op, c)} ${print(S.span, inst.span, c)}`;
 
 const L_TERMS = lTermSch.t === "sum" ? lTermSch.cases.map(([n]) => n) : [];
 
@@ -286,15 +301,15 @@ export const parseLir = (text: string): LModule => {
   p.word("lir");
   const strings = parseStrings(p);
   p.strings = strings;
+  const files = parseTable(p, "files", sourceFileSch);
   const shapes = parseTable(p, "shapes", shapeSch);
   const icSites = parseTable(p, "icSites", icSiteSch);
   const layouts = parseTable(p, "layouts", layoutSch);
   const runtimeFns = parseTable(p, "runtimeFns", runtimeFnSch);
   const externals = parseTable(p, "externals", externalSch);
-  const intrinsics = parseTable(p, "intrinsics", intrinsic);
   const funcs: unknown[] = [];
   while (!p.done()) funcs.push(parseLFunc(p));
-  return { strings, shapes, icSites, layouts, runtimeFns, externals, intrinsics, funcs } as unknown as LModule;
+  return { files, strings, shapes, icSites, layouts, runtimeFns, externals, funcs } as unknown as LModule;
 };
 
 const parseLFunc = (p: Parser): unknown => {
@@ -318,28 +333,20 @@ const parseLFunc = (p: Parser): unknown => {
     const insts: unknown[] = [];
     let term: unknown = null;
     while (term === null) {
+      if (atWordIn(p, L_TERMS)) {
+        term = parseOpLine(p, lTermSch);
+        continue;
+      }
       let result: number | null = null;
       if (p.isId("%")) {
         result = p.id("%");
         p.punct("=");
       }
-      if (atWordIn(p, L_TERMS)) {
-        const parsed = parseOpLine(p, lTermNoResult);
-        if (parsed["t"] !== "invoke" && result !== null) p.fail("an invoke after a result");
-        term = parsed["t"] === "invoke" ? { t: "invoke", result, ...withoutTag(parsed) } : parsed;
-        continue;
-      }
       const op = parseOpLine(p, lOpSch);
-      p.punct(";");
       insts.push({ result, span: p.value(S.span), op });
     }
     blocks.push({ join, insts, term, extra });
   }
   p.punct("}");
   return { id, ...head, graph: { blocks } };
-};
-
-const withoutTag = (r: Record<string, unknown>): Record<string, unknown> => {
-  const { t: _t, ...rest } = r;
-  return rest;
 };

@@ -1,6 +1,6 @@
-import type { Callee, Conv, Decl, LModule, LOp, LSig, LTerm, LType } from "./lir.js";
+import type { Callee, Conv, LModule, LOp, LSig, LTerm, LType } from "./lir.js";
 import type { BlockId, ValueId } from "./skeleton.js";
-import type { MachineOrJs } from "./tables.js";
+import type { IntrinsicDef, MachineOrJs } from "./tables.js";
 import { CELL_KINDS } from "./tables.js";
 
 export const L_VALUE: LType = { k: "value" };
@@ -77,7 +77,12 @@ const isValue = is((t) => t.k === "value");
 const isRaw = is((t) => t.k === "raw");
 const isCellLike = is((t) => t.k === "ref" || t.k === "value" || t.k === "stack");
 
-export const typeLOp = (op: LOp, typeOf: (v: ValueId) => LType | undefined, module: LModule): Typing => {
+export const typeLOp = (
+  op: LOp,
+  typeOf: (v: ValueId) => LType | undefined,
+  module: LModule,
+  intrinsics: readonly IntrinsicDef[],
+): Typing => {
   const same = (a: ValueId, b: ValueId, pred: (t: LType) => boolean): Check[] => {
     const ta = typeOf(a);
     return [
@@ -108,7 +113,7 @@ export const typeLOp = (op: LOp, typeOf: (v: ValueId) => LType | undefined, modu
       };
     }
     case "icmp":
-      return { checks: same(op.a, op.b, (t) => isInt(t) || isPtr(t)), result: L_I1 };
+      return { checks: same(op.a, op.b, isInt), result: L_I1 };
     case "farith":
       return {
         checks: op.b === null ? [{ v: op.a, ok: isFloat }] : same(op.a, op.b, isFloat),
@@ -212,10 +217,12 @@ export const typeLOp = (op: LOp, typeOf: (v: ValueId) => LType | undefined, modu
       const checks: Check[] = [{ v: op.shape, ok: isRaw }];
       if (op.op === "allocVar") checks.push({ v: op.extra, ok: isInt });
       if (op.op === "allocReuse") checks.push({ v: op.mem, ok: isRaw });
-      return { checks, result: layout === undefined ? "bad" : { k: "ref", kinds: [layout.kind] } };
+      const kind = layout?.kind;
+      const ok = kind !== undefined && kind !== "stackObject" && (op.op !== "allocVar" || layout?.tail.k === "array");
+      return { checks, result: ok ? { k: "ref", kinds: [kind] } : "bad" };
     }
     case "allocStack":
-      return { checks: [], result: module.layouts[op.layout] === undefined ? "bad" : { k: "stack", layout: op.layout } };
+      return { checks: [], result: module.layouts[op.layout]?.kind === "stackObject" ? { k: "stack", layout: op.layout } : "bad" };
     case "retain":
       return { checks: [{ v: op.a, ok: isRc }], result: typeOf(op.a) ?? "bad" };
     case "release":
@@ -223,12 +230,12 @@ export const typeLOp = (op: LOp, typeOf: (v: ValueId) => LType | undefined, modu
     case "releaseReuse":
       return { checks: [{ v: op.a, ok: isRc }], result: module.layouts[op.layout] === undefined ? "bad" : L_RAW };
     case "callRuntimeNT": {
-      const d = module.runtimeFns[op.fn]?.decl;
-      if (d === undefined || d.mayThrow) return { checks: [], result: "bad" };
+      const d = module.runtimeFns[op.fn];
+      if (d === undefined || d.mayThrow || d.mayCallJs) return { checks: [], result: "bad" };
       return { checks: argChecks(op.args, d.sig), result: d.sig.params.length === op.args.length ? (d.sig.ret?.ty ?? null) : "bad" };
     }
     case "intrinsic": {
-      const def = module.intrinsics[op.id];
+      const def = intrinsics[op.id];
       if (def === undefined || def.effects.throws || def.params.length !== op.args.length) return { checks: [], result: "bad" };
       return {
         checks: op.args.map((v, i) => ({ v, ok: (t: LType) => lSubtype(t, fromMachineOrJsL(def.params[i]!)) })),
@@ -263,18 +270,24 @@ export const GENERIC_SIG: LSig = {
   ret: { ty: L_VALUE, conv: "owned" },
 };
 
-export const calleeDecl = (callee: Callee, module: LModule): Decl | undefined => {
+export type CalleeDecl = { readonly sig: LSig; readonly needsInvoke: boolean; readonly genericEntry: boolean };
+
+export const calleeDecl = (callee: Callee, module: LModule): CalleeDecl | undefined => {
   switch (callee.k) {
     case "func": {
       const f = module.funcs[callee.func];
-      return f === undefined ? undefined : { sig: f.sig, mayThrow: true };
+      return f === undefined ? undefined : { sig: f.sig, needsInvoke: true, genericEntry: f.kind.k === "jsEntry" && f.kind.generic };
     }
-    case "runtime":
-      return module.runtimeFns[callee.fn]?.decl;
+    case "runtime": {
+      const r = module.runtimeFns[callee.fn];
+      return r === undefined ? undefined : { sig: r.sig, needsInvoke: r.mayThrow || r.mayCallJs, genericEntry: false };
+    }
     case "jsGeneric":
-      return { sig: GENERIC_SIG, mayThrow: true };
-    case "external":
-      return module.externals.find((e) => e.sym.mangled === callee.sym.mangled)?.decl;
+      return { sig: GENERIC_SIG, needsInvoke: true, genericEntry: true };
+    case "external": {
+      const e = module.externals.find((x) => x.sym.mangled === callee.sym.mangled);
+      return e === undefined ? undefined : { sig: e.sig, needsInvoke: true, genericEntry: false };
+    }
   }
 };
 
@@ -282,7 +295,11 @@ export const calleeArgChecks = (args: readonly ValueId[], sig: LSig): readonly C
 
 export const convOf = (sig: LSig, i: number): Conv => sig.params[i]?.conv ?? "borrowed";
 
-export type Succ = { readonly to: BlockId; readonly args: readonly ValueId[] | "exn" | "none"; readonly via: "edge" | "unwind" | "normal" | "suspend" | "catchRet" };
+export type Succ = {
+  readonly to: BlockId;
+  readonly args: readonly ValueId[] | "exn" | "none";
+  readonly via: "edge" | "unwind" | "normal" | "suspend" | "catchRet";
+};
 
 export const lSuccs = (term: LTerm): readonly Succ[] => {
   switch (term.t) {
@@ -297,7 +314,7 @@ export const lSuccs = (term: LTerm): readonly Succ[] => {
       return [...term.cases.map((c) => ({ to: c.edge.to, args: c.edge.args, via: "edge" as const })), { to: term.dflt.to, args: term.dflt.args, via: "edge" }];
     case "invoke":
       return [
-        { to: term.normal, args: "none", via: "normal" },
+        { to: term.normal.to, args: term.normal.args, via: "normal" },
         ...(term.unwind === null ? [] : [{ to: term.unwind, args: "exn" as const, via: "unwind" as const }]),
       ];
     case "throw":

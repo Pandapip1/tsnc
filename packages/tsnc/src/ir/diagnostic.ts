@@ -19,12 +19,14 @@ export type HirWhy = {
   readonly H8: "yieldKind" | "awaitKind" | "targetPhis" | "targetStart" | "targetIsHandler" | "resumedElsewhere";
   readonly H9: "tailCallKind" | "tailCallHandler";
   readonly H10: "bothStages";
-  readonly H11: "badState" | "badResume" | "slotCount" | "slotUnavailable" | "badVirtual";
+  readonly H11: "badState" | "badResume" | "slotCount" | "slotUnavailable" | "badVirtual" | "afterLink" | "notCurrent";
   readonly H12: "outerCycle" | "outerFunc" | "callResultCount" | "outerResume";
-  readonly H13: "machineIntoJs";
-  readonly H15: "badFunc";
+  readonly H13: "machineIntoJs" | "notIntrinsicModule";
+  readonly H14: "ssaBoxed" | "contractHome";
+  readonly H15: "badFunc" | "captureCount";
   readonly H16: "unreachable" | "badBlock";
   readonly H17: "emptyOperand";
+  readonly H20: "nanNotCanonical";
 };
 export type HirRule = keyof HirWhy;
 
@@ -40,18 +42,22 @@ export type HirDiagnostic = {
 
 export type LirWhy = {
   readonly L1: "order" | "entryParams";
-  readonly L2: "undefined" | "notDominated" | "invokeResult";
+  readonly L2: "undefined" | "notDominated";
   readonly L3: "argCount" | "argType";
   readonly L3a: "tupleUse" | "extractIndex";
-  readonly L4: "operandType" | "operandCount" | "resultPresence" | "badRef";
+  readonly L4: "operandType" | "operandCount" | "resultPresence" | "badRef" | "callForm";
   readonly L5: "unproven";
   readonly L6: "stackEscapes" | "stackAcrossSuspend";
   readonly L7: "entry" | "unwindTarget" | "exnParam" | "cleanupExit" | "catchExit" | "exnValueInNormal" | "catchRetOutside" | "resumeOutside";
   readonly L8: "suspendInHandler" | "tailCallInHandler";
   readonly L9: "suspendOutsideCoroutine";
-  readonly L10: "ownedArgs";
-  readonly L12: "resumeEntryCaller" | "resumeEntryParams";
+  readonly L10: "ownedArgs" | "notGenericCallee" | "callerNotJsEntry";
+  readonly L11: "notIntrinsicModule";
+  readonly L12: "twinCaller" | "twinParams";
   readonly L13: "consumedNotOwned" | "borrowInvalid" | "joinMismatch" | "leakAtExit" | "retainInvalid";
+  readonly L14: "nanNotCanonical";
+  readonly L15: "rcProducer";
+  readonly L16: "storeRawRc";
 };
 export type LirRule = keyof LirWhy;
 

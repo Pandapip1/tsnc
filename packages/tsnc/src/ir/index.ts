@@ -6,6 +6,7 @@ export * from "./diagnostic.js";
 export { effectsOf, isSubtype, operandUses, resultType } from "./hirTypes.js";
 export type { Effects, HeapPart } from "./hirTypes.js";
 export { lSubtype, typeLOp } from "./lirTypes.js";
+export type { CalleeDecl } from "./lirTypes.js";
 export { verifyHir, verifyHirModule } from "./verifyHir.js";
 export { verifyLir, verifyLirModule, verifyLirCounted, verifyLirCountedModule } from "./verifyLir.js";
 export { parseHir, parseLir, printHir, printLir } from "./text.js";

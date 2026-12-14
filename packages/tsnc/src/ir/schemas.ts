@@ -82,6 +82,7 @@ export const contractSch = S.rec(
           S.list(
             S.rec(
               f("name", str),
+              f("binding", S.id("bind")),
               f("kind", bindingKind),
               f("writable", bool),
               f("mayBeUninitialised", bool),
@@ -241,7 +242,8 @@ export const hOpSch = S.sum(
   c("newTargetValue"),
   c("homeObject"),
   c("importMeta"),
-  c("boxNew", f("init", V)),
+  c("machineInt", f("m", S.enum("i1", "i8", "i16", "i32", "i64")), f("v", S.bigint)),
+  c("boxNew", f("init", V), f("binding", S.id("bind"))),
   c("boxLoad", f("box", V)),
   c("boxStore", f("box", V), f("val", V)),
   c("envNew", f("layout", S.id("envl")), f("parent", S.opt(V))),
@@ -433,7 +435,7 @@ export const lTermSch = S.sum(
   c("jump", f("edge", lEdge)),
   c("branch", f("cond", V), f("then", lEdge), f("else", lEdge), f("weight", S.enum("none", "thenCold", "elseCold"))),
   c("switchInt", f("on", V), f("cases", S.list(S.rec(f("v", S.bigint), f("edge", lEdge)))), f("dflt", lEdge)),
-  c("invoke", f("callee", callee), f("args", S.list(V)), f("normal", B), f("unwind", S.opt(B))),
+  c("invoke", f("callee", callee), f("args", S.list(V)), f("normal", lEdge), f("unwind", S.opt(B))),
   c("tailCall", f("callee", callee), f("args", S.list(V))),
   c("return", f("v", S.opt(V))),
   c("throw", f("v", V), f("unwind", S.opt(B))),
@@ -453,13 +455,30 @@ export const lFuncKindSch = S.sum(
   c("plain"),
   c("jsEntry", f("generic", bool)),
   c("coroutine", f("promise", layout)),
-  c("resumeEntry", f("of", func), f("resume", S.id("r"))),
+  c("twin", f("of", func)),
   c("cxxExport", f("of", func)),
 );
 
 export const blockKindSch = S.sum("k", c("normal"), c("cleanup"), c("catch"));
 
-export const layoutSch = S.rec(f("kind", cellKind), f("fields", S.list(S.rec(f("offset", int), f("ty", lTypeSch)))));
-const declSch = S.rec(f("sig", lSigSch), f("mayThrow", bool));
-export const runtimeFnSch = S.rec(f("name", symbolSch), f("decl", declSch));
-export const externalSch = S.rec(f("sym", symbolSch), f("decl", declSch));
+export const sourceFileSch = S.rec(f("id", S.id("file")), f("path", str), f("importsIntrinsics", bool));
+export const envLayoutSch = S.rec(f("id", S.id("envl")), f("slots", S.list(S.rec(f("binding", S.id("bind")), f("name", str)))));
+export const resumeLinkSch = S.rec(f("func", func), f("resume", S.id("r")));
+
+export const layoutSch = S.rec(
+  f("id", layout),
+  f("kind", S.enum(...CELL_KINDS, "stackObject")),
+  f("fields", S.list(S.rec(f("ty", lTypeSch), f("offset", int)))),
+  f("tail", S.sum("k", c("none"), c("array", f("elem", lTypeSch), f("lengthField", int)))),
+);
+export const runtimeFnSch = S.rec(
+  f("id", S.id("rt")),
+  f("name", str),
+  f("sig", lSigSch),
+  f("mayThrow", bool),
+  f("mayCallJs", bool),
+  f("allocates", bool),
+  f("reads", bool),
+  f("writes", bool),
+);
+export const externalSch = S.rec(f("sym", symbolSch), f("sig", lSigSch), f("mayThrow", bool));
