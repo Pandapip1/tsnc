@@ -4,7 +4,7 @@
 
 These are requirements, recorded verbatim.
 
-- **Purpose:** a rustc/cargo-like toolchain that compiles JS and TS to native code through LLVM. `eval` (and `new Function`) need not be implemented. Compiled programs must never leak memory.
+- **Purpose:** a rustc/cargo-like toolchain that compiles JS and TS to native code through LLVM. ~~`eval` (and `new Function`) need not be implemented.~~ (superseded by D45) Compiled programs must never leak memory.
 - **Names:** the compiler is `tsnc` ("TypeScript native compiler", like rustc; renamed from tscc on 2026-12-13); the package manager and build tool is `tsm` (like cargo/npm; "typescript manage").
 - **Self-hosted:** tsnc and tsm are written in TypeScript. They bootstrap by running under Node.js, then compile themselves. The compiler source must always stay runnable under Node.
 - **Parser:** TypeScript's own parser (Microsoft's TS compiler API), which tsnc must eventually compile too.
@@ -17,7 +17,7 @@ These are requirements, recorded verbatim.
 - **Packages:** package.json, lockfiles and the npm registry, so existing projects build as-is. tsm subcommands are like cargo's: new, build, run, test, and so on.
 - **Targets:** every triple LLVM supports, through LLVM. macOS arm64, Linux x86_64, Linux arm64 and Windows x86_64 are tested first.
 - **Correctness:** all four are required:
-  (1) test262, minus eval and documented exclusions;
+  (1) test262, ~~minus eval and documented exclusions~~ (superseded by D16 and D45: nothing is excluded, eval tests count normally);
   (2) Node's own test suite for the APIs we implement;
   (3) a self-hosting fixed point: stage 2 and stage 3 are byte-identical, and the self-built compiler passes everything the Node-run one does;
   (4) differential testing against Node on a fuzzed and real-world corpus.
@@ -61,7 +61,7 @@ These answer Q1 to Q20 of the first version of this document (git history has th
 - **D13. Bootstrap:** TS 6.0.3's tsc builds the compiler to JS first, so full TS syntax is allowed. The source must always be buildable and runnable through Node. Stage 2 and stage 3 must be byte-identical.
 - **D14. Layout:** one repo, npm workspaces (`packages/tsnc`, `packages/runtime`, `packages/tsm`, `packages/intrinsics`, plus `harness/` and `proofs/`).
 - **D15. Lockfile:** npm's package-lock.json v3; tsm settings in a `tsm` field in package.json.
-- **D16. Scope:** all of ECMA-262, including Annex B, Temporal, and Intl now. Nothing is excluded from test262 up front: `eval` and `Function` throw a custom exception (`EvalUnsupportedError`), and a test that hits it counts as xfail.
+- **D16. Scope:** all of ECMA-262, including Annex B, Temporal, and Intl now. Nothing is excluded from test262 up front. (The eval clause, "`eval` and `Function` throw `EvalUnsupportedError` and count as xfail", is superseded by D45.)
 - **D17. Differential testing:** our own deterministic program generator plus npm test suites. Compare exit status, stdout and the first line of stderr. tsnc emits structured diagnostics.
 - **D18. Name:** the compiler is tsnc ("TypeScript native compiler"); the repo is Pandapip1/tsnc.
 - **D19. LLVM binding memory:** Node-API finalisers whose wrappers keep their parent objects alive, plus explicit `dispose()`.
@@ -107,11 +107,18 @@ These answer N1 to N18 (git history has the options). They are requirements.
   - libtsm handle classes are RAII: copy retains, move transfers, destructor releases.
 - **D38 (N12). Exceptions across C++:** JS exceptions are real C++ exceptions (`tsm::Exception` on the Itanium C++ exception ABI), in both directions.
 - **D39 (N13). C++ host start:** an RAII `tsm::Runtime`: the constructor initialises, `run()` runs the event loop until idle, the destructor runs the final collection and the heap census.
-- **D40 (N14). Eval error:** `EvalUnsupportedError` is uncatchable: it aborts the program immediately, and the test counts as xfail. (`$262.evalScript` behaves the same.)
+- **D40 (N14).** Superseded by D45.
 - **D41 (N15). tsm discovery and flags:** npm-like: npm's own package.json discovery rules, and npm's flags (`--workspace`, `--prefix`, ...).
 - **D42 (N16). `tsm new`:** creates the full project: package.json with the default profiles, `src/main.ts`, `tsconfig.json`, `.gitignore`, and `git init`.
 - **D43 (N17). TypeScript dependency:** npm's `typescript@6.0.3` until our fork carries its first patch, then switch to the fork.
 - **D44 (N18). [[CanBlock]]:** the main thread can block, like Node.
+
+## Decision on eval (user, 2026-12-14)
+
+- **D45. eval and `new Function` are implemented.** libtsm always carries the tsnc compiler and LLVM, and JIT-compiles eval'd code through LLVM ORC. Every program can eval; there is no option to turn it off. test262 eval tests count normally: no xfail, no uncatchable error. This supersedes "eval need not be implemented", the eval clause of D16, and D40 (N14).
+  - For the IR review (docs/ir.md), not decided yet: direct eval can see the caller's local variables, so functions that contain direct eval (detectable statically) need their variables in a real environment object; the LLVM stack maps chosen for deopt (D27) already recover locals and may help here.
+  - Size and startup cost of carrying the compiler and LLVM in libtsm: to be measured and written here once there is something to measure.
+  - Consequences: the llvm-bindings fork needs ORC JIT (it has none today); the runtime needs the frontend (TypeScript 6.0.3 parser) compiled into libtsm; `$262.evalScript` uses the same path.
 
 ## Package-name mangling with other loaders and with static linking (D36)
 
