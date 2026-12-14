@@ -221,3 +221,13 @@ D22 says shared libraries are the default and static is on request; D101 removes
 - **C. No static libraries from tsm at all;** tsnc still supports `--crate-type=staticlib` directly.
 
 Recommendation: **B**, so "on request" means "the executable asks to be linked statically", with no per-package setting.
+
+### N29. D105's pure finalizers need an experimental Node-API build
+
+`node_api_basic_finalize` (finalizers that run during GC) is "Stability: 1 - Experimental" and is in no stable Node-API version (Node 26 supports up to 10). Node only runs a finalizer synchronously when the addon is built with `NAPI_EXPERIMENTAL`, which switches the whole addon to the experimental ABI: a permanent experimental build switch, against principle 4. Without it, Node defers finalizers to the event loop (measured).
+
+- **C1. Build the fork with `NAPI_EXPERIMENTAL` and use basic finalizers** (D105 as written). Freed during GC without an event-loop turn. Cost: relies on an ABI that may change between Node releases; upstream (built with NAPI_VERSION=8) is unlikely to accept it.
+- **B. `dispose()` frees at once, and every dependent wrapper checks its owner is alive and throws if not.** Deterministic, stable Node-API only. Cost: touches about 100 wrapper classes.
+- **A. Keep stable finalizers deferred to the event loop,** and yield between units of work. Cost: memory freed later under Node.
+
+Note: under tsnc's own Node-API implementation (the self-hosted compiler), finalizers run at refcount zero regardless; this choice matters for the Node bootstrap. Recommendation: **B** (the binding agent's too).
