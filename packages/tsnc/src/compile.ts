@@ -1,6 +1,6 @@
 import ts from "typescript";
 import type { Invocation } from "./args.js";
-import { fromTypeScript, plain, type Diagnostic } from "./diagnostic.js";
+import { fromFrontend, fromTypeScript, plain, type Diagnostic } from "./diagnostic.js";
 import { createFrontend } from "./frontend.js";
 import type { Result } from "./result.js";
 
@@ -26,7 +26,7 @@ export const compile = (invocation: Invocation, host: CompilerHost): readonly Di
   });
   if (result.kind === "program") return [plain("error", "code generation is not implemented")];
   const diagnostics = result.diagnostics.map((phased) =>
-    fromTypeScript(phased, { noEmitOnError: config.options.noEmitOnError === true }),
+    fromFrontend(phased, { noEmitOnError: config.options.noEmitOnError === true }),
   );
   return diagnostics.some((diagnostic) => diagnostic.level === "error")
     ? diagnostics

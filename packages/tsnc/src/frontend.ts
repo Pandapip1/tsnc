@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { earlyErrors, type EarlyError } from "./early-errors/index.js";
 
 export type DiagnosticPhase = "config" | "syntactic" | "options" | "global" | "semantic" | "declaration";
 
@@ -7,13 +8,21 @@ export type PhasedDiagnostic = {
   readonly diagnostic: ts.Diagnostic;
 };
 
+export type EarlyDiagnostic = {
+  readonly phase: "early";
+  readonly file: ts.SourceFile;
+  readonly error: EarlyError;
+};
+
+export type FrontendDiagnostic = PhasedDiagnostic | EarlyDiagnostic;
+
 export type FrontendResult =
   | {
       readonly kind: "program";
       readonly program: ts.Program;
       readonly checker: ts.TypeChecker;
     }
-  | { readonly kind: "diagnostics"; readonly diagnostics: readonly PhasedDiagnostic[] };
+  | { readonly kind: "diagnostics"; readonly diagnostics: readonly FrontendDiagnostic[] };
 
 const phased = (phase: DiagnosticPhase, diagnostics: readonly ts.Diagnostic[]): readonly PhasedDiagnostic[] =>
   diagnostics.map((diagnostic) => ({ phase, diagnostic }));
@@ -36,10 +45,14 @@ export const createFrontend = (input: FrontendInput): FrontendResult => {
     ...phased("config", program.getConfigFileParsingDiagnostics()),
     ...phased("syntactic", program.getSyntacticDiagnostics()),
   ];
-  const diagnostics =
+  const checked = program.getSourceFiles().filter((file) => !file.isDeclarationFile);
+  const spec: readonly EarlyDiagnostic[] =
+    early.length > 0 ? [] : checked.flatMap((file) => earlyErrors(file, input.options).map((error) => ({ phase: "early", file, error }) as const));
+  const diagnostics: readonly FrontendDiagnostic[] =
     early.length > 0
       ? early
       : [
+          ...spec,
           ...phased("options", program.getOptionsDiagnostics()),
           ...phased("global", program.getGlobalDiagnostics()),
           ...phased("semantic", program.getSemanticDiagnostics()),

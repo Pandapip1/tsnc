@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import ts from 'typescript';
-import { fromTypeScript } from '../../packages/tsnc/dist/src/diagnostic.js';
+import { fromFrontend } from '../../packages/tsnc/dist/src/diagnostic.js';
 import { createFrontend } from '../../packages/tsnc/dist/src/frontend.js';
 import { modesOf, parseFrontmatter } from './frontmatter.ts';
 
@@ -152,7 +152,7 @@ const codesFor = async (
     host: hostFor(virtualPath, text, options),
   });
   if (result.kind === "program") return { rejected: false, codes: [], fatalCodes: [] };
-  const diagnostics = result.diagnostics.map((phased) => fromTypeScript(phased, { noEmitOnError: false }));
+  const diagnostics = result.diagnostics.map((phased) => fromFrontend(phased, { noEmitOnError: false }));
   const codesOf = (list: typeof diagnostics): readonly string[] =>
     [...new Set(list.flatMap((diagnostic) => (diagnostic.code === null ? [] : [diagnostic.code.code])))].sort();
   const fatal = diagnostics.filter((diagnostic) => diagnostic.level === "error");

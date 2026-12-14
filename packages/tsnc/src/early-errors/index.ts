@@ -1,0 +1,177 @@
+import ts from "typescript";
+import { checkExpression } from "./expressions.js";
+import { checkClass, checkFunction, checkStaticBlock, hasHeritage, heritageExpression, type FunctionNode } from "./functions.js";
+import { checkLexical } from "./lexical.js";
+import { checkSourceFile, placementErrors } from "./modules.js";
+import { bodyContainsUseStrict, containsUseStrict, declaredPrivateNames, isAsync, isStatic, isTypeScriptOnly, jsParameters } from "./semantics.js";
+import { checkStatement, isLoopLabel } from "./statements.js";
+import type { Context, EarlyError, Goal } from "./types.js";
+
+export type { Clause, EarlyError } from "./types.js";
+
+const children = (node: ts.Node): readonly ts.Node[] => {
+  const found: ts.Node[] = [];
+  ts.forEachChild(node, (child) => {
+    found.push(child);
+  });
+  return found;
+};
+
+const rulesAt = (node: ts.Node, ctx: Context): readonly EarlyError[] => [
+  ...checkLexical(node, ctx),
+  ...checkExpression(node, ctx),
+  ...checkStatement(node, ctx),
+  ...placementErrors(node, ctx),
+];
+
+const isFunctionNode = (node: ts.Node): node is FunctionNode =>
+  ts.isFunctionDeclaration(node) ||
+  ts.isFunctionExpression(node) ||
+  ts.isArrowFunction(node) ||
+  ts.isMethodDeclaration(node) ||
+  ts.isGetAccessorDeclaration(node) ||
+  ts.isSetAccessorDeclaration(node) ||
+  ts.isConstructorDeclaration(node);
+
+const functionScope = {
+  awaitToken: true,
+  return: true,
+  parameters: false,
+  labels: [],
+  breakable: false,
+  continuable: false,
+} as const;
+
+const visitFunction = (node: FunctionNode, outer: Context, method: boolean, derivedConstructor: boolean): readonly EarlyError[] => {
+  const body = node.body;
+  if (body === undefined) return [];
+  const strict = outer.strict || bodyContainsUseStrict(outer.file, body);
+  const async = isAsync(node);
+  const generator = !ts.isArrowFunction(node) && !ts.isAccessor(node) && !ts.isConstructorDeclaration(node) && node.asteriskToken !== undefined;
+  const inner: Context = ts.isArrowFunction(node)
+    ? { ...outer, ...functionScope, strict, yield: false, await: async }
+    : {
+        ...outer,
+        ...functionScope,
+        strict,
+        yield: generator,
+        await: async,
+        superProperty: method,
+        superCall: derivedConstructor,
+        newTarget: true,
+        arguments: true,
+      };
+  const parameters: Context = ts.isArrowFunction(node)
+    ? { ...inner, yield: outer.yield, await: async || outer.await, parameters: true }
+    : { ...inner, parameters: true };
+  const name =
+    ts.isFunctionDeclaration(node) && node.name !== undefined
+      ? visit(node.name, { ...outer, strict })
+      : ts.isFunctionExpression(node) && node.name !== undefined
+        ? visit(node.name, { ...outer, strict, yield: generator, await: async })
+        : [];
+  const statements = ts.isBlock(body) ? body.statements.flatMap((statement) => visit(statement, inner)) : visit(body, inner);
+  return [
+    ...checkFunction(node, inner),
+    ...name,
+    ...jsParameters(node.parameters).flatMap((parameter) => visit(parameter, parameters)),
+    ...statements,
+  ];
+};
+
+const visitClass = (node: ts.ClassLikeDeclaration, outer: Context): readonly EarlyError[] => {
+  const strictOuter: Context = { ...outer, strict: true };
+  const inner: Context = { ...strictOuter, privateNames: new Set([...outer.privateNames, ...declaredPrivateNames(node)]) };
+  const derived = hasHeritage(node);
+  const heritage = heritageExpression(node);
+  const memberScope = {
+    ...functionScope,
+    return: false,
+    superProperty: true,
+    superCall: false,
+    newTarget: true,
+    arguments: false,
+  } as const;
+  const members = node.members.filter((member) => !isTypeScriptOnly(member)).flatMap((member): readonly EarlyError[] => {
+    const name = member.name === undefined ? [] : visit(member.name, inner);
+    if (ts.isMethodDeclaration(member) || ts.isAccessor(member) || ts.isConstructorDeclaration(member)) {
+      const constructs = ts.isConstructorDeclaration(member) && derived && !isStatic(member);
+      return [...name, ...visitFunction(member, inner, true, constructs)];
+    }
+    if (ts.isPropertyDeclaration(member)) {
+      const field: Context = { ...inner, ...memberScope, awaitToken: inner.awaitToken };
+      return [...name, ...(member.initializer === undefined ? [] : visit(member.initializer, field))];
+    }
+    if (ts.isClassStaticBlockDeclaration(member)) {
+      const block: Context = { ...inner, ...memberScope, yield: false, await: true, awaitToken: false };
+      return [...checkStaticBlock(member, block), ...member.body.statements.flatMap((statement) => visit(statement, block))];
+    }
+    return name;
+  });
+  return [
+    ...checkClass(node, strictOuter),
+    ...(node.name === undefined ? [] : visit(node.name, strictOuter)),
+    ...(heritage === null ? [] : visit(heritage, strictOuter)),
+    ...members,
+  ];
+};
+
+const descend = (node: ts.Node, ctx: Context): readonly EarlyError[] => {
+  if (isFunctionNode(node)) {
+    const method = !ts.isFunctionDeclaration(node) && !ts.isFunctionExpression(node) && !ts.isArrowFunction(node);
+    const name = method && node.name !== undefined ? visit(node.name, ctx) : [];
+    return [...name, ...visitFunction(node, ctx, method, false)];
+  }
+  if (ts.isClassLike(node)) return visitClass(node, ctx);
+  if (ts.isLabeledStatement(node)) {
+    const labelled: Context = { ...ctx, labels: [...ctx.labels, { name: node.label.text, iteration: isLoopLabel(node) }] };
+    return [...visit(node.label, ctx), ...visit(node.statement, labelled)];
+  }
+  if (ts.isIterationStatement(node, false)) {
+    const loop: Context = { ...ctx, breakable: true, continuable: true };
+    return children(node).flatMap((child) => visit(child, child === node.statement ? loop : ctx));
+  }
+  if (ts.isSwitchStatement(node)) {
+    return [...visit(node.expression, ctx), ...visit(node.caseBlock, { ...ctx, breakable: true })];
+  }
+  return children(node).flatMap((child) => visit(child, ctx));
+};
+
+const visit = (node: ts.Node, ctx: Context): readonly EarlyError[] =>
+  isTypeScriptOnly(node) ? [] : [...rulesAt(node, ctx), ...descend(node, ctx)];
+
+const goalOf = (file: ts.SourceFile): Goal => (ts.isExternalModule(file) ? "module" : "script");
+
+const firstPerSpan = (errors: readonly EarlyError[]): readonly EarlyError[] => {
+  const seen = new Set<string>();
+  return errors.filter((each) => {
+    const key = `${each.start}:${each.end}`;
+    const repeated = seen.has(key);
+    seen.add(key);
+    return !repeated;
+  });
+};
+
+export const earlyErrors = (file: ts.SourceFile, options: ts.CompilerOptions): readonly EarlyError[] => {
+  const goal = goalOf(file);
+  const ctx: Context = {
+    file,
+    goal,
+    strict: goal === "module" || options.alwaysStrict !== false || containsUseStrict(file, file.statements),
+    yield: false,
+    await: goal === "module",
+    awaitToken: true,
+    return: false,
+    parameters: false,
+    superProperty: false,
+    superCall: false,
+    newTarget: false,
+    arguments: true,
+    labels: [],
+    breakable: false,
+    continuable: false,
+    privateNames: new Set(),
+  };
+  const errors = [...checkSourceFile(file, ctx), ...file.statements.flatMap((statement) => visit(statement, ctx))];
+  return firstPerSpan([...errors].sort((a, b) => a.start - b.start || a.end - b.end));
+};

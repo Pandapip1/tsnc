@@ -1,6 +1,6 @@
 import ts from "typescript";
-import { earlyErrors, type Negative } from "./early-errors.js";
-import type { DiagnosticPhase, PhasedDiagnostic } from "./frontend.js";
+import { earlyErrors, type Negative } from "./negative-codes.js";
+import type { DiagnosticPhase, EarlyDiagnostic, FrontendDiagnostic, PhasedDiagnostic } from "./frontend.js";
 
 export type { Negative };
 
@@ -245,3 +245,28 @@ export const summaryDiagnostic = (errors: number, warnings: number): Diagnostic 
   }
   return warnings > 0 ? plain("warning", `${plural(warnings, "warning")} emitted`) : null;
 };
+
+export const fromEarlyError = ({ file, error }: EarlyDiagnostic): Diagnostic => {
+  const partial = {
+    $message_type: "diagnostic",
+    message: error.message,
+    code: null,
+    level: "error",
+    spans: [spanOf(file, error.start, error.end - error.start, true)],
+    children: [
+      {
+        message: `ECMA-262 ${error.clause.title}: https://tc39.es/ecma262/#${error.clause.id}`,
+        code: null,
+        level: "note",
+        spans: [],
+        children: [],
+        rendered: null,
+      },
+    ],
+    negative: { phase: "parse", type: "SyntaxError" },
+  } as const;
+  return { ...partial, rendered: renderHuman(partial) };
+};
+
+export const fromFrontend = (diagnostic: FrontendDiagnostic, fatality: Fatality): Diagnostic =>
+  diagnostic.phase === "early" ? fromEarlyError(diagnostic) : fromTypeScript(diagnostic, fatality);
