@@ -273,11 +273,15 @@ describe("tsnc CLI", () => {
     assert.deepEqual(negatives, []);
   });
 
-  test("the early-error pass reports script rules", async () => {
-    await expectRules("early-script.ts", "", [
-      ["sec-scripts-static-semantics-early-errors", "new.target;"],
-      ["sec-return-statement", "return;"],
+  test("CommonJS code is checked as the body of Node's wrapper function (D174)", async () => {
+    await expectRules("early-commonjs.cts", "", [
+      ["sec-function-definitions-static-semantics-early-errors", "let require = 1;"],
+      ["sec-left-hand-side-expressions-static-semantics-early-errors", "import.meta;"],
     ]);
+    const { cwd, input } = await ownProject("valid-commonjs.cts", "if (module) return;\nconst target = new.target;\nconst args = arguments;\n");
+    const result = run(cwd, [input, "--error-format=json"]);
+    const negatives = jsonLines(result.stderr).map(record).filter((diagnostic) => diagnostic["negative"] !== null);
+    assert.deepEqual(negatives, []);
   });
 
   test("a TypeScript diagnostic at an early error's span becomes a note under it (D132)", async () => {
