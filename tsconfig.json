@@ -1,6 +1,7 @@
 {
   "files": [],
   "references": [
+    { "path": "packages/intrinsics" },
     { "path": "packages/tsnc" },
     { "path": "packages/tsm" },
     { "path": "harness" }

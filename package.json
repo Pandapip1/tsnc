@@ -5,6 +5,7 @@
   "workspaces": [
     "packages/tsm",
     "packages/tsnc",
+    "packages/intrinsics",
     "harness"
   ],
   "scripts": {
