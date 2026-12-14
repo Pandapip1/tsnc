@@ -30,7 +30,8 @@ LLVM facts are from the LLVM 23.1.0 documentation (LangRef, Coroutines, Exceptio
 20. SMT integration (D78, D81, D82)
 21. Additions from the implementation (D99)
 22. Answers to the section 22 questions (D85 to D99)
-23. Questions for the user
+23. Answers to the section 23 questions (D109 to D114)
+24. Static cells and the realm (D120)
 
 ---
 
@@ -202,7 +203,7 @@ offset 0   u64  rcword:  bits 63..28 refcount (36 bits)
                          bits 27..4 allocation-site id (24 bits; section 19.4)
                          bits 3..2 colour (ORC: black 0, grey 1, white 2, purple 3)
                          bit 1    buffered (in the ORC candidate buffer)
-                         bit 0    static (immortal: in the image, never freed, not counted by the census)
+                         bit 0    static (immortal: in the image, never freed, not counted by the census; section 24)
 offset 8   ptr  shape:   the cell's shape (section 6); every cell has one, including strings and environments
 ```
 
@@ -1590,7 +1591,7 @@ An eval site is one more possible future use of everything in its contract, and 
 ### 16.6 The cycle collector, globals and the exit census
 
 - **Cycle collector.** Dead references are cleared by kills, so ORC's trial deletion (D4) runs unchanged. A garbage cycle that was held only through killed locations has no outside count left and is collected. What kills cannot reach goes to the liveness-aware tracing collector (D76). Inline caches, shape transitions and the eval cache follow D79.
-- **Globals.** The global object is an ordinary cell, and each global is a location in it. `globalThis` enumeration and reflection read `propAny` of the global object, and unbounded eval sites read `globalAny`.
+- **Globals.** The global object is a static cell in the image (D120, section 24), and each global is a location in it. `globalThis` enumeration and reflection read `propAny` of the global object, and unbounded eval sites read `globalAny`.
 - **Census.** At exit no code can run, so nothing is live. The final collection and the zero-live-cells census (D4) are unchanged. The census cannot show that something was freed too late. Tests do that with the `liveCells()` intrinsic (D84).
 - **Lifetimes that other decisions extend.** A value in a frame state is a future read until the next resume point, because the deopt block passes it to a resume entry (D75). Contract boxes (D58) live while their sites can run (D73, D81).
 
@@ -1946,3 +1947,44 @@ The question texts follow for reference.
 - A: fix it in our LLVM fork, upstreamable. Cost: backend work.
 - B: route cross-library tail calls through a module-local stub that tail-jumps through the GOT. Cost: generated stubs, and to prove on llvm-proof.
 - Recommendation: B if the proof holds, else A.
+
+---
+
+## 24. Static cells and the realm (D120)
+
+The realm (the global object, the intrinsic prototypes and constructors, the built-in functions) is static in the image: immortal static cells with the header's `static` bit set (D120). JS code mutates these cells (`globalThis.x = o`, `Array.prototype.f = g`), so static cells come to hold references to heap cells. This section gives the rules that follow from the existing design. The choices it raises are open questions in docs/questions-pending.md (IG6, ST1 to ST5) and are not decided here.
+
+### 24.1 What a static cell is
+
+- A cell whose header has the `static` bit set. It lives in the image, outside the heap pages, so it has no per-page side-table entry.
+- Its rcword count is never read or written: `retain` and `release` test the `static` bit and do nothing (section 13.2). It is never freed, never an ORC candidate, and never counted by the census or by `liveCells()` (19.6).
+- Its rcword carries the D88 allocation-site id of the `builtin` allocation site it stands for (section 16.2, `AllocSiteRef.builtin`), or of the literal's site for strings and template objects, so the allocation-site map (19.4) gives each of its fields a `HeapLoc` like any other cell's.
+- **Read-only or writable.** A static cell goes in a read-only section exactly when no word of it can be written at run time: its kind is `stringFlat8`, `stringFlat16`, `bigint` or `symbol`, or it is a template object (frozen, section 4.3). Any field of such a cell that the runtime would otherwise fill lazily (for example a string hash, if the layout has one) is filled by the compiler in the image. Every other static cell (realm objects, built-in functions, static shapes) goes in a writable section.
+- In the image, a static cell refers only to other static cells and to immediates. References to heap cells appear only at run time, through stores.
+- **Weak fields.** A word that holds a weak reference (an IC entry's shape, a shape transition table's target, D79) is a `raw` word in its cell's `TraceLayout`, never `value` or `ref`. So neither scope of the collector greys through it, no store to it goes through the barrier, and it adds nothing to any count or heap count. When a run-time shape dies, its back-pointers clear the words that name it (section 6.2), including words inside static shapes.
+
+### 24.2 References from static cells to heap cells
+
+A field of a static cell is a heap location like any other (section 16.2): the global object's slots are `global` locations, other realm objects' slots are `prop`/`elem` locations of their `builtin` allocation site.
+
+- **Stores.** A store into a static cell's field is an ordinary barriered store (L16): it consumes an owned value, so the static cell holds a counted reference to the target, and it updates heap counts as in section 19.3: `hc(new) += 1`, `hc(old) −= 1`. A reference held by a static cell is a heap reference.
+- **Stores of static cells.** A reference to a static cell stored anywhere changes no count and no heap count (the target has neither).
+- **Growth.** When a static object outgrows its inline slots, its out-of-line slot array is a heap cell allocated at run time and stored into the static object through the barrier, like any other object (section 6.1).
+- **Why heap and not root.** D71 requires a global, or data reachable only from built-ins, to be freed once no future read reaches it, so these edges must be filtered by FR like every other heap edge. Counting them as heap references is what makes them edges.
+
+Section 16.6 is updated to match: the global object is a static cell; each global is still a location in it.
+
+### 24.3 The collector
+
+- **Static cells are live.** They are never freed. A static cell that holds a heap reference must have its fields scanned with FR filtering in a full trace (each white heap target whose location is in FR_A is greyed), or that target would be freed while reachable from a live location. Which static cells the root walk visits to guarantee this is ST3; how they count as roots, given that sections 19.1 and 19.4 read roots from counts and static cells have none, is ST4.
+- **Sweep.** Static cells are black, so the sweep stores `empty` into each of their fields that points to a white cell (a dead edge into a dead cell), exactly as for a black heap cell. The sweep visits pages in allocation order (19.2) and, in addition, the same static cells the root walk visits (ST3's region), so it reaches every static field that can point to a heap cell.
+- **Cycle-collection scope.** Static cells are never candidates and never inside a candidate subgraph. A reference from a static cell into the subgraph is an outside reference, so a cell held by a static cell is never freed by cycle collection; only the full trace, with FR filtering, frees data held only by the realm.
+- **Barrier while marking.** The deletion and insertion halves (section 19.3) apply to stores into static cells like any other store.
+
+### 24.4 Exit
+
+The exit cycle has no active points, so FR_A is empty and every edge is dead (section 19.7). Static cells are black, so the sweep clears every field that points to a heap cell in the static cells it visits (ST3's region, which holds every static cell with a heap reference) and frees those heap cells. Heap cells held only by the realm are therefore freed at exit and never survive into the census. A heap cell that survives is one with refcount above its heap count: an unbalanced count, reported by the census (D119) with its allocation site. WeakRef clearing and FinalizationRegistry jobs at this sweep are ST1.
+
+### 24.5 Which image holds the realm, and run-time realms
+
+With shared libraries (D22, D101) several images are loaded; which one holds the realm is ST5. `$262.createRealm()` and ShadowRealm need realms created at run time; how they are built is ST2.
