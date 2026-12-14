@@ -1,0 +1,17 @@
+{
+  "name": "tsm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "package.json and package-lock.json v3 library for tsm",
+  "type": "module",
+  "files": [
+    "dist/src"
+  ],
+  "dependencies": {
+    "json-parse-even-better-errors": "6.0.0"
+  },
+  "exports": {
+    "./manifest": "./dist/src/manifest.js",
+    "./lockfile": "./dist/src/lockfile.js"
+  }
+}

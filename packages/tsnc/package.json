@@ -1,0 +1,16 @@
+{
+  "name": "tsnc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LLVM-based ahead-of-time compiler for TypeScript and JavaScript",
+  "type": "module",
+  "exports": {
+    "./frontend": "./dist/src/frontend.js"
+  },
+  "dependencies": {
+    "typescript": "6.0.3"
+  },
+  "files": [
+    "dist/src"
+  ]
+}

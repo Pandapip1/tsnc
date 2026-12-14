@@ -1,0 +1,20 @@
+{
+  "name": "tsnc-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/tsm",
+    "packages/tsnc"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "tsc -b && node --test \"packages/*/dist/test/*.test.js\""
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "6.0.3"
+  },
+  "engines": {
+    "node": ">=26"
+  }
+}
