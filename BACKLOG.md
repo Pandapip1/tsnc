@@ -15,7 +15,8 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 
 - Revise docs/ir.md to D47 to D71 (branch `ir-draft`); conflicts back to the user.
 - tsm/tsnc: D69 (library entry, tsm test, target/<profile>, TS code to early-error table, scoped `tsm new`) and D70 (type errors as warnings, as tsc). Branch `tsm-n20`.
-- Verify musl's loader and symbol versioning (D68); fork musl and fix its loader if it ignores them; upstream (needs approval).
+- musl loader ignores symbol versions (verified: v1.2.6 / master 7813e911, ldso/dynlink.c binds the default version only): fork Pandapip1/musl, branch `symbol-versioning`, test in libc-test style (running).
+- Upstream the musl symbol-versioning patch (needs approval to send).
 - ELF symbol versioning per package version in tsnc's linking; link-time error for two versions in a static link (D68).
 - LLVM fork: CoroSplit frame maps (D29) with C-identifier section names on ELF (D62); starts after the IR revision.
 - IR code per the revised docs/ir.md; starts after the revision.
