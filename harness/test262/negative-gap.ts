@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
@@ -27,7 +28,11 @@ type FalsePositive = { readonly test: string; readonly variant: Variant; readonl
 
 type Unowned = { readonly test: string; readonly variant: Variant; readonly codes: readonly string[] };
 
+type SourceFingerprint = { readonly files: readonly string[]; readonly typescript: string; readonly sha256: string };
+
 type GapRecord = {
+  readonly sources: SourceFingerprint;
+  readonly pending: { readonly EE3: string; readonly EE4: string };
   readonly tests: number;
   readonly variants: number;
   readonly rejected: number;
@@ -92,24 +97,25 @@ const walk = async (dir: string): Promise<readonly string[]> => {
   return nested.flat();
 };
 
-const invalidMetadata: InvalidMetadata[] = [];
-let suiteRoot = "";
+type Found = { readonly tests: readonly NegativeTest[]; readonly invalid: readonly InvalidMetadata[] };
 
-const testsIn = async (root: string, negative: boolean): Promise<readonly NegativeTest[]> => {
+const testsIn = async (suite: string, root: string, negative: boolean): Promise<Found> => {
   const files = (await walk(root)).filter((file) => file.endsWith('.js') && !file.endsWith('_FIXTURE.js'));
-  const found: NegativeTest[] = [];
-  for (const file of files) {
-    const source = await readFile(file, 'utf8');
-    const phase = phaseOf(source);
-    const variants = variantsOf(source);
-    if (variants.tag === 'invalid-metadata') {
-      invalidMetadata.push({ test: relative(suiteRoot, file), message: variants.message });
-      continue;
-    }
-    if (negative && (phase === 'parse' || phase === 'resolution')) found.push({ path: file, phase, variants: variants.variants });
-    if (!negative && phase === 'none') found.push({ path: file, phase: 'parse', variants: variants.variants });
-  }
-  return found.sort((a, b) => a.path.localeCompare(b.path));
+  const classified = await Promise.all(
+    files.map(async (file): Promise<Found> => {
+      const source = await readFile(file, 'utf8');
+      const phase = phaseOf(source);
+      const variants = variantsOf(source);
+      if (variants.tag === 'invalid-metadata') return { tests: [], invalid: [{ test: relative(suite, file), message: variants.message }] };
+      if (negative && (phase === 'parse' || phase === 'resolution')) return { tests: [{ path: file, phase, variants: variants.variants }], invalid: [] };
+      if (!negative && phase === 'none') return { tests: [{ path: file, phase: 'parse', variants: variants.variants }], invalid: [] };
+      return { tests: [], invalid: [] };
+    }),
+  );
+  return {
+    tests: classified.flatMap((entry) => entry.tests).sort((a, b) => a.path.localeCompare(b.path)),
+    invalid: classified.flatMap((entry) => entry.invalid),
+  };
 };
 
 const optionsFor = (variant: Variant): ts.CompilerOptions => ({
@@ -179,48 +185,72 @@ const codesFor = async (
 
 const control: NegativeTest = { path: join(tmpdir(), "negative-gap-control.js"), phase: "parse", variants: ["sloppy"] };
 
-const run = async (suite: string): Promise<GapRecord> => {
-  suiteRoot = suite;
+type Run = { readonly test: NegativeTest; readonly variant: Variant; readonly outcome: Outcome };
+
+const runAll = (tests: readonly NegativeTest[], read: (path: string) => Promise<string>): Promise<readonly Run[]> =>
+  tests
+    .flatMap((test) => test.variants.map((variant) => ({ test, variant })))
+    .reduce<Promise<readonly Run[]>>(
+      async (done, job) => [...(await done), { ...job, outcome: await codesFor(job.test, job.variant, read) }],
+      Promise.resolve([]),
+    );
+
+const sourceFiles = async (root: string): Promise<readonly string[]> => {
+  const pass = (await readdir(join(root, "packages/tsnc/src/early-errors"))).filter((name) => name.endsWith(".ts")).map((name) => `packages/tsnc/src/early-errors/${name}`);
+  return [
+    ...pass,
+    "packages/tsnc/src/negative-codes.ts",
+    "packages/tsnc/src/frontend.ts",
+    "packages/tsnc/src/diagnostic.ts",
+    "harness/test262/negative-gap.ts",
+    "harness/test262/frontmatter.ts",
+  ].sort();
+};
+
+const fingerprint = async (root: string): Promise<SourceFingerprint> => {
+  const files = await sourceFiles(root);
+  const hash = createHash("sha256");
+  for (const file of files) hash.update(`${file}\0${await readFile(join(root, file), "utf8")}\0`);
+  hash.update(`typescript:${ts.version}`);
+  return { files, typescript: ts.version, sha256: hash.digest("hex") };
+};
+
+const pending: GapRecord["pending"] = {
+  EE3: "proposal syntax (import.source, import.defer, import phase modifiers) is rejected as not part of ECMA-262; its false positives cite ES:sec-meta-properties or ES:sec-imports",
+  EE4: "early errors in modules reached only through import() are fatal at compile time; the dynamic-import eval-script-code-target false positives cite ES:sec-module-semantics-static-semantics-early-errors",
+};
+
+const run = async (suite: string, root: string): Promise<GapRecord> => {
   const baseline = await codesFor(control, "sloppy", () => Promise.resolve("var a = 1;\n"));
   if (baseline.rejected) throw new Error(`the control program was rejected: ${baseline.codes.join(", ")}`);
   const read = (path: string): Promise<string> => readFile(path, "utf8");
-  const tests = await testsIn(join(suite, "test"), true);
-  const gaps: Gap[] = [];
-  const unownedTableCodes: Unowned[] = [];
-  let variants = 0;
-  for (const test of tests) {
-    for (const variant of test.variants) {
-      variants += 1;
-      const outcome = await codesFor(test, variant, read);
-      if (!outcome.rejected) gaps.push({ test: relative(suite, test.path), variant, codes: outcome.codes });
-      if (outcome.unowned.length > 0) unownedTableCodes.push({ test: relative(suite, test.path), variant, codes: outcome.unowned });
-    }
-  }
-  const falsePositives: FalsePositive[] = [];
-  const ambiguous: Ambiguous[] = [];
-  let positiveVariants = 0;
-  for (const directory of positiveDirectories) {
-    for (const test of await testsIn(join(suite, "test", directory), false)) {
-      for (const variant of test.variants) {
-        positiveVariants += 1;
-        const outcome = await codesFor(test, variant, read);
-        if (outcome.unowned.length > 0) unownedTableCodes.push({ test: relative(suite, test.path), variant, codes: outcome.unowned });
-        if (outcome.rejected) {
-          falsePositives.push({ test: relative(suite, test.path), variant, fatalCodes: outcome.fatalCodes });
-        }
-        const hits = outcome.codes.filter((code) => ambiguousCodes.includes(code));
-        if (hits.length > 0) ambiguous.push({ test: relative(suite, test.path), variant, codes: hits });
-      }
-    }
-  }
+  const negatives = await testsIn(suite, join(suite, "test"), true);
+  const positives = await Promise.all(positiveDirectories.map((directory) => testsIn(suite, join(suite, "test", directory), false)));
+  const negativeRuns = await runAll(negatives.tests, read);
+  const positiveRuns = await runAll(positives.flatMap((found) => found.tests), read);
+  const name = (entry: Run): string => relative(suite, entry.test.path);
+  const gaps: readonly Gap[] = negativeRuns.filter((entry) => !entry.outcome.rejected).map((entry) => ({ test: name(entry), variant: entry.variant, codes: entry.outcome.codes }));
+  const unownedTableCodes: readonly Unowned[] = [...negativeRuns, ...positiveRuns]
+    .filter((entry) => entry.outcome.unowned.length > 0)
+    .map((entry) => ({ test: name(entry), variant: entry.variant, codes: entry.outcome.unowned }));
+  const falsePositives: readonly FalsePositive[] = positiveRuns
+    .filter((entry) => entry.outcome.rejected)
+    .map((entry) => ({ test: name(entry), variant: entry.variant, fatalCodes: entry.outcome.fatalCodes }));
+  const ambiguous: readonly Ambiguous[] = positiveRuns.flatMap((entry) => {
+    const hits = entry.outcome.codes.filter((code) => ambiguousCodes.includes(code));
+    return hits.length > 0 ? [{ test: name(entry), variant: entry.variant, codes: hits }] : [];
+  });
+  const invalid = [...negatives.invalid, ...positives.flatMap((found) => found.invalid)];
   return {
-    tests: tests.length,
-    variants,
-    rejected: variants - gaps.length,
+    sources: await fingerprint(root),
+    pending,
+    tests: negatives.tests.length,
+    variants: negativeRuns.length,
+    rejected: negativeRuns.length - gaps.length,
     gaps,
     unownedTableCodes,
-    invalidMetadata: [...new Map(invalidMetadata.map((entry) => [entry.test, entry])).values()].sort((a, b) => a.test.localeCompare(b.test)),
-    positives: { directories: positiveDirectories, variants: positiveVariants, falsePositives, ambiguousCodes: ambiguous },
+    invalidMetadata: [...new Map(invalid.map((entry) => [entry.test, entry])).values()].sort((a, b) => a.test.localeCompare(b.test)),
+    positives: { directories: positiveDirectories, variants: positiveRuns.length, falsePositives, ambiguousCodes: ambiguous },
   };
 };
 
@@ -231,7 +261,7 @@ const { values } = parseArgs({
 const suite = resolve(values.suite ?? join(import.meta.dirname, "suite"));
 const recordPath = resolve(values.record ?? join(import.meta.dirname, "negative-gap.json"));
 
-const current = await run(suite);
+const current = await run(suite, resolve(import.meta.dirname, "..", ".."));
 
 if (current.unownedTableCodes.length > 0) {
   process.stderr.write(`negative-gap: ${current.unownedTableCodes.length} variants report a table code with no tsnc early error at its span (D132)\n`);
