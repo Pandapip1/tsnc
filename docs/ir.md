@@ -1,6 +1,6 @@
 # tsnc intermediate representations
 
-Design for review (D35), revised after the user's reviews (D47 to D84). Nothing here is implemented, and no IR code is written until the user approves this document. The review's answers are written in as decided and cited by D-number. Section 19 (the liveness-aware tracing collector, D76) and its open questions follow in the next revision.
+Design for review (D35), revised after the user's reviews (D47 to D84). Nothing here is implemented, and no IR code is written until the user approves this document. The review's answers are written in as decided and cited by D-number. Choices still open are in [Questions for the user](#21-questions-for-the-user), marked in the text as **(Qn)**.
 
 Decisions this document implements: D2, D3, D4, D5/D30, D6, D7/D28, D8, D9, D10/D38, D11/D29, D12, D24/D26/D37, D36, D45, D46, D47 to D55, D57 to D68, D71 to D84, and full ECMA-262 semantics (D16). D75 replaces D27 and D56: deoptimisation uses no stack maps, no unwinder and no deopt bundles.
 
@@ -26,6 +26,9 @@ LLVM facts are from the LLVM 23.1.0 documentation (LangRef, Coroutines, Exceptio
 16. Future references (D71, D72, D73)
 17. Review decisions by question
 18. Answers to the conflicts (D74 to D84)
+19. The liveness-aware tracing collector (D76)
+20. SMT integration (D78, D81, D82)
+21. Questions for the user
 
 ---
 
@@ -190,7 +193,7 @@ Strings, symbols, BigInts, objects, functions, environments, boxes and every oth
 
 ### 3.2 Heap cell header
 
-Every cell starts with two words. The layout is decided (D50).
+Every cell starts with two words (D50). How a cell's allocation site fits into them is Q4.
 
 ```
 offset 0   u64  rcword:  bits 63..4 refcount (60 bits)
@@ -1111,7 +1114,7 @@ For each function, given each RC value's origin (owned: allocation, call result,
 
 - An owned value is released immediately after its last use on each path (including the start of a successor block where it is dead), or consumed by that last use if the use consumes.
 - A borrowed value used in a consuming position is retained just before that use.
-- A borrowed value from a load stays valid only until the next instruction that may write the field it came from or free its base: any `storeField`/`storeSlot`/`clearField`/`clearSlot`, `release` of the base's owner, or any `invoke`. A borrowed load used after such an instruction is retained right after the load.
+- A borrowed value from a load stays valid only until the next instruction that may write the field it came from or free its base: any `storeField`/`storeSlot`/`clearField`/`clearSlot`, `release` of the base's owner, any `invoke`, or any allocation (`alloc`, `allocVar`, `allocReuse`), since an allocation may trigger the tracing collector (D76, section 19.3). A borrowed load used after such an instruction is retained right after the load.
 - Each unwind edge gets a cleanup block that releases the values owned at that edge and not consumed by the call.
 - Reuse: a `release` of a unique cell followed (on the same path, with no intervening allocation of the same layout) by an `alloc` of the same layout becomes `releaseReuse` + `allocReuse`.
 
@@ -1179,6 +1182,8 @@ A frame state's frames, outermost first, are its `outer` chain. They are self-de
 4. The speculated function returns the outermost result to its caller.
 5. Nothing is counted, flagged or recompiled (D55). A site that deopts again takes the same path again.
 
+Deopt inside a generator or async body needs the resume entry to take over the coroutine; that is Q2.
+
 ### 11.4 Invalidation: static invalidation sets (D55)
 
 An assumption is a fact about the heap that speculated code relies on beyond one guard:
@@ -1199,7 +1204,7 @@ type StaticObject = { k: "builtin"; name: StringId } | { k: "image"; sym: Symbol
 
 ### 11.5 The generic twin
 
-HIR₀ of every function that has at least one deopt site is compiled again without speculation (D54). There is one LIR function per resume point K that a deopt site uses, `f.resume.K`. Its params are K's live values, and its body is the HIR₀ code reachable from K. Code shared between resume points is duplicated across entries; whether entries should share one function is an open question. A function without deopt sites has no twin.
+HIR₀ of every function that has at least one deopt site is compiled again without speculation (D54). There is one LIR function per resume point K that a deopt site uses, `f.resume.K`. Its params are K's live values, and its body is the HIR₀ code reachable from K. Whether entries duplicate shared code or share one function is Q1. A function without deopt sites has no twin.
 
 ---
 
@@ -1276,7 +1281,9 @@ The final suspend's index is included with the slots live there (normally none).
 1. CoroSplit (switch ABI) records the frame map above, opted in by `"coro-frame-map"`;
 2. the frame-map section is emitted under the per-format names above, with the C-identifier name on ELF (D62 now applies only to this section).
 
-Nothing else in it is ours. Whether the tracing collector (D76) adds anything is checked with its design.
+3. (for D76, section 19.4) each suspend record carries a frontend-assigned suspend id, taken from an operand bundle `"coro-suspend-id"(i32 N)` on `llvm.coro.suspend`, so that tsnc's liveness tables can be found for a suspended frame. An operand bundle, unlike metadata, cannot be dropped by optimisation. A suspend that LLVM duplicates keeps its id. The `SuspendRecord` gains a `u32 SuspendId` after `NumSlots`.
+
+Nothing else in it is ours.
 
 **Tests for the patch:** `llvm/test/Transforms/Coroutines/` IR tests checking the recorded offsets after CoroSplit (FileCheck on a debug dump), a CodeGen test checking the emitted section on x86-64 ELF, Mach-O arm64 and COFF, and tests for slot overlap where one offset holds a tracked value at one suspend and an untracked value at another.
 
@@ -1343,7 +1350,7 @@ ECMA-262 proper tail calls (strict mode) need unbounded tail recursion. All JS e
 
 ### 13.5 Sections at run time
 
-The runtime reads two kinds of tsnc data from each loaded image: coroutine frame maps (`llvm_coroframemaps`, emitted by the LLVM fork) and eval contracts (`tsnc_evalcontracts`, an ordinary global array that tsnc emits in a section with that name, so no fork is involved).
+The runtime reads three kinds of tsnc data from each loaded image: coroutine frame maps (`llvm_coroframemaps`, emitted by the LLVM fork), eval contracts (`tsnc_evalcontracts`) and liveness tables (`tsnc_liveness`, section 19.4). tsnc emits the last two itself as ordinary global arrays in sections with those names, so no fork is involved.
 
 | Image kind | How the runtime finds them |
 |---|---|
@@ -1611,3 +1618,174 @@ An eval site is one more possible future use of everything in its contract, and 
 | C5, C8 determinism | D82: deterministic resource budget, never wall-clock; unknown means may be needed |
 | C9 smaller items | D83: tsconfig-driven TS lowering; D38 is the target's C++ ABI; D64 in libtsm's C++ part |
 | C10 testing D71 | D84: a `liveCells()` test intrinsic |
+
+---
+
+## 19. The liveness-aware tracing collector (D76)
+
+Static kills (section 16.4) free what the compiler can reach with a handle. This collector frees the rest of what D71 requires: data that is still reachable but that no future execution reads.
+
+### 19.1 Definition
+
+At a collection point p:
+
+- **Roots** are cells with references from outside the heap: owned references held by frames, and the runtime's own roots (the global object, module envs, job queues, timers, libuv handles, napi handle scopes, C++ handles). Perceus counts every owned reference, so roots are found from counts, not by scanning stacks: a cell is a root exactly when its count exceeds the number of heap references to it.
+- **Active points** A(p) are the points where execution can continue: p itself, every call site that may be on the stack below p, every pending job and callback entry, every suspended coroutine at its suspend id, every export the host may call (D39), and every eval site that can still run (D73, D81).
+- **Live edges.** A reference stored in heap location L of a cell is a live edge when L ∈ FR_A = ⋃ FR(a) over a ∈ A(p) (section 16.3). The frame slots of a suspended coroutine are live edges by construction, since the frame map lists only slots live at that suspend.
+- **Live cell.** A cell reachable from a root through live edges. Every other cell is dead, even if it is reachable.
+
+Soundness: no execution after p reads a dead cell. Reaching it would need a read of some location on every path to it, and FR_A contains every location that can be read after p.
+
+### 19.2 Algorithm
+
+One collection is a pure function of the heap, the counts and FR_A:
+
+1. **Count heap references.** Walk the cells in the collection scope in allocation order. For every reference field (trace layout, section 6.1; frame maps for suspended coroutines), subtract one from the target's trial count. Every edge is subtracted, live or dead, so a cell whose trial count stays above zero is referenced from outside the heap: it is a root.
+2. **Mark.** From the roots, mark through live edges only.
+3. **Restore** the trial counts.
+4. **Cut dead edges into dead cells.** For each marked cell, a field that points to an unmarked cell holds a dead edge (a live edge would have marked its target). Store `empty` there and decrement the target's count. This is the run-time form of a `kill`, and nothing observes it.
+5. **Free** the unmarked cells as one batch, with ORC's collect-white rule (section 12.3): mark them as being collected, run their release-children routines with releases inside the batch ignored, then free their memory.
+
+The scope is either the whole heap (a full collection) or ORC's candidate buffer and what it reaches (Q5).
+
+### 19.3 How it fits the rest
+
+| Part | Relation |
+|---|---|
+| Perceus | Counts are unchanged. One new rule makes collection safe at any trigger point: an instruction that may trigger a collection (`alloc`, `allocVar`, `allocReuse`, every `invoke`) invalidates borrows from loads (sections 10.3 and 10.4), because the collector may free a cell whose only remaining edge is dead. A borrowed load used after such an instruction is retained first, and the balance checker enforces it. |
+| Static kills | Kills free earlier and more cheaply, at known points. The collector covers kills with no handle and imprecise points-to. Both use the same FR sets. |
+| ORC (D4) | ORC's trial deletion is this algorithm with the candidate scope and every edge treated as live; Q5 asks whether it gains the live-edge filter. |
+| D71 | Section 19.1 is D71's rule, to the precision of FR. |
+| D73 | An eval site that can still run is an active point, so its contract's locations are in FR_A. Once none can run, they drop out. |
+| JIT code (D45) | Its cells have site `foreign`. Every location of a foreign cell counts as a live edge; a running eval frame's FR is its site's contract. |
+| Census (D4) | The final collection has no active points and FR_A is empty. Everything is dead, and the census must read zero. |
+
+### 19.4 Tables the compiler emits
+
+Without stack maps (D75), the collector needs:
+
+- **A site id for every cell**, so that a field maps to its `HeapLoc` (Q4).
+- **FR sets** as interned bitsets over `HeapLocId`. They live in a `tsnc_liveness` section (a C-identifier name, found as in section 13.5), indexed by trigger-site id, job-entry function, export, and (coroutine, suspend id) (Q7).
+- **The active points below p.** Q3 lists the ways to know them without an unwinder. The recommended way is static: for each trigger site, the union of FR after every call site that the call graph says can be on the stack below it.
+
+No root locations are needed, because roots come from counts (section 19.1).
+
+### 19.5 When it runs, pauses, determinism
+
+- **Triggers** are deterministic. A full collection runs:
+  - when the bytes allocated since the last full collection exceed `max(minimum, factor × live bytes after it)`, checked in the allocation slow path; the minimum and the factor are constants in the runtime, not options;
+  - at an event-loop turn boundary, if anything was allocated since the last one;
+  - when a test calls `liveCellsAfterCollection()`;
+  - at exit (D4).
+
+  ORC's candidate runs keep D4's triggers.
+- **Pauses** are stop-the-world, proportional to the heap walked (Q6).
+- **Determinism.** Triggers depend only on allocation sizes. The walk goes in allocation order (a per-cell sequence, not addresses). FR sets are static data. The collector's only visible effects are clearing WeakRefs and queueing FinalizationRegistry jobs, and both happen in registration order. The same program with the same input frees the same cells at the same points on every run, which keeps differential tests (D17) and the self-hosting fixed point (D13) reproducible.
+
+### 19.6 `liveCells()` (D84)
+
+Two test intrinsics in `tsnc:intrinsics` (Q8):
+
+| Intrinsic | Returns |
+|---|---|
+| `liveCells(): i64` | the number of non-static cells allocated and not yet freed, without collecting; tests that kills and refcounts free data at its last use |
+| `liveCellsAfterCollection(): i64` | runs a full collection at this point, then counts as above; tests that everything D71 calls dead is reclaimable here |
+
+Tests compare these with exact expected counts at chosen points. The harness runs them in every test mode, like the exit census.
+
+---
+
+## 20. SMT integration (D78, D81, D82)
+
+Decided:
+- an SMT solver (z3 or similar, ideally through LLVM's SMT tooling) narrows direct eval, indirect eval and `new Function` (D78), and decides whether eval sites can still run (D81);
+- it always runs under a deterministic resource budget, never a wall-clock timeout (D82);
+- `unknown` means "may be needed": the name stays alive and the eval is JIT-compiled (D82).
+
+Facts checked 2026-12-14:
+- LLVM 23's `llvm/Support/SMTAPI.h` (`SMTSolver`, backed by Z3 when LLVM is built with `LLVM_ENABLE_Z3_SOLVER`) has booleans, bitvectors, floating point and `setUnsignedParam`, but **no string or regular-expression theory**.
+- The latest z3 release is z3-5.5.0 (2026-12-05).
+- z3's `rlimit` parameter is a deterministic resource count.
+
+Queries:
+
+| Use | Query | `unsat` | `sat` or `unknown` |
+|---|---|---|---|
+| determined parse (section 15.6) | does some argument value fail to match the template regex? | compile ahead of time | JIT |
+| contract narrowing (D72) | does some argument value contain identifier token `n`? | `n` left out | `n` in the contract |
+| site reachability (D81) | is the path condition to the eval site satisfiable from this point? | the site cannot run from here | the site may run |
+
+Determinism rules:
+- Queries are built in a canonical order and printed as canonical SMT-LIB2 text.
+- The solver runs single-threaded, with a fixed `random_seed` and the budget as `rlimit`.
+- The solver version is pinned by the nix flake.
+- A cached result must equal what recomputing would give, so the cache cannot change output.
+
+How the solver is reached, the budget, caching and use in the JIT are Q9 to Q12.
+
+---
+
+## 21. Questions for the user
+
+**Q1. Twin resume entries.**
+- A: one function per resume point, duplicating shared code. Cost: code size can grow with the square of a function's size.
+- B: one twin function per JS function, with a resume-id switch and the union of live values as params (unused ones passed as `undefined`). Cost: wide parameter lists on cold calls.
+- Recommendation: B.
+
+**Q2. Deopt inside generator and async bodies.**
+- A: no speculation in coroutine bodies. Cost: generators always run generic code.
+- B: the resume entry is a coroutine that takes over the generator object and frees the old frame without running its cleanups. Cost: a handle-swap protocol.
+- Recommendation: B.
+
+**Q3. Finding the active points below p.**
+- A: collect only when the stack is empty (turn boundaries, exit). Cost: long synchronous runs get only kills and ORC.
+- B: static caller summaries per trigger site. Cost: tables and some imprecision.
+- C: a shadow stack of point ids. Cost: a store on every call.
+- D: an unwinder plus return-address tables. Cost: brings back what D75 removed.
+- Recommendation: B.
+
+**Q4. A cell's site at run time.**
+- A: a site id packed into the rcword (36-bit count, 24-bit site), keeping D50's two words. Cost: a count-overflow path.
+- B: the shape stands in for the site. Cost: imprecise.
+- C: a separate shape per allocation site. Cost: more inline-cache polymorphism.
+- Recommendation: A.
+
+**Q5. ORC and the tracing collector.**
+- A: one algorithm (section 19.2) at two scopes, with the live-edge filter applied in ORC runs too. Cost: ORC runs need FR sets.
+- B: two separate collectors. Cost: two mechanisms.
+- Recommendation: A.
+
+**Q6. Pauses.**
+- A: stop-the-world. Cost: the pause grows with heap size.
+- B: incremental, in allocation-driven steps with a store barrier. Cost: a barrier on every store.
+- Recommendation: A.
+
+**Q7. FR table form.**
+- A: interned bitsets. Cost: size.
+- B: BDDs. Cost: complexity.
+- C: per-function summaries only. Cost: precision.
+- Recommendation: A.
+
+**Q8. `liveCells` semantics.** The two intrinsics of section 19.6, or a single one that always collects first (which cannot test how promptly kills free data). Recommendation: two.
+
+**Q9. Reaching the solver.**
+- A: add string and regex theory to LLVM's SMTAPI in our LLVM fork, exposed through our llvm-bindings fork. Cost: an upstream patch; libLLVM built with Z3.
+- B: z3's C API through our own Node-API addon. Cost: a second native dependency path.
+- C: z3 as a subprocess speaking SMT-LIB2. Cost: process start-up per batch.
+- Recommendation: A.
+
+**Q10. The budget.**
+- A: a fixed `rlimit` per query. Cost: large queries give up early.
+- B: a `tsm` profile setting. Cost: compiler output depends on it.
+- C: a fixed constant times the query size. Cost: none beyond A.
+- Recommendation: C.
+
+**Q11. Caching results.**
+- A: in memory, per compilation.
+- B: also persisted under `target/<profile>/`, keyed by a hash of the query text, the z3 version and the budget. Cost: cache files.
+- Recommendation: B.
+
+**Q12. SMT in the run-time JIT.**
+- A: libtsm carries z3. Cost: size and JIT latency.
+- B: no; evals inside JIT-compiled code count as unbounded (D82). Cost: less narrowing inside eval code.
+- Recommendation: B.
