@@ -181,3 +181,13 @@ Recommendation: **B** (A for C, a throwing wrapper for C++).
 - **B. Lazy start on the first call, and each exported call runs the loop until idle before returning.** Cost: async work started by one call silently blocks the caller.
 
 Recommendation: **A**.
+
+### N14. Eval tests that catch the error (D16)
+
+Tests such as `assert.throws(SyntaxError, () => eval("..."))` catch `EvalUnsupportedError`, then fail with a Test262Error, so they count as fail, not xfail. In a sample of 33 eval-related runs: 16 pass, 11 xfail, 6 fail this way.
+
+- **A. The runtime records any eval or `Function` attempt and prints an `EvalUnsupportedError:` line at exit; a test that did not pass and attempted eval is xfail.** A test that passes despite the attempt stays a pass.
+- **B. Leave them as failures.** Cost: about a third of eval tests show as real failures that no compiler change can fix.
+- **C. Make `EvalUnsupportedError` uncatchable (it ends the program).** Cost: it is then not a JS exception, against "throw a custom exception".
+
+Recommendation: **A**.
