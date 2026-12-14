@@ -1,4 +1,27 @@
 {
+  "sources": {
+    "files": [
+      "harness/test262/frontmatter.ts",
+      "harness/test262/negative-gap.ts",
+      "packages/tsnc/src/diagnostic.ts",
+      "packages/tsnc/src/early-errors/expressions.ts",
+      "packages/tsnc/src/early-errors/functions.ts",
+      "packages/tsnc/src/early-errors/index.ts",
+      "packages/tsnc/src/early-errors/lexical.ts",
+      "packages/tsnc/src/early-errors/modules.ts",
+      "packages/tsnc/src/early-errors/semantics.ts",
+      "packages/tsnc/src/early-errors/statements.ts",
+      "packages/tsnc/src/early-errors/types.ts",
+      "packages/tsnc/src/frontend.ts",
+      "packages/tsnc/src/negative-codes.ts"
+    ],
+    "typescript": "6.0.3",
+    "sha256": "e278b941482c5ed0d89197f261f7e05cf3d4f59167fafeabacb066a4138fb29f"
+  },
+  "pending": {
+    "EE3": "proposal syntax (import.source, import.defer, import phase modifiers) is rejected as not part of ECMA-262; its false positives cite ES:sec-meta-properties or ES:sec-imports",
+    "EE4": "early errors in modules reached only through import() are fatal at compile time; the dynamic-import eval-script-code-target false positives cite ES:sec-module-semantics-static-semantics-early-errors"
+  },
   "tests": 4842,
   "variants": 8989,
   "rejected": 8964,
@@ -925,14 +948,14 @@
       "test": "test/language/expressions/arrow-function/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/arrow-function/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -1121,30 +1144,28 @@
       "test": "test/language/expressions/arrow-function/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/arrow-function/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/arrow-function/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/arrow-function/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -1165,14 +1186,14 @@
       "test": "test/language/expressions/arrow-function/syntax/early-errors/use-strict-with-non-simple-param.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/arrow-function/syntax/early-errors/use-strict-with-non-simple-param.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -1256,14 +1277,14 @@
       "test": "test/language/expressions/async-arrow-function/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-arrow-function/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -1312,44 +1333,42 @@
       "test": "test/language/expressions/async-arrow-function/early-errors-arrow-NSPL-with-USD.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-arrow-function/early-errors-arrow-NSPL-with-USD.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-arrow-function/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-arrow-function/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-arrow-function/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-arrow-function/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -1398,28 +1417,28 @@
       "test": "test/language/expressions/async-function/early-errors-expression-NSPL-with-USD.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-function/early-errors-expression-NSPL-with-USD.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-function/named-array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-function/named-array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -1440,30 +1459,28 @@
       "test": "test/language/expressions/async-function/named-object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-function/named-object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-function/named-rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-function/named-rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -1484,14 +1501,14 @@
       "test": "test/language/expressions/async-function/nameless-array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-function/nameless-array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -1512,30 +1529,28 @@
       "test": "test/language/expressions/async-function/nameless-object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-function/nameless-object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-function/nameless-rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-function/nameless-rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -1556,14 +1571,14 @@
       "test": "test/language/expressions/async-generator/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-generator/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -1948,28 +1963,28 @@
       "test": "test/language/expressions/async-generator/early-errors-expression-NSPL-with-USD.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-generator/early-errors-expression-NSPL-with-USD.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-generator/named-array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-generator/named-array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -1990,30 +2005,28 @@
       "test": "test/language/expressions/async-generator/named-object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-generator/named-object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-generator/named-rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-generator/named-rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -2034,30 +2047,28 @@
       "test": "test/language/expressions/async-generator/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-generator/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-generator/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/async-generator/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -2078,14 +2089,14 @@
       "test": "test/language/expressions/class/async-gen-method-static/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-gen-method-static/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -2106,30 +2117,28 @@
       "test": "test/language/expressions/class/async-gen-method-static/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-gen-method-static/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-gen-method-static/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-gen-method-static/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -2150,14 +2159,14 @@
       "test": "test/language/expressions/class/async-gen-method/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-gen-method/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -2178,30 +2187,28 @@
       "test": "test/language/expressions/class/async-gen-method/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-gen-method/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-gen-method/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-gen-method/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -2222,14 +2229,14 @@
       "test": "test/language/expressions/class/async-method-static/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-method-static/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -2250,30 +2257,28 @@
       "test": "test/language/expressions/class/async-method-static/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-method-static/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-method-static/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-method-static/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -2294,14 +2299,14 @@
       "test": "test/language/expressions/class/async-method/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-method/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -2322,30 +2327,28 @@
       "test": "test/language/expressions/class/async-method/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-method/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-method/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/async-method/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -5740,14 +5743,14 @@
       "test": "test/language/expressions/class/gen-method-static/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/gen-method-static/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -5768,30 +5771,28 @@
       "test": "test/language/expressions/class/gen-method-static/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/gen-method-static/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/gen-method-static/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/gen-method-static/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -5812,14 +5813,14 @@
       "test": "test/language/expressions/class/gen-method/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/gen-method/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -5840,30 +5841,28 @@
       "test": "test/language/expressions/class/gen-method/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/gen-method/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/gen-method/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/gen-method/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -5884,14 +5883,14 @@
       "test": "test/language/expressions/class/method-static/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/method-static/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -5912,30 +5911,28 @@
       "test": "test/language/expressions/class/method-static/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/method-static/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/method-static/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/method-static/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -5956,14 +5953,14 @@
       "test": "test/language/expressions/class/method/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/method/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -5984,30 +5981,28 @@
       "test": "test/language/expressions/class/method/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/method/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/method/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/class/method/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -7127,14 +7122,14 @@
       "test": "test/language/expressions/function/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/function/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -7351,30 +7346,28 @@
       "test": "test/language/expressions/function/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/function/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/function/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/function/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -7395,28 +7388,28 @@
       "test": "test/language/expressions/function/use-strict-with-non-simple-param.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/function/use-strict-with-non-simple-param.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/generators/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/generators/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -7605,30 +7598,28 @@
       "test": "test/language/expressions/generators/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/generators/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/generators/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/generators/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -7649,14 +7640,14 @@
       "test": "test/language/expressions/generators/use-strict-with-non-simple-param.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/generators/use-strict-with-non-simple-param.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -8167,14 +8158,14 @@
       "test": "test/language/expressions/object/method-definition/async-gen-meth-array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/async-gen-meth-array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -8195,30 +8186,28 @@
       "test": "test/language/expressions/object/method-definition/async-gen-meth-object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/async-gen-meth-object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/async-gen-meth-rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/async-gen-meth-rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -8239,14 +8228,14 @@
       "test": "test/language/expressions/object/method-definition/async-meth-array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/async-meth-array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -8267,30 +8256,28 @@
       "test": "test/language/expressions/object/method-definition/async-meth-object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/async-meth-object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/async-meth-rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/async-meth-rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -8311,28 +8298,28 @@
       "test": "test/language/expressions/object/method-definition/early-errors-object-method-NSPL-with-USD.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/early-errors-object-method-NSPL-with-USD.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/gen-meth-array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/gen-meth-array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -8353,30 +8340,28 @@
       "test": "test/language/expressions/object/method-definition/gen-meth-object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/gen-meth-object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/gen-meth-rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/gen-meth-rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -8397,28 +8382,28 @@
       "test": "test/language/expressions/object/method-definition/generator-use-strict-with-non-simple-param.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/generator-use-strict-with-non-simple-param.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/meth-array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/meth-array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -8439,30 +8424,28 @@
       "test": "test/language/expressions/object/method-definition/meth-object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/meth-object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/meth-rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/meth-rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -8483,28 +8466,28 @@
       "test": "test/language/expressions/object/method-definition/setter-use-strict-with-non-simple-param.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/setter-use-strict-with-non-simple-param.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/use-strict-with-non-simple-param.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/expressions/object/method-definition/use-strict-with-non-simple-param.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -10457,14 +10440,14 @@
       "test": "test/language/statements/async-function/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/async-function/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -10513,44 +10496,42 @@
       "test": "test/language/statements/async-function/early-errors-declaration-NSPL-with-USD.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/async-function/early-errors-declaration-NSPL-with-USD.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/async-function/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/async-function/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/async-function/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/async-function/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -10571,14 +10552,14 @@
       "test": "test/language/statements/async-generator/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/async-generator/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -10767,30 +10748,28 @@
       "test": "test/language/statements/async-generator/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/async-generator/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/async-generator/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/async-generator/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -10979,14 +10958,14 @@
       "test": "test/language/statements/class/async-gen-method-static/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-gen-method-static/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -11007,30 +10986,28 @@
       "test": "test/language/statements/class/async-gen-method-static/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-gen-method-static/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-gen-method-static/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-gen-method-static/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -11051,14 +11028,14 @@
       "test": "test/language/statements/class/async-gen-method/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-gen-method/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -11079,30 +11056,28 @@
       "test": "test/language/statements/class/async-gen-method/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-gen-method/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-gen-method/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-gen-method/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -11123,14 +11098,14 @@
       "test": "test/language/statements/class/async-method-static/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-method-static/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -11151,30 +11126,28 @@
       "test": "test/language/statements/class/async-method-static/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-method-static/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-method-static/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-method-static/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -11195,14 +11168,14 @@
       "test": "test/language/statements/class/async-method/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-method/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -11223,30 +11196,28 @@
       "test": "test/language/statements/class/async-method/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-method/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-method/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/async-method/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -11267,14 +11238,14 @@
       "test": "test/language/statements/class/definition/early-errors-class-method-NSPL-with-USD.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/definition/early-errors-class-method-NSPL-with-USD.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -14655,14 +14626,14 @@
       "test": "test/language/statements/class/gen-method-static/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/gen-method-static/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -14683,30 +14654,28 @@
       "test": "test/language/statements/class/gen-method-static/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/gen-method-static/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/gen-method-static/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/gen-method-static/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -14727,14 +14696,14 @@
       "test": "test/language/statements/class/gen-method/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/gen-method/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -14755,30 +14724,28 @@
       "test": "test/language/statements/class/gen-method/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/gen-method/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/gen-method/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/gen-method/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -14799,14 +14766,14 @@
       "test": "test/language/statements/class/method-static/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/method-static/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -14827,30 +14794,28 @@
       "test": "test/language/statements/class/method-static/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/method-static/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/method-static/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/method-static/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -14871,14 +14836,14 @@
       "test": "test/language/statements/class/method/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/method/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -14899,30 +14864,28 @@
       "test": "test/language/statements/class/method/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/method/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/method/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/class/method/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -17099,14 +17062,14 @@
       "test": "test/language/statements/function/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/function/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -17323,30 +17286,28 @@
       "test": "test/language/statements/function/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/function/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/function/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/function/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -17367,28 +17328,28 @@
       "test": "test/language/statements/function/use-strict-with-non-simple-param.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/function/use-strict-with-non-simple-param.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/generators/array-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/generators/array-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -17577,30 +17538,28 @@
       "test": "test/language/statements/generators/object-destructuring-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/generators/object-destructuring-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/generators/rest-param-strict-body.js",
       "variant": "sloppy",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/generators/rest-param-strict-body.js",
       "variant": "strict",
       "codes": [
-        "TS1346",
-        "TS1347"
+        "TS1346"
       ]
     },
     {
@@ -17621,14 +17580,14 @@
       "test": "test/language/statements/generators/use-strict-with-non-simple-param.js",
       "variant": "sloppy",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
       "test": "test/language/statements/generators/use-strict-with-non-simple-param.js",
       "variant": "strict",
       "codes": [
-        "TS1347"
+        "TS1346"
       ]
     },
     {
