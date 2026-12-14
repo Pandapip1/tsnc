@@ -225,6 +225,10 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
         report("H13", "machineIntoJs", where, [u.v]);
         continue;
       }
+      if (t.k === "cell" && u.req.k !== "is") {
+        report("H13", "cellIntoJs", where, [u.v]);
+        continue;
+      }
       const tNoEmpty: HType = t.k === "js" ? { ...t, prims: (t.prims & ~PRIM_EMPTY) as PrimSet } : t;
       if (!satisfies(tNoEmpty, u.req)) report("H4", "operandType", where, [u.v]);
       if (!(u.req.k === "js" && u.req.emptyOk) && !fromForInNext(u.v) && hasEmpty(t))
@@ -485,7 +489,10 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
 
   if (!(module.files[func.span.file]?.importsIntrinsics ?? false)) {
     const machineUseOk = new Map<ValueId, boolean>();
-    for (const [v, t] of types) if (t.k === "machine") machineUseOk.set(v, t.m === "i32");
+    for (const [v, t] of types) {
+      if (t.k === "machine") machineUseOk.set(v, t.m === "i32");
+      if (t.k === "cell") machineUseOk.set(v, false);
+    }
     blocks.forEach((blk) => {
       blk.insts.forEach((inst) => operandUses(inst.op, intrinsics).forEach((u) => machineUseOk.has(u.v) && machineUseOk.set(u.v, false)));
       const t = blk.term;

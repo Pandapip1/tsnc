@@ -20,7 +20,7 @@ export type HirWhy = {
   readonly H9: "tailCallKind" | "tailCallHandler";
   readonly H11: "badState" | "badResume" | "slotCount" | "slotUnavailable" | "badVirtual" | "afterLink" | "notCurrent" | "entryPoint" | "joinDisagree" | "badOrigin";
   readonly H12: "outerCycle" | "outerFunc" | "callResultCount" | "outerResume";
-  readonly H13: "machineIntoJs" | "notIntrinsicModule";
+  readonly H13: "machineIntoJs" | "cellIntoJs" | "notIntrinsicModule";
   readonly H14: "ssaBoxed" | "contractHome";
   readonly H15: "badFunc" | "captureCount";
   readonly H16: "unreachable" | "badBlock";

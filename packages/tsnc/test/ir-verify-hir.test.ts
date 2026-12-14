@@ -369,6 +369,26 @@ b2: handler=none
     const text = body(`b0: handler=none\n  %4 = machineInt m=i64 v=3${sp}\n  %5 = toBoolean a=%4${sp}\n  return v=%1`);
     expectRule(diagnose(text), "H13", "notIntrinsicModule");
   });
+  test("H13 cell values stay in intrinsic code (D157)", () => {
+    const def = (id: number, params: IntrinsicDef["params"], result: IntrinsicDef["result"]): IntrinsicDef => ({
+      id: id as IntrinsicDef["id"],
+      name: `i${id}`,
+      params,
+      result,
+      effects: { throws: false, allocates: false, reads: false, writes: false },
+      lower: { k: "llvm", name: "x" },
+    });
+    const intrinsics = [def(0, [], { k: "ref", kinds: ["box"] }), def(1, [{ k: "ref", kinds: ["box", "env"] }], null)];
+    const ok = body(`b0: handler=none\n  %4 = intrinsic id=intr0 args=[]${sp}\n  intrinsic id=intr1 args=[%4]${sp}\n  return v=%1`);
+    assert.deepStrictEqual(diagnose(ok, { intrinsics, importsIntrinsics: true }), []);
+    expectRule(diagnose(ok, { intrinsics }), "H13", "notIntrinsicModule");
+    const intoJs = body(`b0: handler=none\n  %4 = intrinsic id=intr0 args=[]${sp}\n  %5 = toBoolean a=%4${sp}\n  return v=%1`);
+    expectRule(diagnose(intoJs, { intrinsics, importsIntrinsics: true }), "H13", "cellIntoJs");
+    const valueForCell = body(`b0: handler=none\n  intrinsic id=intr1 args=[%1]${sp}\n  return v=%1`);
+    expectRule(diagnose(valueForCell, { intrinsics, importsIntrinsics: true }), "H4", "operandType");
+    const narrower = [def(0, [], { k: "ref", kinds: ["box", "env", "dynEnv"] }), def(1, [{ k: "ref", kinds: ["box", "env"] }], null)];
+    expectRule(diagnose(ok, { intrinsics: narrower, importsIntrinsics: true }), "H4", "operandType");
+  });
   test("H14 boxed binding whose home is ssa", () => {
     const text = body(`b0: handler=none\n  %4 = boxNew init=%1 binding=bind0${sp}\n  return v=%1`);
     expectRule(diagnose(text, { bindings: '(id=bind0 name=s"x" kind=let home=ssa)' }), "H14", "ssaBoxed");

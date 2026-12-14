@@ -170,6 +170,7 @@ export const hTypeSch = S.sum(
   c("dynEnv"),
   c("iterRecord", f("async", bool)),
   c("forInIter"),
+  c("cell", f("kinds", S.list(cellKind))),
 );
 
 const key = S.sum("k", c("name", f("s", str)), c("index", f("i", int)), c("symbol", f("wk", wellKnown)), c("value", f("v", V)));

@@ -180,6 +180,7 @@ const hTypes: readonly HType[] = [
   { k: "dynEnv" },
   { k: "iterRecord", async: false },
   { k: "forInIter" },
+  { k: "cell", kinds: ["box", "env"] },
 ];
 
 const doubles = [0, -0, 1, -1.5, Number.NaN, Infinity, -Infinity, 5e-324, 2 ** 53 + 2, 1e21, 0.1, -2147483648];

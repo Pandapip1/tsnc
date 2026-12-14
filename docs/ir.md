@@ -243,7 +243,8 @@ type HType =
   | { k: "env"; layout: EnvLayoutId }                   // a static environment record
   | { k: "dynEnv" }                                     // a dynamic scope: with object or eval var extension
   | { k: "iterRecord"; async: boolean }                 // Iterator Record { [[Iterator]], [[NextMethod]], [[Done]] }
-  | { k: "forInIter" };                                 // for-in enumerator state
+  | { k: "forInIter" }                                  // for-in enumerator state
+  | { k: "cell"; kinds: CellKind[] };                   // D157: intrinsic code only; a cell pointer of one of these kinds, lowered to LIR `ref`
 ```
 
 Invariants of the type itself: `prims` and `obj` cannot both be empty (that would be the bottom type, which no value has; unreachable code is a terminator, not a type). `{ k: "js", prims: all but empty, obj: anyObject }` is `value`, the top JS type; adding `empty` gives `valueOrEmpty`, the type of box and env contents that may be uninitialised. A function's parameters, `this` and results are `value` in HIR₀.
@@ -583,7 +584,7 @@ The verifier is a pure function `verifyHir(module, func) → Diagnostic[]`. Each
 | H10 | Guards, `deopt`, `i32` with a state and `materialize` appear only in HIRₛ; `resumePoints` is non-empty only in HIR₀. |
 | H11 | Every frame state satisfies section 4.6: its slot count equals the resume point's `live` count; every slot's value is available at every use of the state; no W or J instruction lies between the state's resume point image and the guard (checked by the "current resume point" dataflow). |
 | H12 | `outer` chains are acyclic and end in a state of the function being verified; a `callResult` slot appears exactly once in every outer frame and never in the innermost frame, and the outer frame's resume point is the one right after the inlined call. |
-| H13 | Values of type `machine` appear only in functions compiled from modules that import `tsnc:intrinsics`, and never flow into JS ops; the one exception is a `finally` completion tag (section 7.4), which is an `i32` constant or phi used only by `switch` terminators and phis. |
+| H13 | Values of type `cell` appear only in functions compiled from modules that import `tsnc:intrinsics`, and only as operands of intrinsics whose parameter is `ref` (D157). Values of type `machine` appear only in functions compiled from modules that import `tsnc:intrinsics`, and never flow into JS ops; the one exception is a `finally` completion tag (section 7.4), which is an `i32` constant or phi used only by `switch` terminators and phis. |
 | H14 | Every binding with home `ssa` has no `boxNew`/`envStore` for it, and no binding named by a contract has home `ssa` or `captured`. |
 | H15 | The function is closed: every `closure` names an existing function whose capture count equals `captures.length`. |
 | H16 | No block is unreachable from the entry (unreachable blocks are deleted by the pass that made them, not by a later cleanup). |

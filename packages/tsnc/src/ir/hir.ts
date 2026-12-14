@@ -20,6 +20,7 @@ import type {
 import type {
   Assumption,
   BindingKind,
+  CellKind,
   EnvLayout,
   EvalContract,
   HeapLoc,
@@ -56,7 +57,8 @@ export type HType =
   | { readonly k: "env"; readonly layout: EnvLayoutId }
   | { readonly k: "dynEnv" }
   | { readonly k: "iterRecord"; readonly async: boolean }
-  | { readonly k: "forInIter" };
+  | { readonly k: "forInIter" }
+  | { readonly k: "cell"; readonly kinds: readonly CellKind[] };
 
 export type Key =
   | { readonly k: "name"; readonly s: StringId }
