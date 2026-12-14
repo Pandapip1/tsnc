@@ -267,7 +267,7 @@ User's own answers:
 - **D143 (R6).** Promise.race, timeouts and cancellation are allowed when the code handles both outcomes: an exception to D133. What "handles both outcomes" means is defined precisely in the docs; any real choice in that definition goes to the user.
 - **D144 (EL1).** One scheduler with arrival-order delivery, like Node. Loop-and-wait is compiled only where the deferred continuations do no I/O. docs/ir.md 19.5's determinism promise is updated honestly for async programs (collection timing varies with arrival order).
 - **D145 (EE3).** test262 tests for proposals not in ECMA-262 count as correct rejections; every test counts.
-- **D146 (ST3).** Answered by the user; the answer text has not reached the lead yet. Recorded when it arrives.
+- **D146 (ST3).** The root walk reaches static cells holding heap references through a remembered set kept by the store barrier (option B).
 - **D147 (EE6).** Strictness by file kind: `.ts`, `.mts`, `.cts` are strict; `.js`, `.cjs`, `.mjs` follow the spec rules (Module goal, directives, class bodies). No tsconfig option is read.
 - **D148 (EE7).** Follow the spec text: `await` in a field initializer is accepted where the spec allows it. The test262 staging test stays a recorded divergence. A report to TC39 goes on the backlog; sending it needs approval.
 - **D149 (EE8).** Identifier and RegExp Unicode data come from the system ICU, as Intl does (D21, through pkg-config), not from pinned UCD files. Results depend on the host's ICU version; that dependence is recorded.
