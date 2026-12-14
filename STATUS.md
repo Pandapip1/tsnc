@@ -14,7 +14,7 @@ Not running yet: no compiled output.
 
 ## Waiting on the user
 
-- 18 questions on branch `codegen-plan` docs/questions-pending.md: codegen slice CS1 to CS12, IR doc gaps IG1 to IG5, early-error overlap EE1.
+- 20 questions on branch `codegen-plan` docs/questions-pending.md: codegen slice CS1 to CS12, IR doc gaps IG1 to IG5, early-error overlap EE1, static cells IG6, L15 producers IG7 (77ec22c).
 
 ## Landed on main (all reviewed)
 
@@ -27,7 +27,7 @@ Not running yet: no compiled output.
 ## Running
 
 - IR code (branch `ir`): rebase onto main, apply sections 21 to 23, review, merge.
-- LLVM fork coroutine frame maps (D29, D62): not running; the resumed agent id had no LLVM context. Needs its owner.
+- LLVM fork coroutine frame maps (D29, D62): clang-format done, rebuild and suites on edamame.
 - Early-error pass (D100, branch `early-errors`): restoring Node, then continuing.
-- llvm-bindings fork: tests per branch and the Linux proof; experimental Node-API build per D108.
+- llvm-bindings fork `ours` c29bf17 (D108 experimental build): every branch green alone, Linux x86_64 proof 24/24 (llvm-proof f218289); macOS proof next; 18 MiB residual RSS in the dispose loop under investigation.
 - tsm-n20 (D69, D70): waits on the llvm-bindings `Triple` wrapper.

@@ -15,7 +15,9 @@ End to end: TS source -> HIR -> LIR -> LLVM IR -> object -> linked executable th
 Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U1a to U8; docs/questions-pending.md CS1 to CS12, IG1 to IG5, EE1), waiting on the user.
 
 - D110: specify the combined colour state of cycle collection during a full trace in docs/ir.md (every combination of the two scopes' states). Not needed by the slice (trace runs to completion there) but needed before the incremental tracer (D90).
-- LLVM frame-map finish (clang-format, suites, signed commit, `coro-frame-maps-main`, `ours`): the agent id given for it had no LLVM context; needs its real owner.
+- LLVM frame-map finish: owned by the LLVM agent; clang-format done, rebuild and suites running on edamame.
+- llvm-bindings dispose loop: 18 MiB RSS growth left after basic finalizers (was 162 MiB); find what holds it.
+- Planner questions now 20: IG6 static-cell table, IG7 L15 vs select/intrinsic (codegen-plan 77ec22c).
 
 ## Running
 
