@@ -217,3 +217,17 @@ Our musl fork (Pandapip1/musl `ours`, 85c1e34) now binds imports by version. Whe
 - **B. Check each library's verneed at load time** for clearer errors; more code.
 
 Recommendation: **A**, offering B upstream if asked.
+
+### N26. Coroutine frame maps: COFF section name, suspend ids, spec details (D29, D62)
+
+The LLVM fork patch (Pandapip1/llvm-project `coro-frame-maps` 6ac8392, written but not yet built) raises:
+
+- **COFF name:** link.exe truncates PE section names to 8 characters, so `.llvm_coroframemaps` loses its name in a linked image. **A.** keep it; **B.** an 8-character name such as `.crfmap`; **C.** grouped `.crfmap$a`/`$z` sections. Recommendation: **B**.
+- **Suspend ids:** suspends without the `coro-suspend-id` bundle get id `UINT32_MAX` (so -1 is reserved). **A.** keep the bundle optional; **B.** require it on every suspend of a coroutine marked `coro-frame-map`. Recommendation: **A**.
+- **Spec details chosen in the patch:** addresses zero-extended to 64 bits on 32-bit targets; the ELF section is writable so PIE needs no text relocations; the Mach-O section is no-dead-strip. Accept, or change.
+- **Interior pointers** in tracked address spaces are recorded as plain slots. **A.** forbid interior pointers in tracked address spaces (the IR never creates them across suspends); **B.** record a base plus offset. Recommendation: **A**, checked by the LIR verifier.
+- **`--gc-sections`:** one frame-map section per object keeps every resume function alive. **A.** accept; **B.** one section per function with `SHF_LINK_ORDER` (ELF) so unused maps are dropped. Recommendation: **B**.
+
+### N27. AI disclosure in upstream patches
+
+LLVM's AI tool policy asks contributors to disclose AI assistance (an `Assisted-by:` trailer). Upstream-ready branches so far carry no AI or project references. Before anything is sent upstream (LLVM, musl, binutils, llvm-bindings, npm, libc-test): **A.** follow each project's own policy (disclose where asked, for example LLVM); **B.** always disclose with `Assisted-by:`; **C.** never. Recommendation: **A**, and B where a project has no policy, since your rules require saying a message was written by an AI agent.

@@ -21,7 +21,7 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 - Upstream the libc-test symbol-versioning test (needs approval to send).
 - Upstream the musl symbol-versioning patch (needs approval to send).
 - ELF symbol versioning per package version in tsnc's linking; link-time error for two versions in a static link (D68).
-- LLVM fork: CoroSplit frame maps (D29) with C-identifier section names on ELF (D62); starts after the IR revision.
+- LLVM fork Pandapip1/llvm-project `coro-frame-maps` 6ac8392 [UNTESTED], made through the GitHub API (unsigned): build on edamame (X86+AArch64, shared libLLVM, MemoryMax=6G), baseline and patched `check-llvm-transforms` + Bitcode/Verifier/X86/AArch64 CodeGen, fill Coroutines IR CHECK lines, replace with a signed commit, rebase `coro-frame-maps-main`, merge `ours`; nix overlay proposal to consume it (after a build). Questions N26.
 - Prove `ptr addrspace(1)` -O2 quality and 64-bit address space on 32-bit targets (D63).
 
 - Harness: eval tests count normally, no xfail, real eval in the stand-in (D45); tsnc diagnostics decoder (D33) once tsnc's JSON format exists.
