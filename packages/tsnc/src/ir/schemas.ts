@@ -275,6 +275,7 @@ const hOpCommonCases = [
   c("iterCloseOnThrow", f("rec", V)),
   c("forInStart", f("obj", V)),
   c("forInNext", f("it", V)),
+  c("isEmpty", f("v", V)),
   c("dynamicImport", f("spec", V), f("options", S.opt(V))),
   c("f64", f("o", S.enum("add", "sub", "mul", "div", "mod", "pow")), f("a", V), f("b", V)),
   c("cmpNum", f("o", S.enum("eq", "ne", "lt", "le", "gt", "ge")), f("a", V), f("b", V)),

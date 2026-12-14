@@ -222,6 +222,7 @@ export type HOpCommon =
   | { readonly op: "iterCloseOnThrow"; readonly rec: ValueId }
   | { readonly op: "forInStart"; readonly obj: ValueId }
   | { readonly op: "forInNext"; readonly it: ValueId }
+  | { readonly op: "isEmpty"; readonly v: ValueId }
   | { readonly op: "dynamicImport"; readonly spec: ValueId; readonly options: ValueId | null }
   | { readonly op: "f64"; readonly o: F64Op; readonly a: ValueId; readonly b: ValueId }
   | { readonly op: "cmpNum"; readonly o: CmpOp; readonly a: ValueId; readonly b: ValueId }

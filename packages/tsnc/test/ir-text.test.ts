@@ -128,6 +128,7 @@ const hOps: HOpSamples = {
   iterCloseOnThrow: { op: "iterCloseOnThrow", rec: v(0) },
   forInStart: { op: "forInStart", obj: v(0) },
   forInNext: { op: "forInNext", it: v(0) },
+  isEmpty: { op: "isEmpty", v: v(0) },
   dynamicImport: { op: "dynamicImport", spec: v(0), options: v(1) },
   guardKind: { op: "guardKind", v: v(0), prims: primSet(["int32", "empty"]), obj: { k: "typedArray", elem: "u8c" }, state: fs0 },
   guardShape: { op: "guardShape", v: v(0), shapes: [shapeId(0), shapeId(1)], state: fs0 },

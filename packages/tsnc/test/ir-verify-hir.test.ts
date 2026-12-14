@@ -126,7 +126,7 @@ b3: handler=none
   jump edge=b1
 b1: handler=none
   %7 = forInNext it=%4${sp}
-  %8 = binary o="===" a=%7 b=%5${sp}
+  %8 = isEmpty v=%7${sp}
   branch cond=%8 then=b2 else=b3
 b2: handler=none
   %9 = boxLoad box=%6${sp}
@@ -486,6 +486,22 @@ b2: handler=none
     );
     assert.deepStrictEqual(diagnose(text, { bindings: '(id=bind0 name=s"x" kind=var home=global)' }), []);
     expectRule(diagnose(text, { bindings: '(id=bind0 name=s"x" kind=var home=ssa)' }), "H14", "contractHome");
+  });
+  test("H4 isEmpty takes a JS value, not a box", () => {
+    const text = body(`b0: handler=none
+  %4 = empty${sp}
+  %5 = boxNew init=%4 binding=bind0${sp}
+  %6 = isEmpty v=%5${sp}
+  return v=%1`);
+    expectRule(diagnose(text), "H4", "operandType");
+  });
+  test("H17 isEmpty may take the empty constant; a JS op may not", () => {
+    const ok = body(`b0: handler=none
+  %4 = empty${sp}
+  %5 = isEmpty v=%4${sp}
+  return v=%1`);
+    assert.deepStrictEqual(diagnose(ok), []);
+    expectRule(diagnose(ok.replace("%5 = isEmpty v=%4", "%5 = toBoolean a=%4")), "H17", "emptyOperand");
   });
   test("H17 forInNext value used by any consumer is allowed, other empty values are not", () => {
     const text = body(`b0: handler=none

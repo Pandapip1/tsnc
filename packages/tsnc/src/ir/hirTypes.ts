@@ -112,6 +112,7 @@ export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, i
     case "toObject":
       return T_OBJECT;
     case "toBoolean":
+    case "isEmpty":
     case "deleteProp":
     case "hasProp":
     case "privateHas":
@@ -368,6 +369,8 @@ export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[]): reado
       return [{ v: op.rec, req: { k: "iterRecord" } }];
     case "forInNext":
       return [{ v: op.it, req: { k: "forInIter" } }];
+    case "isEmpty":
+      return [{ v: op.v, req: JE }];
     case "dynamicImport":
       return [{ v: op.spec, req: J }, ...(op.options === null ? [] : [{ v: op.options, req: J }])];
     case "guardKind":
@@ -505,6 +508,7 @@ export const effectsOf = (op: HOp, intrinsics: readonly IntrinsicDef[]): Effects
     case "caught":
     case "resumed":
     case "machineInt":
+    case "isEmpty":
       return PURE;
     case "unary":
       return op.o === "not" || op.o === "typeof" ? PURE : FULL;
