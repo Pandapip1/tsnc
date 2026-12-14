@@ -5,12 +5,17 @@
   "description": "LLVM-based ahead-of-time compiler for TypeScript and JavaScript",
   "type": "module",
   "exports": {
-    "./frontend": "./dist/src/frontend.js"
+    "./package.json": "./package.json",
+    "./frontend": "./dist/src/frontend.js",
+    "./result": "./dist/src/result.js"
   },
   "dependencies": {
     "typescript": "6.0.3"
   },
   "files": [
     "dist/src"
-  ]
+  ],
+  "bin": {
+    "tsnc": "dist/src/main.js"
+  }
 }

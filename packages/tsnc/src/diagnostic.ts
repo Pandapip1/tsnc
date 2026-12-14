@@ -1,0 +1,213 @@
+import ts from "typescript";
+import type { DiagnosticPhase, PhasedDiagnostic } from "./frontend.js";
+
+export type Level = "error" | "warning" | "note" | "help";
+
+export type LspPosition = { readonly line: number; readonly character: number };
+export type LspRange = { readonly start: LspPosition; readonly end: LspPosition };
+
+export type SpanLine = {
+  readonly text: string;
+  readonly highlight_start: number;
+  readonly highlight_end: number;
+};
+
+export type Span = {
+  readonly file_name: string;
+  readonly byte_start: number;
+  readonly byte_end: number;
+  readonly line_start: number;
+  readonly line_end: number;
+  readonly column_start: number;
+  readonly column_end: number;
+  readonly is_primary: boolean;
+  readonly text: readonly SpanLine[];
+  readonly label: null;
+  readonly suggested_replacement: null;
+  readonly suggestion_applicability: null;
+  readonly expansion: null;
+  readonly range: LspRange;
+};
+
+export type DiagnosticCode = { readonly code: string; readonly explanation: null };
+
+export type Negative =
+  | { readonly phase: "parse"; readonly type: "SyntaxError" }
+  | { readonly phase: "resolution"; readonly type: "SyntaxError" };
+
+export type Child = {
+  readonly message: string;
+  readonly code: DiagnosticCode | null;
+  readonly level: Level;
+  readonly spans: readonly Span[];
+  readonly children: readonly [];
+  readonly rendered: null;
+};
+
+export type Diagnostic = {
+  readonly $message_type: "diagnostic";
+  readonly message: string;
+  readonly code: DiagnosticCode | null;
+  readonly level: Level;
+  readonly spans: readonly Span[];
+  readonly children: readonly Child[];
+  readonly rendered: string;
+  readonly negative: Negative | null;
+};
+
+const levelOf = (category: ts.DiagnosticCategory): Level => {
+  switch (category) {
+    case ts.DiagnosticCategory.Error:
+      return "error";
+    case ts.DiagnosticCategory.Warning:
+      return "warning";
+    case ts.DiagnosticCategory.Suggestion:
+      return "help";
+    case ts.DiagnosticCategory.Message:
+      return "note";
+  }
+};
+
+const encoder = new TextEncoder();
+
+const byteLength = (text: string): number => encoder.encode(text).length;
+
+const scalarLength = (text: string): number => Array.from(text).length;
+
+const spanOf = (file: ts.SourceFile, start: number, length: number, isPrimary: boolean): Span => {
+  const end = start + length;
+  const from = file.getLineAndCharacterOfPosition(start);
+  const to = file.getLineAndCharacterOfPosition(end);
+  const lineStarts = file.getLineStarts();
+  const lineText = (line: number): string =>
+    file.text.slice(lineStarts[line] ?? 0, lineStarts[line + 1] ?? file.text.length).replace(/\r?\n$/, "");
+  const startLine = lineText(from.line);
+  const columnStart = scalarLength(startLine.slice(0, from.character)) + 1;
+  const columnEnd =
+    from.line === to.line
+      ? scalarLength(startLine.slice(0, to.character)) + 1
+      : scalarLength(startLine) + 1;
+  return {
+    file_name: file.fileName,
+    byte_start: byteLength(file.text.slice(0, start)),
+    byte_end: byteLength(file.text.slice(0, end)),
+    line_start: from.line + 1,
+    line_end: to.line + 1,
+    column_start: columnStart,
+    column_end: Math.max(columnEnd, columnStart),
+    is_primary: isPrimary,
+    text: [{ text: startLine, highlight_start: columnStart, highlight_end: Math.max(columnEnd, columnStart) }],
+    label: null,
+    suggested_replacement: null,
+    suggestion_applicability: null,
+    expansion: null,
+    range: {
+      start: { line: from.line, character: from.character },
+      end: { line: to.line, character: to.character },
+    },
+  };
+};
+
+const spansOf = (
+  file: ts.SourceFile | undefined,
+  start: number | undefined,
+  length: number | undefined,
+  isPrimary: boolean,
+): readonly Span[] =>
+  file === undefined || start === undefined ? [] : [spanOf(file, start, length ?? 0, isPrimary)];
+
+const chainMessages = (chain: ts.DiagnosticMessageChain): readonly string[] => [
+  chain.messageText,
+  ...(chain.next ?? []).flatMap(chainMessages),
+];
+
+const messageParts = (text: string | ts.DiagnosticMessageChain): { head: string; notes: readonly string[] } => {
+  if (typeof text === "string") return { head: text, notes: [] };
+  const [head = "", ...notes] = chainMessages(text);
+  return { head, notes };
+};
+
+const codeOf = (diagnostic: ts.Diagnostic): DiagnosticCode => ({
+  code: `TS${diagnostic.code}`,
+  explanation: null,
+});
+
+const resolutionCodes: readonly number[] = [2305, 2307, 2792];
+
+const negativeOf = (phase: DiagnosticPhase, diagnostic: ts.Diagnostic): Negative | null => {
+  if (phase === "syntactic") return { phase: "parse", type: "SyntaxError" };
+  if (resolutionCodes.includes(diagnostic.code)) return { phase: "resolution", type: "SyntaxError" };
+  return null;
+};
+
+export const renderHuman = (diagnostic: Omit<Diagnostic, "rendered">): string => {
+  const header = `${diagnostic.level}${diagnostic.code === null ? "" : `[${diagnostic.code.code}]`}: ${diagnostic.message}`;
+  const primary = diagnostic.spans.find((span) => span.is_primary);
+  const notes = diagnostic.children.map((child) => `  = ${child.level}: ${child.message}`);
+  if (primary === undefined) return [header, ...notes].join("\n") + "\n";
+  const lineNumber = String(primary.line_start);
+  const gutter = " ".repeat(lineNumber.length);
+  const sourceLine = primary.text[0];
+  const underline =
+    sourceLine === undefined
+      ? []
+      : [
+          `${gutter} |`,
+          `${lineNumber} | ${sourceLine.text}`,
+          `${gutter} | ${" ".repeat(sourceLine.highlight_start - 1)}${"^".repeat(
+            Math.max(1, sourceLine.highlight_end - sourceLine.highlight_start),
+          )}`,
+        ];
+  return [
+    header,
+    `${gutter}--> ${primary.file_name}:${primary.line_start}:${primary.column_start}`,
+    ...underline,
+    ...notes,
+  ].join("\n") + "\n";
+};
+
+export const fromTypeScript = ({ phase, diagnostic }: PhasedDiagnostic): Diagnostic => {
+  const { head, notes } = messageParts(diagnostic.messageText);
+  const related: readonly Child[] = (diagnostic.relatedInformation ?? []).map((info) => ({
+    message: messageParts(info.messageText).head,
+    code: null,
+    level: levelOf(info.category),
+    spans: spansOf(info.file, info.start, info.length, false),
+    children: [],
+    rendered: null,
+  }));
+  const chained: readonly Child[] = notes.map((message) => ({
+    message,
+    code: null,
+    level: "note",
+    spans: [],
+    children: [],
+    rendered: null,
+  }));
+  const partial = {
+    $message_type: "diagnostic",
+    message: head,
+    code: codeOf(diagnostic),
+    level: levelOf(diagnostic.category),
+    spans: spansOf(diagnostic.file, diagnostic.start, diagnostic.length, true),
+    children: [...chained, ...related],
+    negative: negativeOf(phase, diagnostic),
+  } as const;
+  return { ...partial, rendered: renderHuman(partial) };
+};
+
+export const plain = (level: Level, message: string): Diagnostic => {
+  const partial = {
+    $message_type: "diagnostic",
+    message,
+    code: null,
+    level,
+    spans: [],
+    children: [],
+    negative: null,
+  } as const;
+  return { ...partial, rendered: renderHuman(partial) };
+};
+
+export const abortingDiagnostic = (errors: number): Diagnostic =>
+  plain("error", `aborting due to ${errors} previous error${errors === 1 ? "" : "s"}`);
