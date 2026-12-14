@@ -51,7 +51,7 @@ Program: `console.log(1 + 2); console.log("a" + "b");` and a runtime written in 
 | U1h startup and linking | `packages/runtime/shim/` (C), `packages/tsnc/src/link/`, the code-generation step in `packages/tsnc/src/compile.ts` (replacing "code generation is not implemented") | D20, D118 (runtime bitcode linked into the program's module, then the system `c++` driver with the shim and libuv), D123 (the shim maps pages), D39's order (initialise, run, final collection, census); tsm `build`/`run` use it | none |
 | U1i e2e runner | `packages/tsnc/test/e2e/` (programs, expected output, runner) | D4 "checked in every test" through D119's exit status, D17 (each e2e program also runs under Node; exit status, stdout and first stderr line must match) | LC1 |
 
-Dependencies inside U1: U1a first; U1b, U1e, U1f in parallel after it; U1c after U1b; U1d after U1c; U1g after U1f; U1h after U1e and U1f; U1i with U1h. The whole of U1 is done only when the shared e2e test passes on Linux x86_64 and macOS arm64.
+Dependencies inside U1: U1a first; U1b, U1e, U1f in parallel after it; U1c after U1b; U1d after U1c; U1g after U1f; U1h (the shim and the link step) may be built early on its own branch (`u1h-shim-link`), but it lands with or after U1e and U1f, wired into the code-generation step; U1i with U1h. The whole of U1 is done only when the shared e2e test passes on Linux x86_64 and macOS arm64.
 
 ### U2. Functions, numbers and control flow for JS values
 

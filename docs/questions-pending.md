@@ -496,20 +496,24 @@ D39 fixes the order: initialise, run, final collection, census. Something has to
 
 Recommendation: **A**.
 
-### LK2. How the shim is built
+### LK2. How the shim is built once U1f exists
+
+U1h lands with or after U1e and U1f, so there is no interim build path to decide.
 
 - **A. Compiled on every link,** about 0.3 s per program. Cost: that time on every build and every e2e test.
-- **B. Built once as an archive** by the `packages/runtime` workspace build, and linked from there. Cost: one more build output to keep in step; it needs `packages/runtime` (U1f).
+- **B. Built once as an archive** by the `packages/runtime` workspace build, and linked from there. Cost: one more build output that must stay in step with the shim's sources.
 
-Recommendation: **B** once U1f exists; A until then.
+Recommendation: **B**.
 
-### LK3. Where the link test gets its object before tsnc emits one
+### LK3. Whether the link-only test stays once U1e lands
 
-- **A. `llc` from `llvmPackages_23`** in the dev shell, compiling a small `.ll` file; switch to the patched LLVM when NIX1 is decided. Cost: one more tool in the dev shell.
-- **B. Wait for tsnc's own emission** (U1e). Cost: the link path is untested until U1e lands.
-- **C. clang as the `c++` driver** compiling the test object. Cost: does not work where `c++` is gcc, as on edamame.
+The U1h branch tests the link step with a hand-written `.ll` file compiled by stock `llc` from `llvmPackages_23`, linked with the shim and libuv. Once U1e lands, tsnc emits objects itself.
 
-Recommendation: **A**.
+- **A. Keep it as a separate link test:** the hand-written `.ll` keeps testing the shim, libuv and the `c++` driver on their own, so a link failure is told apart from an emission failure. Cost: `llc` stays in the dev shell (switching to the patched LLVM with NIX1), and a second test of the link step beside the e2e tests.
+- **B. Replace it by tsnc's own emission:** the e2e tests (U1i) are the link test. Cost: a link failure shows up as an e2e failure, mixed with everything else that can fail between source and executable.
+- **C. Keep it, but generate the `.ll` with tsnc** from a fixed LIR program. Cost: it no longer isolates the link step from tsnc's emission.
+
+Recommendation: **B**. Every e2e test links, so the link step stays tested on every run with no second test path or extra tool; the e2e runner's report names the failing stage (build, link or run), which keeps link failures distinguishable.
 
 ### LK4. Finding libuv
 
