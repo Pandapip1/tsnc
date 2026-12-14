@@ -10,7 +10,6 @@ docs/ir.md sections 19 to 21 (main 27247e6, from ir-draft e457af3): liveness-awa
 
 - docs/ir.md section 21: 14 proposed additions found by the IR implementation (Module types, stage sum type for HFunc, layout/runtime/env tables, span text form, binding links, machineInt, resume-point links, invoke result as block parameter, operand-type table, newTarget borrowed, immediates in the balance rule, tail-call entry rule, resume-entry types, canonical NaN). Section 22: Q1 to Q14 (Q13 tail calls from direct entries, Q14 intrinsics table source).
 
-- BLOCKER: edamame is unreachable from the Mac (Mac now on 192.168.1.x; edamame.local does not resolve). Blocks the LLVM frame-map fork build (patch written, untested), the GNU ld bug reproduction, and the llvm-bindings branch tests. Bring edamame back on the Mac's network, or say where to build (the Mac has about 3 GB free).
 - DESIGN.md N25 (musl error for a missing symbol version).
 
 - docs/ir.md section 22, Q1 to Q12 (twin resume entries, deopt in generators, finding frames below a collection point, allocation site at run time, one or two collectors, pauses, liveness table form, liveCells intrinsics, reaching the solver, budget, caching, SMT in the JIT).
@@ -26,6 +25,10 @@ docs/ir.md sections 19 to 21 (main 27247e6, from ir-draft e457af3): liveness-awa
 - tsnc driver (rustc-style flags, JSON diagnostics) and tsm new/build/run/test with profiles.
 
 ## Running
+
+- edamame reachable again: LLVM frame-map fork build and test, GNU ld bug fix, llvm-bindings branch tests and Linux proof.
+- macOS arm64 proof waits on Mac disk.
+- tsm-n20 (ffc5625, 39/39): waits on the llvm-bindings `Triple` wrapper for target triples, then re-review.
 
 - IR code (branch `ir`, b8d4384, 95 tests): HIR/LIR data structures, verifiers, text forms; waits on the section 21 review, then alignment and code review.
 - LLVM fork Pandapip1/llvm-project: coroutine frame maps (D29, D62), on edamame.
