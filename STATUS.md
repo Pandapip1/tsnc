@@ -2,28 +2,26 @@
 
 Updated 2026-12-14.
 
-## Percent done
+## Milestone: tracing collector and SMT design ready for review
 
-Setup 95%. Compiler 0%: IR code waits on the user's review of docs/ir.md (D35).
-
-## Milestone: IR draft ready for review
-
-`docs/ir.md` on branch `ir-draft` (9f02dfe): both IRs (types, op sets with effects, verifier rules, text forms), NaN-box layout, shapes and inline caches, desugaring, Perceus and the refcount-balance rule, stack-map deopt, coroutine frame-map format v1 for the LLVM fork, LLVM lowering, Node-API, C++ export thunks, eval contracts (D45, D46). Its section 16 holds 21 questions (Q1 to Q21) with options, costs and recommendations. Three LLVM behaviours are marked "to prove on llvm-proof".
-
-## Landed
-
-- `main`: DESIGN.md decisions D1 to D46; BACKLOG.md ordered.
-- `main` b6abb14 (reviewed, PASS): npm workspaces, tsnc frontend, typed package.json and package-lock v3 library (13/13 tests).
-- `main` 5a190f4 (reviewed, PASS): harness: test262 runner, differential runner, compare, fixed-point check, Node stand-in; eval real; self-check 6/6 (test262 slice 65/65, corpus 8/8).
-
-- `main` 26025ee (reviewed, PASS): tsnc driver (rustc-style flags, rustc-schema JSON diagnostics with LSP ranges, docs/diagnostics.md; D33), `tsm` field with cargo-like profiles (D34), tsm new/build/run/test with npm discovery and flags (D41, D42); 31/31 tests. `tsm build` reaches tsnc, which reports that code generation is not implemented.
-
-## In review or running
-
-- LLVM: fork Pandapip1/llvm-bindings, 12 branches merged into `ours`; ORC (D45) being added; build and tests on edamame (Mac disk below the 3 GB floor).
+docs/ir.md sections 19 to 21 (main 27247e6, from ir-draft e457af3): liveness-aware tracing collector (D76), SMT integration (D78, D82), and questions Q1 to Q12 in section 21. Nothing built. Decisions D74 to D84 are applied to the rest of docs/ir.md (79ecf40).
 
 ## Waiting on the user
 
-- docs/ir.md review and its Q1 to Q21.
-- DESIGN.md N19 (two versions of a package on glibc/musl and in static links), N20 (tsm/tsnc details), N21 (are TS type errors fatal).
-- Approval of the frame-map format (docs/ir.md section 12) before forking LLVM for D29.
+- docs/ir.md section 21, Q1 to Q12 (twin resume entries, deopt in generators, finding frames below a collection point, allocation site at run time, one or two collectors, pauses, liveness table form, liveCells intrinsics, reaching the solver, budget, caching, SMT in the JIT).
+- DESIGN.md N22 (TS codes covering both early errors and legal JS), N23 (library kind per package or profile), N24 (`tsm test --release`).
+
+## Landed on main (all reviewed)
+
+- Docs: DESIGN.md D1 to D84; docs/ir.md; docs/diagnostics.md.
+- Workspace, typed package.json and package-lock v3 library, tsnc frontend.
+- Harness: test262, differential, compare, fixed-point check; self-check 6/6.
+- tsnc driver (rustc-style flags, JSON diagnostics) and tsm new/build/run/test with profiles.
+
+## Running
+
+- IR code (branch `ir`): HIR/LIR data structures, verifiers, text forms; excludes what depends on Q1, Q2.
+- LLVM fork Pandapip1/llvm-project: coroutine frame maps (D29, D62), on edamame.
+- musl fork Pandapip1/musl: loader honours symbol versions (D68), on edamame.
+- tsm-n20 (D69, D70) review fixes: early-error codes, test262 negative-test gap check, `.d.ts` exclusion, library file names.
+- llvm-bindings fork branch tests on edamame (static-link failure was the dev shell missing libffi, zlib, libxml2; fixed in 03b469a; create-target-machine-null passes 138/138).
