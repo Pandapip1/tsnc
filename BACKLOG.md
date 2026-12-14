@@ -20,7 +20,7 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 - 2589 of 8996 negative test262 variants still compile: early errors TS doesn't report; needs tsnc's own early-error pass (N22).
 - Disk on the Mac fell to 269 MB once during tsm-n20 work: keep agents' scratch output small; clean finished worktrees' node_modules.
 - tsm/tsnc: D69 (library entry, tsm test, target/<profile>, TS code to early-error table, scoped `tsm new`) and D70 (type errors as warnings, as tsc). Branch `tsm-n20`.
-- Done: musl loader binds by symbol version (Pandapip1/musl `symbol-versioning`/`ours` e4acc95; libc-test test Pandapip1/libc-test `symbol-versioning` c61df68; suite 14 to 13 FAIL, only diff is the new test).
+- Done: musl loader binds by symbol version (Pandapip1/musl `symbol-versioning`/`ours` 9f38062 (incl. load-time verneed check, D103); libc-test Pandapip1/libc-test `symbol-versioning` 551daea; suite upstream 15, patched 13 FAIL lines, our tests pass; suite 14 to 13 FAIL, only diff is the new test).
 - GNU ld 2.46 bug, reproduced (ld.bfd only; gold and lld correct): a reference to `foo@V2` (default version in liba.so) links to `foo@@V3` from an earlier libb.so; `-pie` gives an R_X86_64_NONE reloc and a call into libb. Repro in upstream/binutils-ld-default-version/. Suspected cause: override branch of `_bfd_elf_add_default_symbol` (bfd/elflink.c). Fork Pandapip1/binutils-gdb exists. Next: build master on edamame, confirm cause, fix on `fix-default-version-ref` with an ld-elfvers test, `make check-ld` before/after, merge into `ours`; upstream bugzilla report plus patch (needs approval).
 - Upstream the libc-test symbol-versioning test (needs approval to send).
 - Upstream the musl symbol-versioning patch (needs approval to send).

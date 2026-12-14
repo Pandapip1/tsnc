@@ -231,3 +231,7 @@ Recommendation: **B**, so "on request" means "the executable asks to be linked s
 - **A. Keep stable finalizers deferred to the event loop,** and yield between units of work. Cost: memory freed later under Node.
 
 Note: under tsnc's own Node-API implementation (the self-hosted compiler), finalizers run at refcount zero regardless; this choice matters for the Node bootstrap. Recommendation: **B** (the binding agent's too).
+
+### IR section 23 (Q15 to Q20)
+
+Six new questions from applying D85 to D99 are in docs/ir.md section 23 (main 80be672): refcount overflow past 36 bits, cycle collection during a full trace, heap counts for suspended coroutine frames, increment pacing, targets without guaranteed tail calls (32-bit ARM, RISC-V), and x86-64 PIC tail calls across shared libraries.
