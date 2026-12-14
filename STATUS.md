@@ -14,9 +14,11 @@ Not running yet: no compiled output.
 
 ## Waiting on the user
 
-- IG6 static cells (reworked against D120), IG7 RC results of select/intrinsic, IG8 IR text form, IG9 MachineOrJs ref, race questions R1 to R5 (D133): being written on `codegen-plan`.
+- 45 questions in docs/questions-pending.md (merged b3b2d88), each with options and a recommendation. U1 parts are blocked on them as listed in docs/codegen-slice.md.
 
 ## Landed on main (all reviewed)
+
+- Codegen slice plan (docs/codegen-slice.md, U1 to U18 ending in self-hosting), lang-census with census:check in `npm test`, docs/ir.md section 24 (static realm, D120), pre-commit hook (opt-in).
 
 - Docs: DESIGN.md D1 to D133; docs/ir.md (sections 1 to 23); docs/diagnostics.md.
 - Workspace, typed package.json and package-lock v3 library, tsnc frontend.
