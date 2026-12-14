@@ -6,7 +6,7 @@ Pipeline: TS source -> HIR₀ -> LIR-pre -> Perceus -> LIR -> LLVM IR (llvm-bind
 
 This plan stays inside DESIGN.md (D1 to D133) and docs/ir.md. Every shape choice they do not settle is a question in [questions-pending.md](questions-pending.md), cited here by its id (IGn, STn, CS13, Rn). A unit marked "blocked by" a question does not start until the user answers it. Answered questions are cited by their decision (D115 to D132).
 
-**Scope (D115).** The slice is everything needed to self-host: the language, built-ins and Node APIs that tsnc's own source uses, measured by `tools/lang-census`, which follows the module graph with Node's own resolution from the real entry points (the `bin` of packages/tsnc and packages/tsm, and every source file of packages/intrinsics and packages/runtime), so every npm dependency they reach is included (TypeScript, tsm's dependencies, and llvm-bindings once tsnc imports it). Its output is committed as [tools/lang-census/census.md](../tools/lang-census/census.md). `npm run census:check` regenerates it and fails on any difference (after `npm run build`). It runs in CI as its own workflow, `.github/workflows/census.yml`, on every push and pull request, and in the pre-commit hook `.githooks/pre-commit` when a commit touches package sources, manifests, the lockfile or the census itself; `npm run hooks:install` enables the hook in a clone. It takes minutes (22 s of CPU), too long for `npm test`'s 5-minute budget alongside the other suites. A construct the census newly finds joins the unit that owns it. The slice ends with tsnc compiling itself (U18).
+**Scope (D115).** The slice is everything needed to self-host: the language, built-ins and Node APIs that tsnc's own source uses, measured by `tools/lang-census`, which follows the module graph with Node's own resolution from the real entry points (the `bin` of packages/tsnc and packages/tsm, and every source file of packages/intrinsics and packages/runtime), so every npm dependency they reach is included (TypeScript, tsm's dependencies, and llvm-bindings once tsnc imports it). Its output is committed as [tools/lang-census/census.md](../tools/lang-census/census.md). `npm run census:check` regenerates it and fails on any difference (after `npm run build`). It is part of `npm test`, which is what enforces it today. The pre-commit hook `.githooks/pre-commit` runs it when a commit touches package sources, manifests, the lockfile or the census (enabled per clone with `npm run hooks:install`; `tools/hooks/pre-commit.test.ts` checks that its pathspecs match). The CI workflow `.github/workflows/census.yml` exists but does not run: GitHub Actions is blocked by billing for this repo, so it enforces nothing until billing is fixed (backlog). A construct the census newly finds joins the unit that owns it. The slice ends with tsnc compiling itself (U18).
 
 ## Rules every unit follows
 
@@ -176,6 +176,7 @@ The incremental tracer (D90, D112) once D110's combined colour state is written 
 | CS13 RegExp engine | U11 |
 | SM1 SMT in the slice | U16, U17, U18 |
 | MAC1 minimum macOS | U1h (macOS link) |
+| LK1 to LK4 `main`, shim build, link test, libuv | U1h |
 | NIX1, NIX2 patched LLVM in the flake | U13 (frame-map fork) |
 | MERGE1 merging `ir` before H18/H19 | every unit (prerequisite) |
 | RT1 built-ins reached before they land | every unit's run-time behaviour |

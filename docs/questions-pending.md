@@ -249,7 +249,11 @@ Both computed sites in the self-host set are unbounded: `typescript.js:8405` loa
 - **C. Every module the package could contain** compiled in. Cost: large images; wrong for paths outside the package, which is exactly what the plugin path is.
 - **D. Bounded targets ahead of time; an unbounded site throws at run time** a catchable error naming the specifier (`not yet implemented: loading uncompiled module "<spec>"`) until the JIT lands, then becomes A. Both self-host sites are inside `try`, so tsnc and tsm still run; a TypeScript plugin or an npm config module that is not in the image fails to load with that error. Cost: a run-time error where Node would load the module, until D45 (like RT1, it needs the user's OK as D126's run-time side).
 
-Recommendation: **D**, becoming A when D45 lands. It is the only option that lets the slice end with self-hosting (D115) without a fence at compile time.
+- **E. D, except that a target resolving to a `.json` file is loaded at run time** by reading and parsing it (`JSON.parse`), as Node's loader does for `.json`, with no compilation. `@npmcli/config/lib/index.js:292` is such a site: `require(join(this.npmPath, 'package.json')).version`. Cost: a run-time file read and parse; JSON is data, so no JIT is involved.
+
+What tsm loses under D against E: under D the npm config site throws, its `catch` leaves `npm-version` out of the defaults, so tsm's configuration lacks npm's version (anything that reads the `npm-version` config value sees it unset). Under E it gets the version, as under Node. The TypeScript plugin site (`typescript.js:8405`) loads JavaScript, so it behaves as D under both until the JIT lands.
+
+Recommendation: **E**, becoming A for JavaScript targets when D45 lands. It is the only option that lets the slice end with self-hosting (D115) without a fence at compile time, and it loses nothing Node would load at the JSON site. Its run-time error for uncompiled JavaScript needs the user's OK, like RT1.
 
 ### LC1. `liveCells()` when e2e programs also run under Node
 
@@ -378,7 +382,7 @@ Options:
 - **C. One scheduler, arrival-order delivery, specialised where provably equivalent.** The scheduler keeps the spec's job queue and Node's phases and delivers completions in arrival order, as Node does, so it never hangs where Node finishes. The compiler inlines A's loop-and-wait form only where the deferred continuations issue no I/O; that condition is sufficient for the inlined form to change no completion, not necessary. Costs:
   - **It mostly declines the user's idea.** In the user's own example the continuation after `fetch` reads the response body, which is I/O, so the loop-and-wait form does not apply; most real fan-outs read a body, a file or a socket after their first await.
   - **Outputs can differ between runs.** Arrival order changes when allocations happen, so collection points change (19.5), and with them when `WeakRef.deref` starts returning `undefined` and when FinalizationRegistry callbacks run. A program whose output depends on those differs between runs. D133 does not cover this: it is about concurrent activities' writes, not about the collector.
-  - **It breaks 19.5's promise** that the same program with the same input runs the same increments and frees the same cells at the same points, which D13 and D17 rely on. 19.5 would have to say "the same input and the same I/O arrival order". The self-hosting fixed point (D13) is exposed: TypeScript uses WeakMap and WeakRef, and tsm does async I/O, so a compile could in principle depend on arrival order.
+  - **It breaks 19.5's promise** that the same program with the same input runs the same increments and frees the same cells at the same points, which D13 and D17 rely on. 19.5 would have to say "the same input and the same I/O arrival order". This does not threaten the self-hosting fixed point (D13): typescript.js 6.0.3 has no `WeakRef` or `FinalizationRegistry`, tsm's sources and npm dependencies have none either, and a `WeakMap` cannot observe when its keys are collected, so collector timing cannot reach the compiler's output. The exposure is in user programs that use `WeakRef` or `FinalizationRegistry` across async work.
 - **D. Keep the plain event loop.** Arrival order, no specialisation. Cost: as C, without the compiled fan-out.
 
 Sub-question (a), only if B is chosen: event-emitting streams count as **(a1)** sources, delivered in arrival order (cost: their handlers' order varies), or **(a2)** a request per chunk, in issue order (cost: more cases that can hang).
@@ -392,11 +396,7 @@ Interaction with the memory machinery:
 | `liveCells()` timing (D92, 19.5) | deterministic | deterministic for the same inputs | varies with I/O arrival order (19.5 would change) | varies with I/O timing |
 | A program that hangs where Node finishes | possible | possible | never | never |
 
-Recommendation: no option keeps all three of: never hanging where Node finishes, 19.5's determinism, and the user's compiled loop-and-wait for real code.
-- **B** keeps determinism and the user's idea, and can hang where Node finishes when a completion waits on a younger task's continuation.
-- **C** never hangs, but gives up 19.5 for async programs and mostly declines the user's idea.
-
-I recommend **B**, with the hang written down as B's semantics: a program whose request waits on a younger task's continuation must await in an order that does not need it. This is the user's idea, and it keeps the determinism that D13 and D17 rely on. If the user ranks "behaves as Node" above determinism, the answer is C, and 19.5 changes as described. Either way it needs D133 (R1) first and decides the shape of U13's job queue.
+Recommendation: **C**. No option keeps all three of: never hanging where Node finishes, 19.5's determinism for async programs, and the user's compiled loop-and-wait in real code. B's hang is a silent behaviour difference from Node on valid programs, which is a known gap (principles 3 and 5) that D17's differential tests would flag; recommending it would be recommending a gap. C behaves as Node does, its cost is confined to collector timing in programs that use `WeakRef` or `FinalizationRegistry` across async work, and it changes one promise in 19.5. B remains the user's option, but only as an explicit exception the user approves, like RT1, MOD1 D and MERGE1: the hang would be written into B's semantics, not left as an unknown. C mostly declines the user's idea; that is stated above, not hidden. Either way it needs D133 (R1) first and decides the shape of U13's job queue.
 
 ## Early errors
 
@@ -482,3 +482,41 @@ Separately, IG10 must be answered before any merge: the `forInAndTdz` test is re
 
 Recommendation: **A**, once IG10 is answered and fixed; it unblocks U1 while H18 and H19 have no user yet (nothing produces `kill` or `guardAssumption` before U7 and U8).
 
+
+## Linking and startup
+
+From the U1h agent (branch `u1h-shim-link`, 08a026c).
+
+### LK1. Who owns `main` and D39's order
+
+D39 fixes the order: initialise, run, final collection, census. Something has to call those steps.
+
+- **A. tsnc emits `main` in the program's module,** calling runtime entry points written in TS (initialise, run, final collection, census). The C shim stays OS glue only, and C++ hosts (D39's `tsm::Runtime`) call the same entry points. Cost: the compiler emits one more function per executable.
+- **B. A C `main` in the shim** that calls the runtime. Cost: startup logic in C, a second place for D39's order besides the C++ host.
+
+Recommendation: **A**.
+
+### LK2. How the shim is built
+
+- **A. Compiled on every link,** about 0.3 s per program. Cost: that time on every build and every e2e test.
+- **B. Built once as an archive** by the `packages/runtime` workspace build, and linked from there. Cost: one more build output to keep in step; it needs `packages/runtime` (U1f).
+
+Recommendation: **B** once U1f exists; A until then.
+
+### LK3. Where the link test gets its object before tsnc emits one
+
+- **A. `llc` from `llvmPackages_23`** in the dev shell, compiling a small `.ll` file; switch to the patched LLVM when NIX1 is decided. Cost: one more tool in the dev shell.
+- **B. Wait for tsnc's own emission** (U1e). Cost: the link path is untested until U1e lands.
+- **C. clang as the `c++` driver** compiling the test object. Cost: does not work where `c++` is gcc, as on edamame.
+
+Recommendation: **A**.
+
+### LK4. Finding libuv
+
+The U1h agent finds libuv through pkg-config, the same way D21 finds ICU, and added pkg-config to the flake.
+
+- **A. pkg-config,** as for ICU (D21). Cost: pkg-config must be present wherever tsnc links.
+- **B. A path tsnc is configured with** (flag or `tsm` field). Cost: a second way of finding C libraries beside D21's.
+- **C. libuv vendored and built with the runtime.** Cost: a copy of libuv to keep current; a second build system in the repo.
+
+Recommendation: **A**, confirming what the agent did.

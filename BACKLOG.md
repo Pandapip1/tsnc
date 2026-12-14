@@ -80,6 +80,7 @@ Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U
 - Deterministic differential program generator and npm test-suite corpus (D17).
 - Switch to a build of Pandapip1/TypeScript `ours` when it carries its first patch.
 - CI for macOS arm64, Linux x86_64, Linux arm64, Windows x86_64.
+- GitHub Actions is blocked by billing for this repo: fix billing so `.github/workflows/census.yml` (census check) runs; until then `npm test` is what enforces `census:check`.
 - Upstream each llvm-bindings fix (needs user approval to send).
 - Upstream the LLVM CoroSplit frame-map patch (needs user approval to send).
 - Addon bitcode analysis for native-call read sets (D80).
