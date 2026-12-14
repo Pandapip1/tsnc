@@ -303,7 +303,7 @@ describe("tsnc CLI", () => {
     await mkdir(sloppy, { recursive: true });
     await writeFile(
       join(sloppy, "tsconfig.json"),
-      JSON.stringify({ compilerOptions: { target: "es2025", module: "preserve", allowJs: true, strict: false, alwaysStrict: false, ignoreDeprecations: "6.0" } }),
+      JSON.stringify({ compilerOptions: { target: "es2025", module: "preserve", allowJs: true, strict: false, alwaysStrict: false } }),
     );
     await writeFile(
       join(sloppy, "annexb.js"),
@@ -319,8 +319,8 @@ describe("tsnc CLI", () => {
       ].join("\n") + "\n",
     );
     const result = run(sloppy, ["annexb.js", "--error-format=json"]);
-    const early = jsonLines(result.stderr).map(record).filter((diagnostic) => clauseOf(diagnostic) !== null);
-    assert.deepEqual(early, []);
+    const negatives = jsonLines(result.stderr).map(record).filter((diagnostic) => diagnostic["negative"] !== null);
+    assert.deepEqual(negatives, []);
   });
 
   test("a syntax error is a parse-phase SyntaxError", async () => {
