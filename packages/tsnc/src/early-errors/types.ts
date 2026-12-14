@@ -21,7 +21,7 @@ export type Context = {
   readonly await: boolean;
   readonly awaitToken: boolean;
   readonly return: boolean;
-  readonly parameters: boolean;
+  readonly parameters: Clause | null;
   readonly superProperty: boolean;
   readonly superCall: boolean;
   readonly newTarget: boolean;

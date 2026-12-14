@@ -15,7 +15,7 @@ import {
   type ClassMember,
 } from "./semantics.js";
 import { scopeErrors } from "./statements.js";
-import { clause, error, type Context, type EarlyError } from "./types.js";
+import { clause, error, type Clause, type Context, type EarlyError } from "./types.js";
 
 const parameterLists = clause("sec-parameter-lists-static-semantics-early-errors", "Parameter Lists: Early Errors");
 const parameterGrammar = clause("sec-parameter-lists", "Parameter Lists");
@@ -37,8 +37,25 @@ export type FunctionNode =
 const isMethodLike = (node: FunctionNode): boolean =>
   ts.isMethodDeclaration(node) || ts.isAccessor(node) || ts.isConstructorDeclaration(node);
 
-const ruleFor = (node: FunctionNode) =>
-  ts.isArrowFunction(node) ? arrowFunctions : isMethodLike(node) ? methodDefinitions : functionDefinitions;
+const generatorFunctions = clause("sec-generator-function-definitions-static-semantics-early-errors", "Generator Function Definitions: Early Errors");
+const asyncGeneratorFunctions = clause(
+  "sec-async-generator-function-definitions-static-semantics-early-errors",
+  "Async Generator Function Definitions: Early Errors",
+);
+const asyncFunctions = clause("sec-async-function-definitions-static-semantics-early-errors", "Async Function Definitions: Early Errors");
+const asyncArrowFunctions = clause("sec-async-arrow-function-definitions-static-semantics-early-errors", "Async Arrow Function Definitions: Early Errors");
+
+export const functionClause = (node: FunctionNode): Clause => {
+  const async = isAsync(node);
+  if (ts.isArrowFunction(node)) return async ? asyncArrowFunctions : arrowFunctions;
+  const generator = !ts.isAccessor(node) && !ts.isConstructorDeclaration(node) && node.asteriskToken !== undefined;
+  if (async && generator) return asyncGeneratorFunctions;
+  if (generator) return generatorFunctions;
+  if (async) return asyncFunctions;
+  return isMethodLike(node) ? methodDefinitions : functionDefinitions;
+};
+
+const ruleFor = functionClause;
 
 const restErrors = (parameters: ts.NodeArray<ts.ParameterDeclaration>, ctx: Context): readonly EarlyError[] =>
   parameters.flatMap((parameter, index): readonly EarlyError[] => {

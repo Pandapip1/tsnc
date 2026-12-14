@@ -1,15 +1,14 @@
 import ts from "typescript";
 import { checkExpression } from "./expressions.js";
-import { checkClass, checkFunction, checkStaticBlock, hasHeritage, heritageExpression, type FunctionNode } from "./functions.js";
+import { checkClass, checkFunction, functionClause, checkStaticBlock, hasHeritage, heritageExpression, type FunctionNode } from "./functions.js";
 import { checkLexical } from "./lexical.js";
 import { checkSourceFile, placementErrors } from "./modules.js";
-import { bodyContainsUseStrict, containsUseStrict, declaredPrivateNames, isAsync, isStatic, isTypeScriptOnly, jsParameters } from "./semantics.js";
+import { bodyContainsUseStrict, containsUseStrict, carriesNoJavaScript, declaredPrivateNames, isAsync, isStatic, isTypeScriptOnly, jsParameters } from "./semantics.js";
 import { checkStatement, isLoopLabel } from "./statements.js";
-import { clause, type Context, type EarlyError, type Goal } from "./types.js";
+import { clause, type Clause, type Context, type EarlyError, type Goal } from "./types.js";
 
 const scripts = clause("sec-scripts-static-semantics-early-errors", "Scripts: Early Errors");
 const modules = clause("sec-module-semantics-static-semantics-early-errors", "Module Semantics: Early Errors");
-const functionDefinitions = clause("sec-function-definitions-static-semantics-early-errors", "Function Definitions: Early Errors");
 const objectInitializer = clause("sec-object-initializer-static-semantics-early-errors", "Object Initializer: Early Errors");
 const classDefinitions = clause("sec-class-definitions-static-semantics-early-errors", "Class Definitions: Early Errors");
 
@@ -42,14 +41,14 @@ const isFunctionNode = (node: ts.Node): node is FunctionNode =>
 const functionScope = {
   awaitToken: true,
   return: true,
-  parameters: false,
+  parameters: null,
   labels: [],
   breakable: false,
   continuable: false,
 } as const;
 
-const enclosingOf = (node: FunctionNode, method: boolean): typeof functionDefinitions =>
-  !method ? functionDefinitions : ts.isObjectLiteralExpression(node.parent) ? objectInitializer : classDefinitions;
+const enclosingOf = (node: FunctionNode, method: boolean): Clause =>
+  !method ? functionClause(node) : ts.isObjectLiteralExpression(node.parent) ? objectInitializer : classDefinitions;
 
 const visitFunction = (node: FunctionNode, outer: Context, method: boolean, derivedConstructor: boolean): readonly EarlyError[] => {
   const body = node.body;
@@ -72,8 +71,8 @@ const visitFunction = (node: FunctionNode, outer: Context, method: boolean, deri
         enclosing: enclosingOf(node, method),
       };
   const parameters: Context = ts.isArrowFunction(node)
-    ? { ...inner, yield: outer.yield, await: async || outer.await, parameters: true }
-    : { ...inner, parameters: true };
+    ? { ...inner, yield: outer.yield, await: async || outer.await, parameters: functionClause(node) }
+    : { ...inner, parameters: functionClause(node) };
   const name =
     ts.isFunctionDeclaration(node) && node.name !== undefined
       ? visit(node.name, { ...outer, strict })
@@ -104,7 +103,7 @@ const visitClass = (node: ts.ClassLikeDeclaration, outer: Context): readonly Ear
     enclosing: classDefinitions,
   } as const;
   const members = node.members.filter((member) => !isTypeScriptOnly(member)).flatMap((member): readonly EarlyError[] => {
-    const name = member.name === undefined ? [] : visit(member.name, inner);
+    const name = [...decoratorsOf(member, inner), ...(member.name === undefined ? [] : visit(member.name, inner))];
     if (ts.isMethodDeclaration(member) || ts.isAccessor(member) || ts.isConstructorDeclaration(member)) {
       const constructs = ts.isConstructorDeclaration(member) && derived && !isStatic(member);
       return [...name, ...visitFunction(member, inner, true, constructs)];
@@ -120,6 +119,7 @@ const visitClass = (node: ts.ClassLikeDeclaration, outer: Context): readonly Ear
     return name;
   });
   return [
+    ...decoratorsOf(node, strictOuter),
     ...checkClass(node, strictOuter),
     ...(node.name === undefined ? [] : visit(node.name, strictOuter)),
     ...(heritage === null ? [] : visit(heritage, strictOuter)),
@@ -127,7 +127,21 @@ const visitClass = (node: ts.ClassLikeDeclaration, outer: Context): readonly Ear
   ];
 };
 
+const decoratorsOf = (node: ts.Node, ctx: Context): readonly EarlyError[] =>
+  (ts.canHaveDecorators(node) ? ts.getDecorators(node) ?? [] : []).flatMap((decorator) => visit(decorator.expression, ctx));
+
+const namespaceScope = { return: false, parameters: null, labels: [], breakable: false, continuable: false } as const;
+
 const descend = (node: ts.Node, ctx: Context): readonly EarlyError[] => {
+  if (ts.isDecorator(node)) return visit(node.expression, ctx);
+  if (ts.isEnumDeclaration(node)) {
+    return node.members.flatMap((member) => [...visit(member.name, ctx), ...(member.initializer === undefined ? [] : visit(member.initializer, ctx))]);
+  }
+  if (ts.isModuleDeclaration(node)) {
+    const body = node.body;
+    if (body === undefined) return [];
+    return ts.isModuleBlock(body) ? body.statements.flatMap((statement) => visit(statement, { ...ctx, ...namespaceScope })) : visit(body, ctx);
+  }
   if (isFunctionNode(node)) {
     const method = !ts.isFunctionDeclaration(node) && !ts.isFunctionExpression(node) && !ts.isArrowFunction(node);
     const name = method && node.name !== undefined ? visit(node.name, ctx) : [];
@@ -149,7 +163,7 @@ const descend = (node: ts.Node, ctx: Context): readonly EarlyError[] => {
 };
 
 const visit = (node: ts.Node, ctx: Context): readonly EarlyError[] =>
-  isTypeScriptOnly(node) ? [] : [...rulesAt(node, ctx), ...descend(node, ctx)];
+  carriesNoJavaScript(node) ? [] : [...rulesAt(node, ctx), ...descend(node, ctx)];
 
 const goalOf = (file: ts.SourceFile): Goal => (ts.isExternalModule(file) ? "module" : "script");
 
@@ -163,7 +177,7 @@ export const earlyErrors = (file: ts.SourceFile, options: ts.CompilerOptions): r
     await: goal === "module",
     awaitToken: true,
     return: false,
-    parameters: false,
+    parameters: null,
     superProperty: false,
     superCall: false,
     newTarget: false,

@@ -41,6 +41,15 @@ export const isTypeScriptOnly = (node: ts.Node): boolean => {
   return false;
 };
 
+const containsJavaScript: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.EnumDeclaration,
+  ts.SyntaxKind.ModuleDeclaration,
+  ts.SyntaxKind.Decorator,
+]);
+
+export const carriesNoJavaScript = (node: ts.Node): boolean =>
+  !(containsJavaScript.has(node.kind) && !hasModifier(node, ts.SyntaxKind.DeclareKeyword)) && isTypeScriptOnly(node);
+
 export const isThisParameter = (parameter: ts.ParameterDeclaration): boolean =>
   ts.isIdentifier(parameter.name) && parameter.name.text === "this";
 

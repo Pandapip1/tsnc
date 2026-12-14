@@ -56,18 +56,12 @@ export const nestUnderEarlyErrors = (
   return [...nested, ...typescript.filter((_, at) => owners[at] === -1)];
 };
 
-const checkedDiagnostics = (program: ts.Program, options: ts.CompilerOptions): readonly FrontendDiagnostic[] => {
-  const spec = program
-    .getSourceFiles()
-    .filter((file) => !file.isDeclarationFile)
-    .flatMap((file) => earlyErrors(file, options).map((error) => ({ file, error })));
-  return nestUnderEarlyErrors(spec, [
-    ...phased("options", program.getOptionsDiagnostics()),
-    ...phased("global", program.getGlobalDiagnostics()),
-    ...phased("semantic", program.getSemanticDiagnostics()),
-    ...phased("declaration", options.declaration === true ? program.getDeclarationDiagnostics() : []),
-  ]);
-};
+const typeScriptPhases = (program: ts.Program, options: ts.CompilerOptions): readonly PhasedDiagnostic[] => [
+  ...phased("options", program.getOptionsDiagnostics()),
+  ...phased("global", program.getGlobalDiagnostics()),
+  ...phased("semantic", program.getSemanticDiagnostics()),
+  ...phased("declaration", options.declaration === true ? program.getDeclarationDiagnostics() : []),
+];
 
 export const createFrontend = (input: FrontendInput): FrontendResult => {
   const program = ts.createProgram({
@@ -76,12 +70,17 @@ export const createFrontend = (input: FrontendInput): FrontendResult => {
     configFileParsingDiagnostics: input.configDiagnostics,
     host: input.host ?? ts.createCompilerHost(input.options, true),
   });
+  const syntactic = program.getSourceFiles().map((file) => ({ file, diagnostics: program.getSyntacticDiagnostics(file) }));
   const parsing = [
     ...phased("config", program.getConfigFileParsingDiagnostics()),
-    ...phased("syntactic", program.getSyntacticDiagnostics()),
+    ...syntactic.flatMap(({ diagnostics }) => phased("syntactic", diagnostics)),
   ];
-  const diagnostics = parsing.length > 0 ? parsing : checkedDiagnostics(program, input.options);
-  return diagnostics.length > 0
-    ? { kind: "diagnostics", diagnostics }
+  const spec = syntactic
+    .filter(({ file, diagnostics }) => !file.isDeclarationFile && diagnostics.length === 0)
+    .flatMap(({ file }) => earlyErrors(file, input.options).map((error) => ({ file, error })));
+  const diagnostics = nestUnderEarlyErrors(spec, parsing.length > 0 ? [] : typeScriptPhases(program, input.options));
+  const all: readonly FrontendDiagnostic[] = [...parsing, ...diagnostics];
+  return all.length > 0
+    ? { kind: "diagnostics", diagnostics: all }
     : { kind: "program", program, checker: program.getTypeChecker() };
 };

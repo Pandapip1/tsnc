@@ -25,8 +25,9 @@ const destructuringAssignment = clause(
   "Destructuring Assignment: Early Errors",
 );
 const arrowFunctions = clause("sec-arrow-function-definitions", "Arrow Function Definitions");
-const generators = clause("sec-generator-function-definitions", "Generator Function Definitions");
-const asyncFunctions = clause("sec-async-function-definitions", "Async Function Definitions");
+const generators = clause("sec-generator-function-definitions-static-semantics-early-errors", "Generator Function Definitions: Early Errors");
+const asyncFunctions = clause("sec-async-function-definitions-static-semantics-early-errors", "Async Function Definitions: Early Errors");
+const forInOf = clause("sec-for-in-and-for-of-statements-static-semantics-early-errors", "The for-in, for-of, and for-await-of Statements: Early Errors");
 const classDefinitions = clause("sec-class-definitions-static-semantics-early-errors", "Class Definitions: Early Errors");
 const scripts = clause("sec-scripts-static-semantics-early-errors", "Scripts: Early Errors");
 const modules = clause("sec-module-semantics-static-semantics-early-errors", "Module Semantics: Early Errors");
@@ -254,7 +255,7 @@ export const forInOfTargetErrors = (initializer: ts.Expression, ctx: Context): r
     return patternErrors(skipTypeScriptWrappers(initializer) as ts.ObjectLiteralExpression | ts.ArrayLiteralExpression, ctx);
   }
   return assignmentTargetType(initializer, ctx.strict) === "invalid"
-    ? [error(assignmentOperators, ctx.file, initializer, "invalid for-in or for-of target")]
+    ? [error(forInOf, ctx.file, initializer, "invalid for-in or for-of target")]
     : [];
 };
 
@@ -369,12 +370,12 @@ const newErrors = (node: ts.NewExpression, ctx: Context): readonly EarlyError[] 
 
 const yieldErrors = (node: ts.YieldExpression, ctx: Context): readonly EarlyError[] => {
   if (!ctx.yield) return [error(generators, ctx.file, node, "'yield' expressions are only allowed in generators")];
-  return ctx.parameters ? [error(generators, ctx.file, node, "'yield' expressions are not allowed in parameters")] : [];
+  return ctx.parameters === null ? [] : [error(ctx.parameters, ctx.file, node, "'yield' expressions are not allowed in parameters")];
 };
 
 export const awaitAllowed = (node: ts.Node, ctx: Context, what: string): readonly EarlyError[] => {
   if (!ctx.await) return [error(asyncFunctions, ctx.file, node, `${what} is only allowed in async functions and module code`)];
-  if (ctx.parameters) return [error(asyncFunctions, ctx.file, node, `${what} is not allowed in parameters`)];
+  if (ctx.parameters !== null) return [error(ctx.parameters, ctx.file, node, `${what} is not allowed in parameters`)];
   if (!ctx.awaitToken) return [error(classDefinitions, ctx.file, node, `${what} is not allowed in a class static block`)];
   return [];
 };
