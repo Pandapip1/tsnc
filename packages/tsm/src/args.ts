@@ -57,16 +57,18 @@ export const commandFrom = (parsed: ParsedArgs): Result<Command, ArgsError> => {
     case "build":
     case "run":
     case "test": {
-      const profile = profileOf(command, parsed);
-      if (profile.kind === "err") return profile;
       if (command === "test") {
+        const testProfile = profileOf(command, parsed);
+        if (testProfile.kind === "err") return testProfile;
         if (second !== undefined) return err({ kind: "unexpected-argument", command, argument: second });
         if (parsed.forwarded.length > 0) {
           return err({ kind: "unexpected-argument", command, argument: parsed.forwarded.join(" ") });
         }
-        return ok({ kind: "test", profile: profile.value, filter: first ?? null });
+        return ok({ kind: "test", profile: testProfile.value, filter: first ?? null });
       }
       if (first !== undefined) return err({ kind: "unexpected-argument", command, argument: first });
+      const profile = profileOf(command, parsed);
+      if (profile.kind === "err") return profile;
       if (command === "build") {
         return parsed.forwarded.length > 0
           ? err({ kind: "unexpected-argument", command, argument: parsed.forwarded.join(" ") })

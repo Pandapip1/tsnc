@@ -17,7 +17,17 @@ const run = (cwd: string, args: readonly string[]) => {
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 };
 
-const recorder = `console.log(JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));\n`;
+const nameOf = `
+const argument = (flag) => process.argv[process.argv.indexOf(flag) + 1];
+const crateName = argument("--crate-name");
+const crateType = process.argv.find((arg) => arg.startsWith("--crate-type=")).slice("--crate-type=".length);
+const fileName = crateType === "bin" ? crateName : crateType === "dylib" ? "lib" + crateName + ".so" : "lib" + crateName + ".a";
+`;
+
+const recorder = `${nameOf}
+if (process.argv.includes("--print=file-names")) console.log(fileName);
+else console.log(JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));
+`;
 
 const useRecorder = async (project: string): Promise<void> => {
   const dir = join(project, "node_modules", "tsnc");
@@ -26,6 +36,20 @@ const useRecorder = async (project: string): Promise<void> => {
   await writeFile(join(dir, "package.json"), JSON.stringify({ name: "tsnc", version: "0.1.0", bin: { tsnc: "bin.js" } }));
   await writeFile(join(dir, "bin.js"), recorder);
 };
+
+const compilerStandIn = `${nameOf}
+const fs = require("node:fs");
+const path = require("node:path");
+if (process.argv.includes("--print=file-names")) {
+  console.log(fileName);
+} else {
+  console.log(JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));
+  const outDir = argument("--out-dir");
+  fs.mkdirSync(outDir, { recursive: true });
+  const code = fs.readFileSync(process.argv[2], "utf8").includes("fail") ? 1 : 0;
+  fs.writeFileSync(path.join(outDir, fileName), "#!/bin/sh\\nexit " + code + "\\n", { mode: 0o755 });
+}
+`;
 
 const linkRealTsnc = async (project: string): Promise<void> => {
   await mkdir(join(project, "node_modules"), { recursive: true });
@@ -62,11 +86,12 @@ describe("tsm CLI", () => {
       name: "hello",
       version: "0.1.0",
       type: "module",
+      bin: { hello: "src/main.ts" },
       devDependencies: { tsnc: specifier },
       tsm: {
         profile: {
-          dev: { "opt-level": 0, debug: true, intl: true },
-          release: { "opt-level": 3, debug: false, intl: true },
+          dev: { "opt-level": 0, debug: true, intl: true, },
+          release: { "opt-level": 3, debug: false, intl: true, },
         },
       },
     });
@@ -85,11 +110,19 @@ describe("tsm CLI", () => {
     assert.equal(taken.status, 1);
     assert.match(taken.stderr, /already exists/);
     assert.equal(await readFile(join(scratch, "taken", "keep.txt"), "utf8"), "keep");
-    for (const name of ["Upper", "has space", ".hidden", "node_modules", "@scope/name"]) {
+    for (const name of ["Upper", "has space", ".hidden", "node_modules", "@scope"]) {
       const result = run(scratch, ["new", name]);
       assert.equal(result.status, 1, name);
-      assert.match(result.stderr, /package name|reserved|scoped/, name);
+      assert.match(result.stderr, /not a valid package name/, name);
     }
+  });
+
+  test("new @scope/name creates the directory name with the full name in package.json", async () => {
+    const created = run(scratch, ["new", "@acme/widget"]);
+    assert.equal(created.status, 0, created.stderr);
+    const parsed = parseManifest(await readFile(join(scratch, "widget", "package.json"), "utf8"));
+    assert.equal(parsed.kind, "ok");
+    assert.equal(parsed.kind === "ok" ? parsed.value.manifest.get("name") : undefined, "@acme/widget");
   });
 
   test("build reaches tsnc, which reports that code generation is not implemented", async () => {
@@ -127,10 +160,10 @@ describe("tsm CLI", () => {
       assert.equal(result.status, 0, result.stderr);
       return recorded(result.stdout).args;
     };
-    assert.deepEqual(flags([]), ["src/main.ts", "-o", "target/dev/profiles", "--crate-type=bin", "--emit=link", "-C", "opt-level=1", "-C", "debuginfo=2", "-C", "intl=on"]);
-    assert.deepEqual(flags(["--release"]), ["src/main.ts", "-o", "target/release/profiles", "--crate-type=bin", "--emit=link", "-C", "opt-level=3", "-C", "debuginfo=1", "-C", "intl=off"]);
-    assert.deepEqual(flags(["--profile", "fast"]), ["src/main.ts", "-o", "target/fast/profiles", "--crate-type=bin", "--emit=link", "-C", "opt-level=s", "-C", "debuginfo=1", "-C", "intl=off"]);
-    assert.deepEqual(flags(["--profile=faster"]), ["src/main.ts", "-o", "target/faster/profiles", "--crate-type=bin", "--emit=link", "-C", "opt-level=s", "-C", "debuginfo=0", "-C", "intl=off"]);
+    assert.deepEqual(flags([]), ["src/main.ts", "--crate-name", "profiles", "--out-dir", "target/dev", "--crate-type=bin", "--emit=link", "-C", "opt-level=1", "-C", "debuginfo=2", "-C", "intl=on"]);
+    assert.deepEqual(flags(["--release"]), ["src/main.ts", "--crate-name", "profiles", "--out-dir", "target/release", "--crate-type=bin", "--emit=link", "-C", "opt-level=3", "-C", "debuginfo=1", "-C", "intl=off"]);
+    assert.deepEqual(flags(["--profile", "fast"]), ["src/main.ts", "--crate-name", "profiles", "--out-dir", "target/fast", "--crate-type=bin", "--emit=link", "-C", "opt-level=s", "-C", "debuginfo=1", "-C", "intl=off"]);
+    assert.deepEqual(flags(["--profile=faster"]), ["src/main.ts", "--crate-name", "profiles", "--out-dir", "target/faster", "--crate-type=bin", "--emit=link", "-C", "opt-level=s", "-C", "debuginfo=0", "-C", "intl=off"]);
   });
 
   test("profile errors are typed", async () => {
@@ -161,22 +194,113 @@ describe("tsm CLI", () => {
   test("a project without a tsnc devDependency, or without tsnc installed, is a typed error", async () => {
     const project = join(scratch, "plain");
     await mkdir(project);
+    await mkdir(join(project, "src"));
+    await writeFile(join(project, "src", "main.ts"), "export {};\n");
     await writeFile(join(project, "package.json"), JSON.stringify({ name: "plain" }));
     const missing = run(project, ["build"]);
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /must list tsnc in "devDependencies"/);
-    await writeFile(join(project, "package.json"), JSON.stringify({ name: "plain", devDependencies: { tsnc: "*" } }));
+    await writeFile(join(project, "package.json"), JSON.stringify({ name: "plain", bin: "src/main.ts", devDependencies: { tsnc: "*" } }));
     const uninstalled = run(project, ["build"]);
     assert.equal(uninstalled.status, 1);
     assert.match(uninstalled.stderr, /tsnc is not installed/);
   });
 
-  test("test is not defined yet", async () => {
-    const project = join(scratch, "profiles");
-    await writeFile(join(project, "package.json"), JSON.stringify({ name: "profiles", devDependencies: { tsnc: "*" } }));
+  test("build compiles the package as a library and each bin entry as an executable; run needs exactly one", async () => {
+    assert.equal(run(scratch, ["new", "both"]).status, 0);
+    const project = join(scratch, "both");
+    await useRecorder(project);
+    const manifest: Record<string, unknown> = JSON.parse(await readFile(join(project, "package.json"), "utf8"));
+    const write = (fields: Record<string, unknown>) =>
+      writeFile(join(project, "package.json"), JSON.stringify({ ...manifest, ...fields }));
+    const units = (args: readonly string[]) => {
+      const result = run(project, ["build", ...args]);
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim().split("\n").map((line) => recorded(line).args.slice(0, 6));
+    };
+    assert.deepEqual(units([]), [["src/main.ts", "--crate-name", "both", "--out-dir", "target/dev", "--crate-type=bin"]]);
+
+    await write({ main: "src/lib.ts" });
+    assert.deepEqual(units([]), [
+      ["src/lib.ts", "--crate-name", "both", "--out-dir", "target/dev", "--crate-type=dylib"],
+      ["src/main.ts", "--crate-name", "both", "--out-dir", "target/dev", "--crate-type=bin"],
+    ]);
+    assert.deepEqual(units(["--release"]).map((unit) => unit[4]), ["target/release", "target/release"]);
+
+    await write({ main: "src/lib.ts", bin: { one: "src/one.ts", two: "src/two.ts" } });
+    assert.deepEqual(units([]).map((unit) => unit.slice(0, 2).concat(unit[5] ?? "")), [
+      ["src/lib.ts", "--crate-name", "--crate-type=dylib"],
+      ["src/one.ts", "--crate-name", "--crate-type=bin"],
+      ["src/two.ts", "--crate-name", "--crate-type=bin"],
+    ]);
+    const several = run(project, ["run"]);
+    assert.equal(several.status, 1);
+    assert.match(several.stderr, /several executables, tsm run cannot choose: one, two/);
+
+    await write({ main: "src/lib.ts", bin: undefined });
+    assert.deepEqual(units([]).map((unit) => unit[5]), ["--crate-type=dylib"]);
+    const noBinary = run(project, ["run"]);
+    assert.equal(noBinary.status, 1);
+    assert.match(noBinary.stderr, /nothing to run: package\.json has no "bin"/);
+
+    await write({ bin: undefined });
+    const none = run(project, ["build"]);
+    assert.equal(none.status, 1);
+    assert.match(none.stderr, /neither "main" nor "bin"/);
+  });
+
+  test("test builds each test/**/*.ts as a binary in the dev profile, runs it, and the exit status decides", async () => {
+    assert.equal(run(scratch, ["new", "tested"]).status, 0);
+    const project = join(scratch, "tested");
+    const dir = join(project, "node_modules", "tsnc");
+    await rm(dir, { recursive: true, force: true });
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "package.json"), JSON.stringify({ name: "tsnc", version: "0.1.0", bin: { tsnc: "bin.js" } }));
+    await writeFile(join(dir, "bin.js"), compilerStandIn);
+    await mkdir(join(project, "test", "sub"), { recursive: true });
+    await writeFile(join(project, "test", "a.ts"), "pass\n");
+    await writeFile(join(project, "test", "sub", "b.ts"), "pass\n");
+    await writeFile(join(project, "test", "types.d.ts"), "export declare const x: number;\n");
+
+    const passing = run(project, ["test"]);
+    assert.equal(passing.status, 0, passing.stderr);
+    assert.match(passing.stdout, /running 2 tests\ntest test\/a\.ts \.\.\. ok\ntest test\/sub\/b\.ts \.\.\. ok\n\ntest result: ok\. 2 passed; 0 failed\n/);
+    const builds = passing.stdout.split("\n").filter((line) => line.startsWith("{")).map((line) => recorded(line).args);
+    assert.deepEqual(builds[0]?.slice(0, 7), ["test/a.ts", "--crate-name", "a", "--out-dir", "target/dev/test", "--crate-type=bin", "--emit=link"]);
+    assert.deepEqual(builds[1]?.slice(0, 5), ["test/sub/b.ts", "--crate-name", "b", "--out-dir", "target/dev/test/sub"]);
+
+    await writeFile(join(project, "test", "c.ts"), "fail\n");
+    const failing = run(project, ["test"]);
+    assert.equal(failing.status, 1);
+    assert.match(failing.stdout, /test test\/c\.ts \.\.\. FAILED\n/);
+    assert.match(failing.stdout, /test result: FAILED\. 2 passed; 1 failed\n/);
+
+    const filtered = run(project, ["test", "sub"]);
+    assert.equal(filtered.status, 0, filtered.stderr);
+    assert.match(filtered.stdout, /running 1 test\ntest test\/sub\/b\.ts \.\.\. ok\n/);
+
+    const release = run(project, ["test", "--release", "sub"]);
+    assert.equal(release.status, 0, release.stderr);
+    assert.deepEqual(recorded(release.stdout.split("\n").filter((line) => line.startsWith("{"))[0] ?? "").args.slice(0, 5), ["test/sub/b.ts", "--crate-name", "b", "--out-dir", "target/release/test/sub"]);
+    const profiled = run(project, ["test", "--profile", "missing"]);
+    assert.equal(profiled.status, 1);
+    assert.match(profiled.stderr, /unknown profile "missing"/);
+
+    await rm(join(project, "test"), { recursive: true });
+    const empty = run(project, ["test"]);
+    assert.equal(empty.status, 0, empty.stderr);
+    assert.match(empty.stdout, /running 0 tests\n\ntest result: ok\. 0 passed; 0 failed\n/);
+  });
+
+  test("test reaches the real tsnc", async () => {
+    assert.equal(run(scratch, ["new", "realtests"]).status, 0);
+    const project = join(scratch, "realtests");
+    await linkRealTsnc(project);
+    await mkdir(join(project, "test"));
+    await writeFile(join(project, "test", "a.ts"), "export {};\n");
     const result = run(project, ["test"]);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /tsm test is not defined yet/);
+    assert.match(result.stderr, /error: code generation is not implemented/);
   });
 
   test("npm's discovery: workspaces, --workspace, --prefix", async () => {
@@ -186,7 +310,9 @@ describe("tsm CLI", () => {
     for (const member of ["a", "b"]) {
       const dir = join(root, "packages", member);
       await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, "package.json"), JSON.stringify({ name: member, devDependencies: { tsnc: "*" } }));
+      await writeFile(join(dir, "package.json"), JSON.stringify({ name: member, bin: "src/main.ts", devDependencies: { tsnc: "*" } }));
+      await mkdir(join(dir, "src"));
+      await writeFile(join(dir, "src", "main.ts"), "export {};\n");
     }
     await useRecorder(root);
     const named = run(root, ["build", "--workspace", "b"]);

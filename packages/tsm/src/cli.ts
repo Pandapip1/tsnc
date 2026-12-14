@@ -1,10 +1,10 @@
 import { err, ok, type Result } from "tsnc/result";
-import type { Command } from "./args.js";
+import type { Command, ProfileSelection } from "./args.js";
 import { renderError, type IoError, type TsmError, type TsncResolveError } from "./errors.js";
 import { parseManifest, type ManifestDocument } from "./manifest.js";
-import { planNewPackage, type NewPackagePlan } from "./new-package.js";
-import { planBuild, type BuildPlan } from "./plan.js";
-import { resolveProfile } from "./profile.js";
+import { join } from "node:path";
+import { directoryOf, planNewPackage, type NewPackagePlan } from "./new-package.js";
+import { planBuild, planTests, type BuildPlan, type BuildUnit } from "./plan.js";
 
 export type ExitStatus =
   | { readonly kind: "exit"; readonly code: number }
@@ -15,6 +15,8 @@ export type Invocation = { readonly command: Command; readonly packages: readonl
 export type Io = {
   readonly invocation: (argv: readonly string[]) => Promise<Result<Invocation, TsmError>>;
   readonly readManifest: (dir: string) => Promise<Result<{ readonly path: string; readonly text: string }, IoError>>;
+  readonly fileNames: (dir: string, unit: BuildUnit) => Promise<Result<readonly string[], TsmError>>;
+  readonly listTests: (dir: string) => Promise<Result<readonly string[], IoError>>;
   readonly resolveTsnc: (dir: string) => Promise<Result<string, TsncResolveError>>;
   readonly tsncSpecifier: (projectDir: string) => Promise<Result<string, TsncResolveError>>;
   readonly createPackage: (plan: NewPackagePlan) => Promise<Result<null, IoError>>;
@@ -29,10 +31,10 @@ export const usage = `tsm: typescript manage
 Usage: tsm <command> [options]
 
 Commands:
-  new <name>        create a package in a new directory <name>
-  build             build the package
-  run [-- args]     build the package and run it, passing args to it
-  test [filter]     build and run the tests of the package
+  new <name>        create a package in a new directory (the part of <name> after any @scope/)
+  build             build the package as a library (its "main") and its "bin" entries as executables into target/<profile>/
+  run [-- args]     build the package and run its executable, passing args to it
+  test [filter]     build each test/**/*.ts as a binary and run it; the exit status decides
   help              print this text
 
 Options for build, run and test:
@@ -55,19 +57,70 @@ const loadManifest = async (io: Io, dir: string): Promise<Result<ManifestDocumen
 
 type Built = { readonly status: ExitStatus; readonly plan: BuildPlan };
 
+const buildUnits = async (
+  io: Io,
+  dir: string,
+  units: readonly BuildUnit[],
+): Promise<Result<ExitStatus, TsmError>> => {
+  const tsnc = await io.resolveTsnc(dir);
+  if (tsnc.kind === "err") return err({ kind: "tsnc", packageDir: dir, error: tsnc.error });
+  for (const unit of units) {
+    const ran = await io.runNode(tsnc.value, unit.tsncArgs, dir);
+    if (ran.kind === "err") return err({ kind: "io", error: ran.error });
+    if (!succeeded(ran.value)) return ok(ran.value);
+  }
+  return ok({ kind: "exit", code: 0 });
+};
+
 const buildPackage = async (
   io: Io,
   dir: string,
-  profile: Extract<Command, { readonly kind: "build" }>["profile"],
+  profile: ProfileSelection,
 ): Promise<Result<Built, TsmError>> => {
   const manifest = await loadManifest(io, dir);
   if (manifest.kind === "err") return manifest;
   const plan = planBuild(manifest.value, profile);
   if (plan.kind === "err") return err({ kind: "plan", packageDir: dir, error: plan.error });
-  const tsnc = await io.resolveTsnc(dir);
-  if (tsnc.kind === "err") return err({ kind: "tsnc", packageDir: dir, error: tsnc.error });
-  const ran = await io.runNode(tsnc.value, plan.value.tsncArgs, dir);
-  return ran.kind === "err" ? err({ kind: "io", error: ran.error }) : ok({ status: ran.value, plan: plan.value });
+  const status = await buildUnits(io, dir, plan.value.units);
+  return status.kind === "err" ? status : ok({ status: status.value, plan: plan.value });
+};
+
+const programOf = async (io: Io, dir: string, unit: BuildUnit): Promise<Result<string, TsmError>> => {
+  const names = await io.fileNames(dir, unit);
+  if (names.kind === "err") return names;
+  const [file] = names.value;
+  return file === undefined
+    ? err({ kind: "plan", packageDir: dir, error: { kind: "no-output-name" } })
+    : ok(join(unit.outDir, file));
+};
+
+const testPackage = async (
+  io: Io,
+  dir: string,
+  profile: ProfileSelection,
+  filter: string | null,
+): Promise<Result<ExitStatus, TsmError>> => {
+  const manifest = await loadManifest(io, dir);
+  if (manifest.kind === "err") return manifest;
+  const listed = await io.listTests(dir);
+  if (listed.kind === "err") return err({ kind: "io", error: listed.error });
+  const plan = planTests(manifest.value, profile, listed.value.filter((file) => filter === null || file.includes(filter)));
+  if (plan.kind === "err") return err({ kind: "plan", packageDir: dir, error: plan.error });
+  const built = await buildUnits(io, dir, plan.value.tests.map((test) => test.unit));
+  if (built.kind === "err" || !succeeded(built.value)) return built;
+  io.stdout(`running ${plan.value.tests.length} test${plan.value.tests.length === 1 ? "" : "s"}\n`);
+  let failed = 0;
+  for (const test of plan.value.tests) {
+    const program = await programOf(io, dir, test.unit);
+    if (program.kind === "err") return program;
+    const ran = await io.runProgram(program.value, [], dir);
+    if (ran.kind === "err") return err({ kind: "io", error: ran.error });
+    const passed = succeeded(ran.value);
+    failed += passed ? 0 : 1;
+    io.stdout(`test ${test.input} ... ${passed ? "ok" : ran.value.kind === "signal" ? `FAILED (${ran.value.signal})` : "FAILED"}\n`);
+  }
+  io.stdout(`\ntest result: ${failed === 0 ? "ok" : "FAILED"}. ${plan.value.tests.length - failed} passed; ${failed} failed\n`);
+  return ok({ kind: "exit", code: failed === 0 ? 0 : 1 });
 };
 
 const forEachPackage = async (
@@ -88,8 +141,9 @@ const execute = async (invocation: Invocation, io: Io): Promise<Result<ExitStatu
       io.stdout(usage);
       return ok({ kind: "exit", code: 0 });
     case "new": {
-      const specifier = await io.tsncSpecifier(command.name);
-      if (specifier.kind === "err") return err({ kind: "tsnc", packageDir: command.name, error: specifier.error });
+      const directory = directoryOf(command.name);
+      const specifier = await io.tsncSpecifier(directory);
+      if (specifier.kind === "err") return err({ kind: "tsnc", packageDir: directory, error: specifier.error });
       const plan = planNewPackage(command.name, specifier.value);
       if (plan.kind === "err") return err({ kind: "package-name", error: plan.error });
       const created = await io.createPackage(plan.value);
@@ -107,19 +161,19 @@ const execute = async (invocation: Invocation, io: Io): Promise<Result<ExitStatu
         const built = await buildPackage(io, dir, command.profile);
         if (built.kind === "err") return built;
         if (!succeeded(built.value.status)) return ok(built.value.status);
-        const ran = await io.runProgram(built.value.plan.output, command.args, dir);
+        const [executable, ...others] = built.value.plan.executables;
+        if (executable === undefined) return err({ kind: "plan", packageDir: dir, error: { kind: "no-binary" } });
+        if (others.length > 0) {
+          const names = built.value.plan.executables.map((candidate) => candidate.name);
+          return err({ kind: "plan", packageDir: dir, error: { kind: "several-binaries", names } });
+        }
+        const program = await programOf(io, dir, executable.unit);
+        if (program.kind === "err") return program;
+        const ran = await io.runProgram(program.value, command.args, dir);
         return ran.kind === "err" ? err({ kind: "io", error: ran.error }) : ok(ran.value);
       });
     case "test":
-      return forEachPackage(packages, async (dir) => {
-        const manifest = await loadManifest(io, dir);
-        if (manifest.kind === "err") return manifest;
-        const profile = resolveProfile(manifest.value.manifest.get("tsm"), "dev");
-        if (profile.kind === "err") {
-          return err({ kind: "plan", packageDir: dir, error: { kind: "profile", error: profile.error } });
-        }
-        return err({ kind: "tests-not-defined" });
-      });
+      return forEachPackage(packages, (dir) => testPackage(io, dir, command.profile, command.filter));
   }
 };
 
