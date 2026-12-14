@@ -10,11 +10,13 @@ New work goes here the moment it appears. Items marked "waiting on user" depend 
 
 ## Waiting on user
 
-- tsm CLI skeleton (package.json handling): needs the repo and package layout and the bootstrap stage structure (DESIGN.md Q9, Q10).
-- Everything in the compiler and runtime: needs DESIGN.md Q1 to Q8.
+- tsm CLI skeleton (package.json handling): needs the bootstrap stages, repo layout and lockfile format (DESIGN.md Q13, Q14, Q15).
+- Everything in the compiler and runtime: needs DESIGN.md Q1 to Q12.
 
 ## Later
 
 - Node's own test suite runner for fs, path, process, timers, Buffer.
 - Differential corpus: fuzzer and real-world programs (DESIGN.md open question).
 - CI for macOS arm64, Linux x86_64, Linux arm64, Windows x86_64.
+- Fork microsoft/TypeScript at v6.0.3 if Q1 picks option A.
+- Heap census at exit in every harness, if Q4's definition of "never leak" is accepted.
