@@ -126,7 +126,7 @@ b3: handler=none
   jump edge=b1
 b1: handler=none
   %7 = forInNext it=%4${sp}
-  %8 = binary o="===" a=%7 b=%1${sp}
+  %8 = binary o="===" a=%7 b=%5${sp}
   branch cond=%8 then=b2 else=b3
 b2: handler=none
   %9 = boxLoad box=%6${sp}
