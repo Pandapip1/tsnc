@@ -32,6 +32,7 @@ LLVM facts are from the LLVM 23.1.0 documentation (LangRef, Coroutines, Exceptio
 22. Answers to the section 22 questions (D85 to D99)
 23. Answers to the section 23 questions (D109 to D114)
 24. Static cells and the realm (D120)
+25. Order-dependent constructs (D133, D138, D143)
 
 ---
 
@@ -1716,7 +1717,7 @@ No root locations are needed, because roots come from counts.
 
 - **Start.** A full trace starts when the bytes allocated since the last cycle ended exceed `max(minimum, factor × live bytes at that end)`, checked in the allocation slow path. It also starts at an event-loop turn boundary if the threshold is half reached, when a test calls `liveCellsAfterCollection()` (which runs the cycle to completion), and at exit (D4, run to completion).
 - **Increments.** While a cycle runs, each allocation slow path does work proportional to the bytes allocated since the last increment, and each event-loop turn boundary does one bounded increment. The proportion is set so the cycle ends before the heap can double (Q18). An increment visits whole cells and never stops inside one.
-- **Determinism.** Starts and increments depend only on allocation sizes and turn boundaries. Every walk goes in allocation order (pages in creation order, slots in order), never by address. FR sets are static data. The only visible effects, WeakRef clearing and FinalizationRegistry jobs, happen at the end of the sweep, in registration order. The same program with the same input runs the same increments and frees the same cells at the same points on every run (D13, D17).
+- **Determinism.** Starts and increments depend only on allocation sizes and turn boundaries. Every walk goes in allocation order (pages in creation order, slots in order), never by address. FR sets are static data. The only visible effects, WeakRef clearing and FinalizationRegistry jobs, happen at the end of the sweep, in registration order. A synchronous program, and the part of a program that runs before its first I/O completion or timer, runs the same increments and frees the same cells at the same points on every run with the same input (D13, D17). An asynchronous program does not get that promise: the scheduler delivers I/O completions in arrival order (D144), so the order of allocations, and with it collection starts, increments, WeakRef clearing and FinalizationRegistry jobs, can differ between runs with the same input. A run is reproducible given the same input and the same order of I/O arrivals. A compiled loop-and-wait region (D144) is reproducible on its own only under two conditions: it is entered in the same heap state, and nothing allocates in arrival order during the wait. Whether completions are turned into heap cells as they arrive or only after the wait, which decides the second condition, is EL2 in docs/questions-pending.md.
 
 ### 19.6 `liveCells()` (D84, D92)
 
@@ -1954,12 +1955,13 @@ The question texts follow for reference.
 
 ## 24. Static cells and the realm (D120)
 
-The realm (the global object, the intrinsic prototypes and constructors, the built-in functions) is static in the image: immortal static cells with the header's `static` bit set (D120). JS code mutates these cells (`globalThis.x = o`, `Array.prototype.f = g`), so static cells come to hold references to heap cells. This section gives the rules that follow from the existing design. The choices it raises are open questions in docs/questions-pending.md (IG6, ST1 to ST5) and are not decided here.
+The realm (the global object, the intrinsic prototypes and constructors, the built-in functions) is static in the image: immortal static cells with the header's `static` bit set (D120). JS code mutates these cells (`globalThis.x = o`, `Array.prototype.f = g`), so static cells come to hold references to heap cells. This section applies D120 and D146 and D150 to D154.
 
 ### 24.1 What a static cell is
 
 - A cell whose header has the `static` bit set. It lives in the image, outside the heap pages, so it has no per-page side-table entry.
-- Its rcword count is never read or written: `retain` and `release` test the `static` bit and do nothing (section 13.2). It is never freed, never an ORC candidate, and never counted by the census or by `liveCells()` (19.6).
+- **The table (D150).** `LModule.staticCells: StaticCell[]`, indexed by `StaticCellId`; `staticCell` names a cell by `StaticCellId`, and its symbol is derived at emission. `StaticCell` is a sum: `string`, `shape`, `templateObject`, `object` (shape plus initial slot values, each an immediate or a `StaticCellId`), `function` (shape, the runtime function it runs, initial slots), `array`. The realm's objects and functions come from a declarative realm table in `packages/runtime` (D150), which the compiler turns into `StaticCell`s.
+- **Counts (D153).** The `static` bit means an infinite count. The rcword count is never read or written: `retain` and `release` test the `static` bit and do nothing (section 13.2). A static cell is never freed, never an ORC candidate, and never counted by the census or by `liveCells()` (19.6).
 - Its rcword carries the D88 allocation-site id of the `builtin` allocation site it stands for (section 16.2, `AllocSiteRef.builtin`), or of the literal's site for strings and template objects, so the allocation-site map (19.4) gives each of its fields a `HeapLoc` like any other cell's.
 - **Read-only or writable.** A static cell goes in a read-only section exactly when no word of it can be written at run time: its kind is `stringFlat8`, `stringFlat16`, `bigint` or `symbol`, or it is a template object (frozen, section 4.3). Any field of such a cell that the runtime would otherwise fill lazily (for example a string hash, if the layout has one) is filled by the compiler in the image. Every other static cell (realm objects, built-in functions, static shapes) goes in a writable section.
 - In the image, a static cell refers only to other static cells and to immediates. References to heap cells appear only at run time, through stores.
@@ -1970,6 +1972,7 @@ The realm (the global object, the intrinsic prototypes and constructors, the bui
 A field of a static cell is a heap location like any other (section 16.2): the global object's slots are `global` locations, other realm objects' slots are `prop`/`elem` locations of their `builtin` allocation site.
 
 - **Stores.** A store into a static cell's field is an ordinary barriered store (L16): it consumes an owned value, so the static cell holds a counted reference to the target, and it updates heap counts as in section 19.3: `hc(new) += 1`, `hc(old) −= 1`. A reference held by a static cell is a heap reference.
+- **Remembered set (D146).** The barrier also records the holder: a store of a heap reference into a static cell adds that cell to the remembered set, once. How the barrier knows a cell is already in the set, and whether a cell ever leaves it, is ST6.
 - **Stores of static cells.** A reference to a static cell stored anywhere changes no count and no heap count (the target has neither).
 - **Growth.** When a static object outgrows its inline slots, its out-of-line slot array is a heap cell allocated at run time and stored into the static object through the barrier, like any other object (section 6.1).
 - **Why heap and not root.** D71 requires a global, or data reachable only from built-ins, to be freed once no future read reaches it, so these edges must be filtered by FR like every other heap edge. Counting them as heap references is what makes them edges.
@@ -1978,15 +1981,39 @@ Section 16.6 is updated to match: the global object is a static cell; each globa
 
 ### 24.3 The collector
 
-- **Static cells are live.** They are never freed. A static cell that holds a heap reference must have its fields scanned with FR filtering in a full trace (each white heap target whose location is in FR_A is greyed), or that target would be freed while reachable from a live location. Which static cells the root walk visits to guarantee this is ST3; how they count as roots, given that sections 19.1 and 19.4 read roots from counts and static cells have none, is ST4.
-- **Sweep.** Static cells are black, so the sweep stores `empty` into each of their fields that points to a white cell (a dead edge into a dead cell), exactly as for a black heap cell. The sweep visits pages in allocation order (19.2) and, in addition, the same static cells the root walk visits (ST3's region), so it reaches every static field that can point to a heap cell.
+- **Roots (D153, D146).** A static cell's count is infinite, so by 19.1's rule (refcount above heap count) it is a root, and 19.1 and 19.4 stand as written: roots come from counts, and no root locations are needed. The root walk visits pages in allocation order and, in addition, the cells of the remembered set, in the order they were added; each white heap target in a remembered cell's fields whose location is in FR_A is greyed. A static cell outside the set holds no heap reference, so it has nothing to scan.
+- **Sweep.** Static cells are black, so the sweep stores `empty` into each of their fields that points to a white cell (a dead edge into a dead cell), exactly as for a black heap cell. The sweep visits pages in allocation order and, in addition, the cells of the remembered set, so it reaches every static field that can point to a heap cell.
 - **Cycle-collection scope.** Static cells are never candidates and never inside a candidate subgraph. A reference from a static cell into the subgraph is an outside reference, so a cell held by a static cell is never freed by cycle collection; only the full trace, with FR filtering, frees data held only by the realm.
 - **Barrier while marking.** The deletion and insertion halves (section 19.3) apply to stores into static cells like any other store.
+- **D150's `tsnc_staticroots` section and D146's remembered set.** Both were accepted as the way the root walk finds static cells. With the remembered set, the barrier sees every static cell that comes to hold a heap reference, so the section has no reader in the root walk. Whether the section stays, and for what, is ST7.
 
 ### 24.4 Exit
 
-The exit cycle has no active points, so FR_A is empty and every edge is dead (section 19.7). Static cells are black, so the sweep clears every field that points to a heap cell in the static cells it visits (ST3's region, which holds every static cell with a heap reference) and frees those heap cells. Heap cells held only by the realm are therefore freed at exit and never survive into the census. A heap cell that survives is one with refcount above its heap count: an unbalanced count, reported by the census (D119) with its allocation site. WeakRef clearing and FinalizationRegistry jobs at this sweep are ST1.
+The exit cycle has no active points, so FR_A is empty and every edge is dead (section 19.7). Static cells are black, so the sweep clears every field that points to a heap cell in the remembered set's cells and frees those heap cells. Heap cells held only by the realm are therefore freed at exit and never survive into the census. A heap cell that survives is one with refcount above its heap count: an unbalanced count, reported by the census (D119) with its allocation site. At this sweep WeakRefs are cleared and FinalizationRegistry jobs are dropped, not run, as Node does (D151).
 
 ### 24.5 Which image holds the realm, and run-time realms
 
-With shared libraries (D22, D101) several images are loaded; which one holds the realm is ST5. `$262.createRealm()` and ShadowRealm need realms created at run time; how they are built is ST2.
+- **The executable holds the realm (D154).** With shared libraries (D22, D101), the realm and the runtime live in the executable's image; libraries are linked without them and import their symbols, which the loader resolves to the executable's copies. The C++ host case (D39's `tsm::Runtime`) is asked again when that is built.
+- **Run-time realms (D152).** `$262.createRealm()` and ShadowRealm clone the image's realm into heap cells: ordinary counted cells, freed like any data.
+
+---
+
+## 25. Order-dependent constructs (D133, D138, D143)
+
+D133 and D138 require every pair of concurrently pending activities to commute: both orders give the same state and the same observable behaviour (D139), proven by the solver, with `unknown` a compile error. D143 makes one exception: `Promise.race`, timeouts and cancellation are allowed when the code handles both outcomes. This section states the parts of that exception that D143 settles. Its scope (RC2), what happens to the losing activities' later effects (RC3) and what "handles" requires (RC1) are open questions in docs/questions-pending.md.
+
+### 25.1 Order-dependent points
+
+An order-dependent point is a construct named by D143 whose result depends on which of several concurrent activities settled first:
+
+- **A race:** the settlement of `Promise.race(xs)` whose inputs are settled by concurrent activities. A timeout is a race with a timer: `Promise.race([op, timer])`.
+- **A cancellation:** the point where an activity observes that another activity cancelled it.
+
+Which constructs count as cancellation (only `AbortSignal`, or also other channels), and whether `Promise.any` counts as a race, is RC2. Nothing else is an order-dependent point: any other read of a location that a concurrent activity may write stays under D133 and D138.
+
+The outcome of a point is what differs: for a race, which input settled first and whether it fulfilled or rejected; for a cancellation, whether the cancellation was observed.
+
+### 25.2 What D143 settles
+
+- **Only the outcome may differ.** Any difference in state or output between orders must come from the outcome of an order-dependent point. A program with no order-dependent point is deterministic in state and output (D139), as D133 requires.
+- **Each possible outcome is checked.** The code after a point is checked once per possible outcome, symbolically: the solver treats the outcome as an input with one value per possibility, and D138 applies under each.
