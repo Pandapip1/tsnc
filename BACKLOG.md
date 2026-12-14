@@ -23,8 +23,11 @@ Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U
 - Regex early errors: the pass parses patterns with the host engine (V8 under bootstrap), so behaviour differs between bootstrap and self-host; must use tsnc's own pattern parser (CS13).
 - TS fork misparses to fix in Pandapip1/TypeScript `ours`: `let` + newline, `for (let in ...)`, top-level `await` before a template literal (13 tests); plus the 74 known rejections.
 - D110: specify the combined colour state of cycle collection during a full trace in docs/ir.md (every combination of the two scopes' states). Not needed by the slice (trace runs to completion there) but needed before the incremental tracer (D90).
-- LLVM frame-map finish: owned by the LLVM agent; clang-format done, rebuild and suites running on edamame.
-- llvm-bindings dispose loop: 18 MiB RSS growth left after basic finalizers (was 162 MiB); find what holds it.
+- Done: LLVM frame maps, Pandapip1/llvm-project `ours` = `coro-frame-maps` e603d6083d (tag 23.1.5 + patch), `coro-frame-maps-main` 2b22520aa2; all suites green on both (Coroutines 166/177, Transforms, Bitcode, Verifier, X86, AArch64, 0 failures). Nix packaging question pending from the LLVM agent.
+- Upstream the CoroSplit frame-map patch (needs approval to send).
+- llvm-bindings dispose loop growth (~2.2 KB/iteration) is node-addon-api 8.9.2 deferring napi_delete_reference under NAPI_EXPERIMENTAL (TODO for nodejs/node#55620); immediate delete levels RSS at 99 MiB. Fix in fork Pandapip1/node-addon-api (running), point the binding at it.
+- Upstream the node-addon-api Reference fix (needs approval to send).
+- macOS proof 21/24: 3 link checks fail on ld "built for newer macOS (27.2) than being linked (14.0)"; question MAC1 (minimum macOS version; rec. toolchain deployment target).
 - Planner questions now 20: IG6 static-cell table, IG7 L15 vs select/intrinsic (codegen-plan 77ec22c).
 
 ## Running

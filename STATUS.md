@@ -22,12 +22,12 @@ Not running yet: no compiled output.
 - Workspace, typed package.json and package-lock v3 library, tsnc frontend.
 - Harness: test262, differential, compare, fixed-point check; self-check 6/6.
 - tsnc driver (rustc-style flags, JSON diagnostics) and tsm new/build/run/test with profiles.
+- LLVM fork frame maps (D29, D62, D104): Pandapip1/llvm-project `ours` e603d6083d, suites green on 23.1.5 and main.
 - musl fork Pandapip1/musl `ours` 85c1e34 (D68); GNU ld fix in Pandapip1/binutils-gdb `ours`.
 
 ## Running
 
 - IR code (branch `ir`): rebase onto main, apply sections 21 to 23, review, merge.
-- LLVM fork coroutine frame maps (D29, D62): clang-format done, rebuild and suites on edamame.
 - Early-error pass (D100, branch `early-errors`): restoring Node, then continuing.
-- llvm-bindings fork `ours` c29bf17 (D108 experimental build): every branch green alone, Linux x86_64 proof 24/24 (llvm-proof f218289); macOS proof next; 18 MiB residual RSS in the dispose loop under investigation.
+- llvm-bindings fork `ours` c29bf17 (D108 experimental build): every branch green alone, Linux x86_64 proof 24/24 (llvm-proof f218289); macOS proof 21/24 (MAC1 question); dispose-loop growth traced to node-addon-api, fix in a fork running.
 - tsm-n20 (D69, D70): waits on the llvm-bindings `Triple` wrapper.
