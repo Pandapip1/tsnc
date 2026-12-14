@@ -162,3 +162,32 @@ Recommendation: **A**. It matches the user's "depending on the implementation".
 
 Recommendation: **A**, since D133 has no exception; the user may want B for timeouts.
 
+## Event loop
+
+### EL1. Deterministic scheduling instead of an event loop (user idea, to evaluate)
+
+The user: "Consider also not using a 'true' event loop and instead for things that return a promise because they are actually async-able (like http), we instead make a condvar (or equivalent), then move on. If we have no more work to do, we sleep until the condvar wakes us up. For example, sending off a bunch of http requests at the same time could simply be compiled deterministically as 'send off all the http requests then while at least one isn't done, sleep', rather than as an event loop."
+
+**How it pairs with D133.** D133 proves that concurrent activities commute. Once they do, every order gives the same state and output, so the compiler may pick one fixed order and the program becomes deterministic by construction. Real I/O then decides only when a wait ends, never what runs next.
+
+**What it must still match:**
+- **ECMA-262 job order.** Promise reactions run in FIFO order of enqueueing, and test262 observes it (logs from interleaved `then` chains). That order is fixed by the spec, so it is not a choice the schedule can make (R5 A treats spec-fixed orders as sequential). Every option keeps the spec's job queue; only the order in which I/O completions enter it is free.
+- **Node's phases.** `process.nextTick` before promise jobs, then timers, I/O callbacks, `setImmediate`, close callbacks; Node's test suite checks these relative orders. A fixed schedule must be one that Node could produce. Node itself is not deterministic in places (`setTimeout(0)` against `setImmediate` in the main module), so a fixed pick is allowed there.
+- **libuv** (the current decision) stays as the I/O layer in every option: it issues the requests, owns the sockets, files, timers and child processes, and a "sleep until the condvar wakes us" is `uv_run` with `UV_RUN_ONCE` until the awaited request completes. Nothing replaces libuv; what changes is who decides which completion JS sees next.
+- **Code the compiler cannot see** (eval'd code, D45; C++ hosts calling exports, D39) creates promises, timers and requests at run time, so its schedule cannot be fixed at compile time.
+- **Unbounded or dynamic async.** A loop that spawns N tasks has no static shape beyond "for each task, in creation order"; a server accepting connections handles them in accept order, which is external input. Determinism there can only mean: the same inputs in the same order give the same run.
+
+Options:
+- **A. Full static scheduling.** The compiler emits straight-line code with explicit waits ("start all requests; wait for request 1; run its continuation; wait for request 2; ..."). Cost: impossible for eval, C++ hosts, dynamic spawning and servers; those would be compile errors (a fence against valid programs, D16 and D45). Head-of-line delay: request 3's continuation waits for request 1 even if 3 finished first.
+- **B. One deterministic scheduler, specialised where the schedule is known.** The runtime has one scheduler: the spec's job queue, Node's phases, and I/O completions delivered in issue order (not arrival order); when nothing is runnable it sleeps in libuv until the next completion in that order arrives. Where the compiler can compute the scheduler's behaviour at compile time (a fixed set of requests started together), it partially evaluates the same scheduler into straight-line waits; that is the scheduler's own behaviour inlined, not a second mechanism, so eval, hosts and servers use the same scheduler unspecialised. Cost: head-of-line delay as in A (results are delivered in issue order); a scheduler unlike Node's in timing (never in output, given D133); the specialisation is a compiler pass to build and verify.
+- **C. Keep the event loop.** libuv delivers completions in arrival order, as Node does. Cost: runs differ from each other in schedule, though not in output once D133 holds; everything that depends on the schedule (below) is no longer reproducible.
+
+Interaction with the memory machinery:
+
+| | A | B | C |
+| --- | --- | --- | --- |
+| Leak census (D119) | unchanged: runs after the last wait | unchanged: runs when the scheduler is idle | unchanged: runs when the loop is idle |
+| Cycle collection at turn boundaries (D124) | no turns exist; each wait becomes the boundary | each scheduler step is a turn boundary, in a fixed order | turn boundaries follow arrival order |
+| `liveCells()` timing (D92, 19.5) | deterministic | deterministic: the same program and inputs collect at the same points | varies with I/O timing, so a test that checks `liveCells()` across async work can flake |
+
+Recommendation: **B**. It gives the determinism the user describes wherever the program allows it, keeps one mechanism for everything else, keeps libuv, and makes the collector's timing (19.5) reproducible for async programs too. It needs D133 (R1) first, and it decides the shape of U13's job queue.
