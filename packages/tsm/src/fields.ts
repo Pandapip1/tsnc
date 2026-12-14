@@ -1,5 +1,5 @@
 import type { JsonRecord, JsonValue } from "./json.js";
-import { err, ok, type Result } from "./result.js";
+import { err, ok, type Result } from "tsnc/result";
 
 export type WrongShape = { readonly kind: "wrong-shape" };
 

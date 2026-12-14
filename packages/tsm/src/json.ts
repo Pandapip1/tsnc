@@ -1,5 +1,5 @@
 import parseJsonEvenBetter from "json-parse-even-better-errors";
-import { err, ok, type Result } from "./result.js";
+import { err, ok, type Result } from "tsnc/result";
 
 export type JsonValue =
   | null

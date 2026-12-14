@@ -14,7 +14,7 @@ import {
   type StringMap,
 } from "./json.js";
 import { isWorkspaces, type Workspaces } from "./manifest.js";
-import { err, ok, type Result } from "./result.js";
+import { err, ok, type Result } from "tsnc/result";
 
 export type LockPackageFields = {
   readonly name: string;

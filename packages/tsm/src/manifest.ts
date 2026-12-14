@@ -16,7 +16,7 @@ import {
   type StringMap,
 } from "./json.js";
 import { tsmCodec, type TsmField, type TsmFieldError } from "./profile.js";
-import { err, ok, type Result } from "./result.js";
+import { err, ok, type Result } from "tsnc/result";
 
 export type ModuleType = "module" | "commonjs";
 
