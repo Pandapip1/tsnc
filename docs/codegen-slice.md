@@ -4,14 +4,18 @@ Plan for the top-priority item in BACKLOG.md: a working compiler with the memory
 
 Pipeline: TS source -> HIR₀ -> LIR-pre -> Perceus -> LIR -> LLVM IR (llvm-bindings fork, experimental Node-API build, D108) -> object -> linked executable that runs.
 
-This plan stays inside DESIGN.md (D1 to D114) and docs/ir.md. Every shape choice they do not settle is a question in [questions-pending.md](questions-pending.md), cited here as **(CSn)**, **(IGn)** or **(EE1)**. A unit marked "blocked by" a question does not start until the user answers it.
+This plan stays inside DESIGN.md (D1 to D133) and docs/ir.md. Every shape choice they do not settle is a question in [questions-pending.md](questions-pending.md), cited here by its id (IGn, STn, CS13, Rn). A unit marked "blocked by" a question does not start until the user answers it. Answered questions are cited by their decision (D115 to D132).
+
+**Scope (D115).** The slice is everything needed to self-host: the language, built-ins and Node APIs that tsnc's own source uses, measured by `tools/lang-census` over the compiler, tsm, tsm's npm dependencies, the runtime and TypeScript 6.0.3's `lib/typescript.js`. Its output is committed as [tools/lang-census/census.md](../tools/lang-census/census.md). The slice ends with tsnc compiling itself (U18). The census reruns whenever the self-host set changes; a construct it newly finds joins the unit that owns it.
 
 ## Rules every unit follows
 
 - **Memory machinery from the first program.** Perceus counts (D3), the cycle collector at both scopes (D4, D89, D110), heap counts kept by the store barrier (section 19.3), the exit census (D4, D84) and `liveCells()` / `liveCellsAfterCollection()` (D92) all exist before the first program runs. No unit compiles a program without them.
-- **Every test checks the census.** Every e2e test compiles a program, runs it, compares stdout and exit status, and fails if the census reports a live cell (CS5 decides how the result reaches the test).
+- **Every test checks the census.** Every executable runs the leak census in every build; survivors print as a per-allocation-site report on stderr and the process exits with status 70 (D119). Every harness therefore fails a leaking test through the exit status with no extra wiring.
 - **Every pass is verified.** `verifyHir` after every HIR pass, `verifyLir` on LIR-pre, `verifyLirCounted` (L1 to L16, including the balance rule L13) after Perceus, LLVM's verifier on every emitted module. A verifier failure is a compiler bug, never repaired (section 1).
-- **The runtime is TS on `tsnc:intrinsics`** (D8, D98), compiled by tsnc through the same pipeline, Perceus included. C only for OS glue in a small shim (libuv, memory from the OS, process exit).
+- **The runtime is TS on `tsnc:intrinsics`** (D8, D98), compiled by tsnc through the same pipeline, Perceus included, and linked into the program's LLVM module (D118). Its ABI (runtime functions, cell layouts) is declared in typed TS tables, checked against the compiled bodies (D122). C only for OS glue in a small shim: page mapping (D123), libuv, process exit.
+- **Constructs not yet implemented** are a compile error `not yet implemented: <construct>` with the span (D126, an approved exception to principle 3). It disappears construct by construct as units land.
+- **Generic first (D116).** Every JS op lowers to a runtime call; borrow inference lands in U2; speculation and the other optimising passes in U8.
 - **Nothing blocks what comes later.** The incremental tracer (D90), SMT eval narrowing (D78), speculation (D7), coroutines (D11, D29) and eval (D45) plug into the shapes built here: the full trace is the 19.2 phase machine from the start (run to completion in the slice), the barrier keeps heap counts from the start, liveness tables use the 19.4 format from the start, and every function gets its direct and generic entries (D61) from the start.
 - **Test time.** The e2e suite stays under 5 minutes, measured (project memory: test speed).
 - **Commits.** Per the user's rules: `[WIP]`/`[UNTESTED]` only on work branches, one topic per commit, `Assisted-by: Claude Code`.
@@ -20,17 +24,16 @@ This plan stays inside DESIGN.md (D1 to D114) and docs/ir.md. Every shape choice
 
 | Item | Where | Needed by |
 | --- | --- | --- |
-| IR code merged to main, with sections 21 to 23 applied and IG1 to IG5 answered | branch `ir` (being rebased) | every unit |
-| llvm-bindings fork built with `NAPI_EXPERIMENTAL` and pure finalizers (D105, D108); the dispose loop passes (it failed on `llvm-proof` 11ebbb3: RSS 171.8 to 333.8 MiB) | Pandapip1/llvm-bindings `ours`, proof on `llvm-proof` | U1 |
+| IR code merged with D127 to D131 applied, and IG6 to IG9 answered | branch `ir` (f3cd651 under review) | every unit |
+| llvm-bindings fork: `ours` c29bf17 built with `NAPI_EXPERIMENTAL` and basic finalizers (D105, D108); proof 24/24 on Linux. The dispose loop still grows 18 MiB (down from 162 MiB); being investigated | Pandapip1/llvm-bindings `ours`, proof on `llvm-proof` | U1 (U1e can start; the dispose growth must be fixed before U18) |
+| LLVM coroutine frame-map fork (D29, D62, D104), owned by the LLVM agent | Pandapip1/llvm-project `coro-frame-maps` | U13: on the critical path, since the census finds generators and async functions in the self-host set |
 | LLVM 23 through nix (`llvmPackages_23`, D20 shared libLLVM) | flake.nix | U1 |
-
-The LLVM coroutine frame-map fork (D29) is not needed until generators and async functions (after the slice).
 
 ## Units
 
 The plan is a walking skeleton first (U1: one small program through every stage, with the whole memory machinery), then vertical units that each widen the language through every stage. The runtime is compiled by tsnc itself, so the frontend must handle every construct the runtime source uses; runtime source only uses constructs that have landed.
 
-Order: U1, then U2 to U5 in order (each needs the previous one's runtime code), U6 and U7 after U5, U8 after U6. Language scope is CS1; stage order is CS2.
+Order: U1, then U2 to U6 in order (each needs the previous one's runtime code), U7 after U6, then the census-driven units U9 to U15 in the order below (most-used constructs first), U16 and U17 for D133, and U18 self-hosting. U8 (speculation, D116) runs beside U9 to U15 and must land before U18. The critical path is U1 to U6, U13 (waits on the frame-map fork), U16, U17, U18.
 
 ### U1. Walking skeleton
 
@@ -38,43 +41,43 @@ Program: `console.log(1 + 2); console.log("a" + "b");` and a runtime written in 
 
 | Part | Owns | Implements | Blocked by |
 | --- | --- | --- | --- |
-| U1a intrinsics table | `packages/intrinsics/` (new workspace): the typed table (D98), the generated `tsnc:intrinsics` declaration file, the Node implementation on a simulated heap (section 14.1) | D8, D67, D98; groups: integer and float arithmetic, raw loads and stores, pointer arithmetic, tagging (3.1), header and shape access (3.2), retain and release for raw-held references, C calls | IG2 |
-| U1b frontend to HIR₀ | `packages/tsnc/src/hir-build/` (scope analysis 7.1, lowering 7.2 for the U1 subset, hints 7.3) | D47, D49, D51, D52, D57 (only what U1 needs); constants, `binary`, `globalLoad`, `getProp`, `call`, functions, `if`/`while`/`for`, `let`/`const` as SSA, intrinsic imports (H13, 21.6) | CS1, IG4 |
-| U1c HIR₀ to LIR-pre | `packages/tsnc/src/lir-build/` (9.1, 9.3, 9.4, 9.5) | D48, D61 (direct and generic entries, `tailcc`), D97; generic ops become `invoke` of runtime functions | CS2, CS8 |
-| U1d Perceus | `packages/tsnc/src/ownership/` (10.3; borrow inference 10.2 per CS2) | D2, D3; balance check L13 runs after it | IG5, CS2 |
-| U1e LLVM emission | `packages/tsnc/src/llvm/` (13.1, 13.2 without coroutines, 13.3 landing pads, 13.4, 13.5 `tsnc_liveness`, 13.6) | D10, D38, D61, D63 (`ptr addrspace(1)`, non-integral), D97, D105, D108 | IG6 |
-| U1f runtime core | `packages/runtime/` (new workspace): allocator and pages, header and rcword (3.2, D88 site ids), retain/release slow paths, count overflow side table (D109), free with release of children by trace layout, heap counts through the barrier's always-on half (19.3), shapes and transitions (6.1), flat strings (D12), the global object and `console.log` for numbers and strings | D4, D6, D12, D50, D88, D109 | CS6, CS7, CS8, CS9 |
-| U1g collector | `packages/runtime/src/collector/` and the compiler side of `tsnc_liveness` in `packages/tsnc/src/liveness/` | D4, D89, D110: one algorithm, two scopes. Cycle-collection scope over ORC's candidate buffer (trial deletion, collect-white rule 12.3); full trace as the 19.2 phase machine, run to completion at exit and by `liveCellsAfterCollection()`. D91 BDD tables and the allocation-site map (19.4). D92 intrinsics. Exit census (D4, D84) with a per-site report of survivors | CS3, CS5, CS10 |
-| U1h startup and linking | `packages/runtime/shim/` (C), `packages/tsnc/src/link/`, the code-generation step in `packages/tsnc/src/compile.ts` (replacing "code generation is not implemented") | D20, D39's order (initialise, run, final collection, census), libuv loop (event-loop decision); tsm `build`/`run` use it | CS4, CS6 |
-| U1i e2e runner | `packages/tsnc/test/e2e/` (programs, expected output, runner) | D4 "checked in every test", D17 (each e2e program also runs under Node; exit status, stdout and first stderr line must match) | CS5 |
+| U1a intrinsics table | `packages/intrinsics/` (new workspace): the typed table (D98), the generated `tsnc:intrinsics` declaration file, the Node implementation on a simulated heap (section 14.1) | D8, D67, D98, D128 (plain string names in the global table); groups: integer and float arithmetic, raw loads and stores, pointer arithmetic, tagging (3.1), header and shape access (3.2), retain and release for raw-held references, C calls | IG9 |
+| U1b frontend to HIR₀ | `packages/tsnc/src/hir-build/` (scope analysis 7.1, lowering 7.2 for the U1 subset, hints 7.3) | D47, D49, D51, D52, D57 (only what U1 needs), D126, D130 (module-wide `BindingId`); constants, `binary`, `globalLoad`, `getProp`, `call`, functions, `if`/`while`/`for`, `let`/`const` as SSA, intrinsic imports (H13, 21.6) | IG9 |
+| U1c HIR₀ to LIR-pre | `packages/tsnc/src/lir-build/` (9.1, 9.3, 9.4, 9.5) | D48, D61 (direct and generic entries, `tailcc`), D97, D116, D122; generic ops become `invoke` of runtime functions | IG7 |
+| U1d Perceus | `packages/tsnc/src/ownership/` (10.3; borrow inference 10.2 lands in U2, D116) | D2, D3, D116 (owned parameters first), D131 (`box*` results are static borrows); balance check L13 runs after it | IG7 |
+| U1e LLVM emission | `packages/tsnc/src/llvm/` (13.1, 13.2 without coroutines, 13.3 landing pads, 13.4, 13.5 `tsnc_liveness`, 13.6) | D10, D38, D61, D63 (`ptr addrspace(1)`, non-integral), D97, D105, D108, D118; static cells and the static realm (D120, docs/ir.md section 24) | IG6, IG8 (text form used by its golden tests) |
+| U1f runtime core | `packages/runtime/` (new workspace): the ABI tables (D122), allocator on size-classed 64 KiB pages (D121), header and rcword (3.2, D88 site ids), retain/release slow paths, count overflow side table (D109), free with release of children by trace layout, heap counts through the barrier's always-on half (19.3, including stores into static cells, section 24.2), shapes with exactly the shape's inline slots (D121), flat strings (D12), the static realm with the global object and `console.log` for numbers and strings (D120) | D4, D6, D12, D50, D88, D109, D120, D121, D122 | IG6 |
+| U1g collector | `packages/runtime/src/collector/` and the compiler side of `tsnc_liveness` in `packages/tsnc/src/liveness/` | D4, D89, D110: one algorithm, two scopes. Cycle-collection scope over ORC's candidate buffer (trial deletion, collect-white rule 12.3), triggered by ORC's adaptive threshold and at event-loop turn boundaries (D124); full trace as the 19.2 phase machine with static cells as roots (section 24.3), run to completion at exit and by `liveCellsAfterCollection()`. D91 BDD tables in their final format with every location live (D117) and the allocation-site map (19.4). D92 intrinsics. Exit census (D4, D84) with a per-site report of survivors and exit status 70 (D119) | ST1 |
+| U1h startup and linking | `packages/runtime/shim/` (C), `packages/tsnc/src/link/`, the code-generation step in `packages/tsnc/src/compile.ts` (replacing "code generation is not implemented") | D20, D118 (runtime bitcode linked into the program's module, then the system `c++` driver with the shim and libuv), D123 (the shim maps pages), D39's order (initialise, run, final collection, census); tsm `build`/`run` use it | none |
+| U1i e2e runner | `packages/tsnc/test/e2e/` (programs, expected output, runner) | D4 "checked in every test" through D119's exit status, D17 (each e2e program also runs under Node; exit status, stdout and first stderr line must match) | none |
 
 Dependencies inside U1: U1a first; U1b, U1e, U1f in parallel after it; U1c after U1b; U1d after U1c; U1g after U1f; U1h after U1e and U1f; U1i with U1h. The whole of U1 is done only when the shared e2e test passes on Linux x86_64 and macOS arm64.
 
 ### U2. Functions, numbers and control flow for JS values
 
-Owns: additions in `hir-build/`, `lir-build/`, `packages/runtime/src/ops/` (abstract operations: ToNumber, ToPrimitive, ToString, numeric `+ - * / % **`, comparisons, equality, `typeof`), Number-to-string (CS11).
+Owns: additions in `hir-build/`, `lir-build/`, `ownership/` (borrow inference), `packages/runtime/src/ops/` (abstract operations: ToNumber, ToPrimitive, ToString, numeric `+ - * / % **`, comparisons, equality, `typeof`), Number-to-string with Dragonbox (D125).
 
-Implements: borrow inference (10.2, per CS2), D61 argument adaptation in the generic entry (missing parameters, extra arguments, rest), D97 proper tail calls, `switch`, `do`/`while`/`for`, labelled `break`/`continue`, `&&`/`||`/`??`, `?:`, increments, default parameters.
+Implements: borrow inference (10.2, D116), D61 argument adaptation in the generic entry (missing parameters, extra arguments, rest), D97 proper tail calls, `switch`, `do`/`while`/`for`, labelled `break`/`continue`, `&&`/`||`/`??`, `?:`, increments.
 
 Proof (e2e): recursive `fib(25)`; a strict tail-recursive loop to depth 1,000,000 that must not overflow the stack; number printing cases (`-0`, `NaN`, `1e21`, `0.1 + 0.2`); every program matches Node and the census is zero.
 
-Depends on U1. Blocked by CS1, CS11.
+Depends on U1.
 
 ### U3. Objects and strings
 
 Owns: additions in `hir-build/`, `lir-build/` (IC sequences 6.2), `packages/runtime/src/objects/` (shapes, transitions, out-of-line slots, dictionary mode, IC miss handlers, weak IC and transition entries per D79), `packages/runtime/src/strings/` (ropes, flattening, Latin-1 and UTF-16, D12), `packages/runtime/src/console/` (Node's `util.inspect` output for the value kinds landed so far).
 
-Implements: D6, D12, D50 (4-entry ICs), D79; object literals with predicted shapes, `getProp`/`setProp`/`deleteProp`/`hasProp`/`defineProp`, computed keys, template literals, string comparison and concatenation.
+Implements: D6, D12, D50 (4-entry ICs), D79; object literals with predicted shapes, `getProp`/`setProp`/`deleteProp`/`hasProp`/`defineProp`, computed property names, getters and setters in literals, object spread, template literals, optional chaining, `??` and logical assignment, string comparison and concatenation.
 
 Proof (e2e): objects built and printed as Node prints them; a cycle (`a.self = a; b.a = a; a.b = b`) dropped and freed by the cycle-collection scope, checked with `liveCells()` before and after `liveCellsAfterCollection()`; shape transitions shared between two objects built the same way; census zero.
 
-Depends on U2. Blocked by CS1, CS7.
+Depends on U2.
 
 ### U4. Closures
 
 Owns: additions in `hir-build/` (captures, boxes, TDZ), `lir-build/` (9.4), runtime function cells.
 
-Implements: D52 flat closures with boxes, `checkInit` TDZ, arrow functions capturing `this`, `new.target` and `arguments`, `arguments` objects (mapped and unmapped), function declarations hoisting (Annex B in sloppy code).
+Implements: D52 flat closures with boxes, `checkInit` TDZ, arrow functions capturing `this`, `new.target` and `arguments`, `arguments` objects (mapped and unmapped), default and rest parameters, function declarations hoisting (Annex B in sloppy code).
 
 Proof (e2e): counters and adders; a closure stored in an object it captures (a cycle through a function cell and a box) freed by the cycle-collection scope; TDZ errors as Node reports them; census zero.
 
@@ -94,21 +97,21 @@ Depends on U4.
 
 Owns: additions in `hir-build/` (array literals, spread, destructuring, `for-of`, `for-in`), `lir-build/`, `packages/runtime/src/arrays/`, `packages/runtime/src/iteration/`.
 
-Implements: element kinds, holes, `length`, the iterator protocol (`getIterator`, `iterNext`, `iterClose`, `iterCloseOnThrow`), `for-in` enumeration order.
+Implements: element kinds, holes, `length`, the iterator protocol (`getIterator`, `iterNext`, `iterClose`, `iterCloseOnThrow`), destructuring bindings and assignments, array spread, labels, `for-in` enumeration order.
 
 Proof (e2e): arrays of objects that form cycles through elements, iteration closed by `break` and by a throw; census zero.
 
-Depends on U5. Blocked by CS1.
+Depends on U5.
 
 ### U7. Future reads, kills and narrowed liveness tables
 
 Owns: `packages/tsnc/src/hir-pass/future-reads/` (section 16: points-to, FR sets, `kill` placement), H19 in the HIR verifier, the narrowed `tsnc_liveness` tables (19.4).
 
-Implements: D71, D73 (without SMT: an eval site in the slice can only be one the compiler cannot bound, so it keeps its whole contract alive, D82's "unknown means may be needed"), D76, D87, D91.
+Implements: D71, D73 (the self-host set has no eval call, per the census; an eval site the compiler cannot bound keeps its whole contract alive, D82's "unknown means may be needed"), D76, D87, D91, D117 (the slice is not done until this lands).
 
 Proof (e2e): data that stays reachable through a global or a property but is never read again is freed at the right point, checked with `liveCells()` right after the last read, and with `liveCellsAfterCollection()` where only the tracer can reach it; census zero.
 
-Depends on U3 (property locations) and U1g (tables). Blocked by CS3.
+Depends on U6 and U1g (tables).
 
 ### U8. Speculation, twins and deoptimisation
 
@@ -118,17 +121,38 @@ Implements: D7, D28, D53, D54, D55, D75, D85, and escape analysis (D3) with scal
 
 Proof (e2e): a program whose hints lie (a `number` parameter given a string) deoptimises into the twin mid-function and prints what Node prints; a speculated loop's counts drop (retain and release counts measured before and after, reported with numbers); census zero in both.
 
-Depends on U6. Blocked by CS2, IG1, IG3.
+Implements also D127 (`ResumeSig` in `LModule.resumePoints`, twin parameters derived) and D129 (entry resume point and per-block `entry` links in HIRₛ).
 
-## What comes after the slice
+Depends on U6.
 
-Coroutines (D11, D29, D86, D111) after the LLVM fork lands; the incremental tracer (D90, D112) once D110's combined colour state is written in docs/ir.md (section 23 says it is still to be specified); classes (U4 extended); eval (D45, needs the frontend in libtsm); SMT (D78). Each follows the same pattern: a unit with owned files and an e2e proof with a zero census.
+### Census-driven units (D115)
+
+Ordered by how much of the self-host set needs each one (counts from census.md, self-host groups only, rounded). Every unit's proof is e2e programs that use its constructs the way the self-host set does, matching Node, with a zero census; from U10 on, each unit also compiles the parts of the self-host set it unblocks and runs their own tests under the compiled build.
+
+| Unit | Constructs and APIs (census) | Owns | Implements | Depends on | Blocked by |
+| --- | --- | --- | --- | --- | --- |
+| U9 classes | class (96), extends (46), `super` (94), class fields (793), private names (4264), getters and setters (262), computed names | `hir-build/` class lowering (7.2), `packages/runtime/src/classes/` | class desugaring of 7.2, private names with brand checks, `classCreate`, home objects | U6 | none |
+| U10 modules | `require` (352), ESM import and export (compiler, tsm), `import.meta`, dynamic `import()` (1) | `hir-build/` module lowering, module envs (4.5), `packages/runtime/src/modules/` (CommonJS loader and ESM linking with Node's resolution) | module envs and live bindings, CommonJS `require`/`module.exports` as Node runs them; every module of the self-host set compiles into one executable per binary (D118) | U9 | none |
+| U11 RegExp | regexp literals (403), `RegExp` methods, `String` methods taking regexps | `packages/runtime/src/regexp/` | ECMA-262 RegExp semantics, Unicode sets as used | U6 | CS13 |
+| U12 built-ins | in census order: `String` and `Array` methods, `Object`, `Map`/`Set`/`WeakMap`/`WeakSet`, `Math`, `JSON`, `Number`, `Symbol` (with `asyncDispose`), `Date`, `Error` types, `Reflect`, `Function.prototype.call/apply/bind`, `Uint8Array`/`Uint16Array`, `parseInt`, `Intl.Collator` | `packages/runtime/src/builtins/` | ECMA-262 for each; `Intl.Collator` through system ICU (D21) | U9 | none |
+| U13 coroutines and async | generator functions (66), `yield` (69), `yield*` (2), async functions (101), `await` (131), top-level `await` (1), `Promise` and its combinators | `hir-build/` (`yield`/`await` terminators), `lir-build/` (9.6), `llvm/` (coroutines, frame maps), `packages/runtime/src/coroutines/`, `packages/runtime/src/jobs/` (job queue, libuv loop) | D11, D29, D86 (deopt in coroutines comes with U8), D111 (frame slots in heap counts at suspend and resume), frame maps read by the collector (12.2) | U6, U12 (`Promise`); the LLVM frame-map fork | none |
+| U14 Node subset | `process` (229), `path` (226), `fs` and `fs/promises` (176), `diagnostics_channel` (143), `url` (66), `AbortController`/`AbortSignal` (90), `console`, `os` (23), `perf_hooks` (16), `child_process` (11), events (14), streams (17), `tty` (9), `string_decoder` (5), `inspector` (9), `querystring` (3), `util`, `Buffer` | `packages/runtime/src/node/` | each API as Node v26 behaves, on libuv | U10, U13 | none |
+| U15 Node-API host | the compiler loads the llvm-bindings addon | `packages/runtime/src/napi/`, our napi header | D9 (addon built from source to bitcode, LTO), D31 (raw 64-bit `napi_value`, handle-scope release lists), D105/D108 finalizers | U13 | none |
+| U16 solver | needed by the race analysis | `packages/tsnc/src/smt/` | D78, D82, D93, D94, D95 | U7 | R1 |
+| U17 race analysis | every pair of concurrent activities in the self-host set (census: 101 async functions, 29 writing shared state by a rough over-count) | `packages/tsnc/src/hir-pass/races/` | D133: commutativity of concurrent activities or a compile error naming both activities and the object | U7, U13, U16 | R1 to R6 |
+| U18 self-hosting | the whole self-host set | `harness/fixed-point/` (exists), CI | D13: stage 1 (Node-run tsnc builds tsnc, tsm, TypeScript and the dependencies), stage 2 and stage 3 byte-identical; the self-built compiler passes everything the Node-run one does; D133 holds on tsnc's own source | U8 to U17 | none |
+
+U8 lands before U18 because D116 puts speculation in the slice. Classes, built-ins and the Node subset are measured, not guessed: a census entry is implemented in full, and no entry is skipped. The census does not see built-ins used on untyped (`any`) values inside JavaScript files (census.md says so); U12 and U14 therefore also run the self-host set's own test suites under the compiled build, and a missing built-in fails there.
+
+## After the slice
+
+The incremental tracer (D90, D112) once D110's combined colour state is written in docs/ir.md; eval (D45, the frontend in libtsm); Windows targets (D65). Each follows the same pattern.
 
 ## Path to test262
 
-1. **tsnc adapter for the harness.** `harness/adapters/tsnc/adapter.json` running `tsnc` (build) and the executable (run). Preludes (`assert.js`, `sta.js`, `doneprintHandle.js`, `compareArray.js`, `propertyHelper.js`) are separate scripts that share the global scope, which needs script GlobalDeclarationInstantiation across several scripts in one executable. A new report format `tsnc`: build failures read the `negative` field of tsnc's JSON diagnostics (docs/diagnostics.md), runtime failures read the error type from the uncaught-exception report. A census failure fails the test through the exit status (CS5). Depends on U5.
-2. **Host object `$262`.** `global`, `gc` (runs `liveCellsAfterCollection()`), `detachArrayBuffer`, `createRealm`, `agent`; `evalScript` needs eval (D45) and fails as an ordinary failure until eval lands.
-3. **Early errors.** tsnc's own early-error pass (D100, branch `early-errors`), with EE1 answered.
+1. **tsnc adapter for the harness.** `harness/adapters/tsnc/adapter.json` running `tsnc` (build) and the executable (run). Preludes (`assert.js`, `sta.js`, `doneprintHandle.js`, `compareArray.js`, `propertyHelper.js`) are separate scripts that share the global scope, which needs script GlobalDeclarationInstantiation across several scripts in one executable. A new report format `tsnc`: build failures read the `negative` field of tsnc's JSON diagnostics (docs/diagnostics.md), runtime failures read the error type from the uncaught-exception report. A census failure fails the test through exit status 70 (D119). Depends on U5.
+2. **Host object `$262`.** `global`, `gc` (runs `liveCellsAfterCollection()`), `detachArrayBuffer`, `createRealm` (ST2), `agent`; `evalScript` needs eval (D45) and fails as an ordinary failure until eval lands.
+3. **Early errors.** tsnc's own early-error pass (D100, branch `early-errors`); it owns each early error and TypeScript's diagnostic at the same span becomes a note (D132).
 4. **Pass rates in STATUS.md** by a script that runs the suite on edamame and writes the per-directory table; no agent copies numbers by hand.
 5. **Widen by failure bucket**: built-ins (Object, Function, Array, String, Number, Math, JSON, Symbol, Error, Reflect, Proxy, Map, Set, WeakMap, WeakRef), classes, generators and async (after the frame-map fork), RegExp, BigInt, typed arrays, Intl (D21), Temporal (D32), eval (D45).
 
@@ -143,23 +167,11 @@ Coroutines (D11, D29, D86, D111) after the LLVM fork lands; the incremental trac
 
 | Question | Blocks |
 | --- | --- |
-| CS1 language scope | U1b, U2, U3, U6 |
-| CS2 stage order | U1c, U1d, U8 |
-| CS3 future reads in the slice | U1g, U7 |
-| CS4 runtime packaging and linking | U1h |
-| CS5 leak check in tests | U1g, U1i, test262 step 1 |
-| CS6 realm construction | U1f, U1h |
-| CS7 allocator and cell layouts | U1f, U3 |
-| CS8 runtime ABI sources | U1c, U1f |
-| CS9 OS memory source | U1f |
-| CS10 cycle-collection trigger | U1g |
-| CS11 number to string | U2 |
-| CS12 unsupported constructs | all units |
-| IG1 ResumeSig | U8 |
-| IG2 intrinsic names | U1a |
-| IG3 H11 links | U8 |
-| IG4 BindingId scope | U1b |
-| IG5 box* ownership | U1d |
-| IG6 static cells | U1d, U1e |
+| IG6 static cells and the realm's source | U1e, U1f |
 | IG7 RC results of `select` and `intrinsic` | U1c, U1d |
-| EE1 early-error overlap | test262 step 3 |
+| IG8 text form | U1e golden tests, every unit's LIR golden tests |
+| IG9 `ref` in HIR | U1a, U1b |
+| ST1 weak references at the exit sweep | U1g |
+| ST2 realms created at run time | test262 step 2 |
+| CS13 RegExp engine | U11 |
+| R1 to R6 races | U16, U17 |
