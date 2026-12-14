@@ -18,7 +18,6 @@ export type HirWhy = {
   readonly H7: "handlerSees";
   readonly H8: "yieldKind" | "awaitKind" | "targetPhis" | "targetStart" | "targetIsHandler" | "resumedElsewhere";
   readonly H9: "tailCallKind" | "tailCallHandler";
-  readonly H10: "bothStages";
   readonly H11: "badState" | "badResume" | "slotCount" | "slotUnavailable" | "badVirtual" | "afterLink" | "notCurrent" | "entryPoint" | "joinDisagree";
   readonly H12: "outerCycle" | "outerFunc" | "callResultCount" | "outerResume";
   readonly H13: "machineIntoJs" | "notIntrinsicModule";

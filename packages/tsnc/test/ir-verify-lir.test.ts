@@ -551,4 +551,44 @@ b2(): normal
   return v=%2`);
     expectRule(verifyLirCountedModule(parseLir(lir(text)).module, [intr]), "L13", "consumedNotOwned");
   });
+  test("L4 select needs an i1 condition and operands of one type", () => {
+    const ok = one(`b0(%0: value): normal
+  %1 = int bits=1 v=1${sp}
+  %2 = int bits=32 v=1${sp}
+  %3 = int bits=32 v=2${sp}
+  %4 = select c=%1 a=%2 b=%3${sp}
+  %5 = retain a=%0${sp}
+  return v=%5`);
+    assert.deepStrictEqual(pre(ok), []);
+    expectRule(pre(ok.replace("%4 = select c=%1", "%4 = select c=%2")), "L4", "operandType");
+    expectRule(pre(ok.replace("%3 = int bits=32 v=2", "%3 = int bits=64 v=2")), "L4", "operandType");
+  });
+  test("L13 an alias of a load invalidated inside a loop is caught too", () => {
+    const loop = (use: string): string =>
+      one(`b0(%0: value): normal
+  %1 = loadShape a=%0${sp}
+  %2 = retain a=%0${sp}
+  %3 = alloc layout=layout0 shape=%1${sp}
+  initField base=%3 layout=layout0 field=0 val=%2${sp}
+  %4 = loadField base=%3 layout=layout0 field=0${sp}
+  %5 = tagTest a=%4 test=cell${sp}
+  branch cond=%5 then=b1() else=b3() weight=none
+b1(): normal
+  %6 = unboxRef a=%4 kinds=[${CELLS}]${sp}
+  jump edge=b2()
+b2(): normal
+  ${use}
+  %8 = alloc layout=layout0 shape=%1${sp}
+  release a=%8${sp}
+  %9 = tagTest a=%0 test=int32${sp}
+  branch cond=%9 then=b2() else=b3() weight=none
+b3(): normal
+  release a=%3${sp}
+  %10 = retain a=%0${sp}
+  return v=%10`);
+    const viaLoad = counted(loop(`%7 = retain a=%4${sp}\n  release a=%7${sp}`));
+    expectRule(viaLoad, "L13", "borrowInvalid");
+    const viaAlias = counted(loop(`%7 = kindTest a=%6 kinds=[box]${sp}`));
+    expectRule(viaAlias, "L13", "borrowInvalid");
+  });
 });

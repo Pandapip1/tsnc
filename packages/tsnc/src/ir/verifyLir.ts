@@ -406,7 +406,7 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
       rest.every((p, i) => lEqual(p.ty, union[i]!.ty) && (!isRc(p.ty) || p.conv === "owned"));
     if (!ok) report("L12", "twinParams", { k: "func" });
   }
-  if (func.kind.k === "twin") {
+  {
     const sorted = module.resumePoints.every((r, i) => {
       const prev = module.resumePoints[i - 1];
       return prev === undefined || prev.func < r.func || (prev.func === r.func && prev.resume < r.resume);

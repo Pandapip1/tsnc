@@ -1,16 +1,33 @@
-import { S } from "./codec.js";
-import type { Fields, Sch } from "./codec.js";
+import { c, f, S } from "./codec.js";
+import type { Sch, SumSch } from "./codec.js";
 import { BIN_OPS } from "./hir.js";
+import type { HOp0, HOpS, HTerm0, HTermS } from "./hir.js";
+import type { LOp, LTerm, LType } from "./lir.js";
 import { CELL_KINDS, MACHINE_TYPES, TYPED_ELEMS, WELL_KNOWN_SYMBOLS } from "./tables.js";
+import {
+  assumptionId,
+  bindingId,
+  blockId,
+  contractId,
+  envLayoutId,
+  fileId,
+  frameStateId,
+  funcId,
+  icSiteId,
+  intrinsicId,
+  layoutId,
+  privateNameId,
+  resumeId,
+  runtimeFnId,
+  shapeId,
+  valueId,
+} from "./skeleton.js";
 
-const f = (name: string, s: Sch): readonly [string, Sch] => [name, s];
-const c = (name: string, ...fields: (readonly [string, Sch])[]): readonly [string, Fields] => [name, fields];
-
-const V = S.id("%");
-const B = S.id("b");
-const shape = S.id("shape");
-const func = S.id("fn");
-const fs = S.id("fs");
+const V = S.id("%", valueId);
+const B = S.id("b", blockId);
+const shape = S.id("shape", shapeId);
+const func = S.id("fn", funcId);
+const fs = S.id("fs", frameStateId);
 const span = S.span;
 const str = S.str;
 const bool = S.bool;
@@ -22,7 +39,7 @@ export const machineType = S.enum(...MACHINE_TYPES);
 export const typedElem = S.enum(...TYPED_ELEMS);
 export const wellKnown = S.enum(...WELL_KNOWN_SYMBOLS);
 
-export const propKey = S.sum("k", c("string", f("s", str)), c("symbol", f("wk", wellKnown)), c("private", f("name", S.id("pn"))));
+export const propKey = S.sum("k", c("string", f("s", str)), c("symbol", f("wk", wellKnown)), c("private", f("name", S.id("pn", privateNameId))));
 
 const protoRef = S.sum("k", c("null"), c("builtin", f("name", str)), c("staticObject", f("sym", symbolSch)), c("dynamic"));
 
@@ -58,18 +75,18 @@ export const shapeSch = S.rec(
 );
 
 export const icSiteSch = S.rec(
-  f("id", S.id("ic")),
+  f("id", S.id("ic", icSiteId)),
   f("access", S.enum("get", "set", "has", "call", "construct", "define", "instanceof", "iterator")),
   f("key", S.opt(propKey)),
-  f("capacity", S.lit(4)),
+  f("capacity", S.nums(4)),
   f("span", span),
 );
 
 const bindingKind = S.enum("var", "let", "const", "class", "param", "function", "catchParam", "import", "callee");
-const slotOr = (word: string): Sch => S.or(int, S.enum(word));
+const slotOr = <const W extends string>(word: W) => S.or(int, S.enum(word));
 
 export const contractSch = S.rec(
-  f("id", S.id("contract")),
+  f("id", S.id("contract", contractId)),
   f("span", span),
   f("strict", bool),
   f(
@@ -82,7 +99,7 @@ export const contractSch = S.rec(
           S.list(
             S.rec(
               f("name", str),
-              f("binding", S.id("bind")),
+              f("binding", S.id("bind", bindingId)),
               f("kind", bindingKind),
               f("writable", bool),
               f("mayBeUninitialised", bool),
@@ -100,14 +117,14 @@ export const contractSch = S.rec(
   f("homeObjectSlot", slotOr("unavailable")),
   f("superCallAllowed", bool),
   f("argumentsAllowed", bool),
-  f("privateNames", S.list(S.rec(f("name", str), f("id", S.id("pn")), f("brandSlot", int)))),
+  f("privateNames", S.list(S.rec(f("name", str), f("id", S.id("pn", privateNameId)), f("brandSlot", int)))),
   f("varTarget", S.sum("k", c("varExtension", f("slot", int)), c("global"), c("own"))),
 );
 
 const staticObject = S.sum("k", c("builtin", f("name", str)), c("image", f("sym", symbolSch)));
 
 export const assumptionSch = S.rec(
-  f("id", S.id("asm")),
+  f("id", S.id("asm", assumptionId)),
   f(
     "fact",
     S.sum(
@@ -115,7 +132,7 @@ export const assumptionSch = S.rec(
       c("holderShape", f("holder", staticObject), f("shape", shape)),
       c("globalValue", f("name", str), f("closureOf", func)),
       c("builtinIntact", f("builtin", str)),
-      c("varExtensionEmpty", f("site", S.id("contract"))),
+      c("varExtensionEmpty", f("site", S.id("contract", contractId))),
     ),
   ),
 );
@@ -129,22 +146,11 @@ export const heapLocSch = S.sum(
   c("elem", f("site", allocSite)),
   c("box", f("site", allocSite)),
   c("capture", f("func", func), f("index", int)),
-  c("moduleEnv", f("layout", S.id("envl")), f("slot", int)),
+  c("moduleEnv", f("layout", S.id("envl", envLayoutId)), f("slot", int)),
   c("global", f("name", str)),
   c("globalAny"),
 );
 
-const machineOrJs = S.sum("k", c("machine", f("m", machineType)), c("js"), c("ref", f("kinds", S.list(cellKind))));
-
-export const intrinsicSch = (lopNames: readonly string[]): Sch =>
-  S.rec(
-    f("id", S.id("intr")),
-    f("name", S.text),
-    f("params", S.list(machineOrJs)),
-    f("result", S.opt(machineOrJs)),
-    f("effects", S.rec(f("throws", bool), f("allocates", bool), f("reads", bool), f("writes", bool))),
-    f("lower", S.sum("k", c("lop", f("op", S.enum(...lopNames))), c("llvm", f("name", S.text)), c("runtime", f("name", S.text)))),
-  );
 
 const objFact = S.sum(
   "k",
@@ -160,7 +166,7 @@ export const hTypeSch = S.sum(
   c("js", f("prims", S.prims), f("obj", S.opt(objFact))),
   c("machine", f("m", machineType)),
   c("box"),
-  c("env", f("layout", S.id("envl"))),
+  c("env", f("layout", S.id("envl", envLayoutId))),
   c("dynEnv"),
   c("iterRecord", f("async", bool)),
   c("forInIter"),
@@ -176,7 +182,7 @@ const propDef = S.sum(
   c("method", f("fn", V), f("enumerable", bool)),
 );
 const staticRef = S.sum("k", c("box", f("box", V)), c("env", f("env", V), f("slot", int)), c("global"));
-const asms = S.list(S.id("asm"));
+const asms = S.list(S.id("asm", assumptionId));
 const elemKind = S.enum("packedInt32", "packedDouble", "packedValue", "holeyValue", ...TYPED_ELEMS);
 
 const constCases = [
@@ -186,10 +192,10 @@ const constCases = [
   c("bool", f("b", bool)),
   c("number", f("bits", S.f64bits)),
   c("string", f("s", str)),
-];
+] as const;
 const constOp = S.sum("op", ...constCases);
 
-const stateSlot: Sch = S.sum(
+const stateSlot = S.sum(
   "k",
   c("value", f("v", V)),
   c("virtual", f("obj", int)),
@@ -198,8 +204,7 @@ const stateSlot: Sch = S.sum(
 );
 export const virtualObjectSch = S.rec(f("shape", shape), f("fields", S.list(stateSlot)));
 
-export const hOpSch = S.sum(
-  "op",
+const hOpCommonCases = [
   ...constCases,
   c("bigint", f("s", str)),
   c("regexp", f("pattern", str), f("flags", str)),
@@ -221,21 +226,21 @@ export const hOpSch = S.sum(
   c("defineProp", f("obj", V), f("key", key), f("def", propDef)),
   c("getSuper", f("home", V), f("receiver", V), f("key", key)),
   c("setSuper", f("home", V), f("receiver", V), f("key", key), f("val", V), f("strict", bool)),
-  c("privateGet", f("obj", V), f("name", S.id("pn"))),
-  c("privateSet", f("obj", V), f("name", S.id("pn")), f("val", V)),
-  c("privateHas", f("obj", V), f("name", S.id("pn"))),
-  c("privateDefine", f("obj", V), f("name", S.id("pn")), f("def", propDef)),
+  c("privateGet", f("obj", V), f("name", S.id("pn", privateNameId))),
+  c("privateSet", f("obj", V), f("name", S.id("pn", privateNameId)), f("val", V)),
+  c("privateHas", f("obj", V), f("name", S.id("pn", privateNameId))),
+  c("privateDefine", f("obj", V), f("name", S.id("pn", privateNameId)), f("def", propDef)),
   c("setPrototype", f("obj", V), f("proto", V)),
   c("copyDataProperties", f("target", V), f("src", V), f("excluded", S.list(key))),
   c("newObject", f("proto", S.or(V, S.enum("objectPrototype", "null"))), f("predicted", S.opt(shape))),
   c("newArray", f("elems", S.list(S.or(S.enum("hole"), arg)))),
   c("restArray", f("from", int)),
-  c("argumentsObject", f("mapped", S.opt(S.list(S.id("bind"))))),
+  c("argumentsObject", f("mapped", S.opt(S.list(S.id("bind", bindingId))))),
   c("call", f("callee", V), f("thisArg", V), f("args", args)),
   c("construct", f("callee", V), f("newTarget", V), f("args", args)),
   c("superCall", f("args", args)),
-  c("maybeDirectEval", f("callee", V), f("args", args), f("contract", S.id("contract"))),
-  c("intrinsic", f("id", S.id("intr")), f("args", S.list(V))),
+  c("maybeDirectEval", f("callee", V), f("args", args), f("contract", S.id("contract", contractId))),
+  c("intrinsic", f("id", S.id("intr", intrinsicId)), f("args", S.list(V))),
   c("closure", f("func", func), f("captures", S.list(V)), f("home", S.opt(V))),
   c("classCreate", f("ctor", V), f("parent", S.or(V, S.enum("none", "null")))),
   c("functionSelf"),
@@ -243,10 +248,10 @@ export const hOpSch = S.sum(
   c("homeObject"),
   c("importMeta"),
   c("machineInt", f("m", S.enum("i1", "i8", "i16", "i32", "i64")), f("v", S.bigint)),
-  c("boxNew", f("init", V), f("binding", S.id("bind"))),
+  c("boxNew", f("init", V), f("binding", S.id("bind", bindingId))),
   c("boxLoad", f("box", V)),
   c("boxStore", f("box", V), f("val", V)),
-  c("envNew", f("layout", S.id("envl")), f("parent", S.opt(V))),
+  c("envNew", f("layout", S.id("envl", envLayoutId)), f("parent", S.opt(V))),
   c("envLoad", f("env", V), f("slot", int)),
   c("envStore", f("env", V), f("slot", int), f("val", V)),
   c("checkInit", f("v", V), f("name", str)),
@@ -271,17 +276,11 @@ export const hOpSch = S.sum(
   c("forInStart", f("obj", V)),
   c("forInNext", f("it", V)),
   c("dynamicImport", f("spec", V), f("options", S.opt(V))),
-  c("guardKind", f("v", V), f("prims", S.prims), f("obj", S.opt(objFact)), f("state", fs)),
-  c("guardShape", f("v", V), f("shapes", S.list(shape)), f("state", fs)),
-  c("guardAssumption", f("a", S.id("asm")), f("state", fs)),
-  c("i32", f("o", S.enum("add", "sub", "mul", "div", "mod", "and", "or", "xor", "shl", "sar", "shr")), f("a", V), f("b", V), f("state", S.opt(fs))),
   c("f64", f("o", S.enum("add", "sub", "mul", "div", "mod", "pow")), f("a", V), f("b", V)),
   c("cmpNum", f("o", S.enum("eq", "ne", "lt", "le", "gt", "ge")), f("a", V), f("b", V)),
   c("slotLoad", f("obj", V), f("shape", shape), f("slot", int), f("assumes", asms)),
   c("slotStore", f("obj", V), f("shape", shape), f("slot", int), f("val", V)),
   c("shapeTransition", f("obj", V), f("from", shape), f("to", shape), f("val", V)),
-  c("elemLoad", f("arr", V), f("index", V), f("kind", elemKind), f("state", fs)),
-  c("elemStore", f("arr", V), f("index", V), f("val", V), f("kind", elemKind), f("state", fs)),
   c("arrayLength", f("arr", V)),
   c("stringLength", f("s", V)),
   c("stringConcat", f("a", V), f("b", V)),
@@ -301,14 +300,28 @@ export const hOpSch = S.sum(
       ),
     ),
   ),
-  c("materialize", f("obj", virtualObjectSch)),
   c("caught"),
   c("resumed"),
+] as const;
+
+const i32Fields = [f("o", S.enum("add", "sub", "mul", "div", "mod", "and", "or", "xor", "shl", "sar", "shr")), f("a", V), f("b", V)] as const;
+
+export const hOp0Sch: SumSch<HOp0> = S.sum("op", ...hOpCommonCases, c("i32", ...i32Fields, f("state", S.none)));
+
+export const hOpSSch: SumSch<HOpS> = S.sum(
+  "op",
+  ...hOpCommonCases,
+  c("i32", ...i32Fields, f("state", S.opt(fs))),
+  c("guardKind", f("v", V), f("prims", S.prims), f("obj", S.opt(objFact)), f("state", fs)),
+  c("guardShape", f("v", V), f("shapes", S.list(shape)), f("state", fs)),
+  c("guardAssumption", f("a", S.id("asm", assumptionId)), f("state", fs)),
+  c("elemLoad", f("arr", V), f("index", V), f("kind", elemKind), f("state", fs)),
+  c("elemStore", f("arr", V), f("index", V), f("val", V), f("kind", elemKind), f("state", fs)),
+  c("materialize", f("obj", virtualObjectSch)),
 );
 
-const hEdge = S.edge(false);
-export const hTermSch = S.sum(
-  "t",
+const hEdge = S.edge;
+const hTermCases = [
   c("jump", f("edge", hEdge)),
   c("branch", f("cond", V), f("then", hEdge), f("else", hEdge)),
   c("switch", f("on", V), f("cases", S.list(S.rec(f("lit", V), f("edge", hEdge)))), f("dflt", hEdge)),
@@ -317,9 +330,11 @@ export const hTermSch = S.sum(
   c("tailCall", f("callee", V), f("thisArg", V), f("args", args)),
   c("yield", f("v", V), f("next", B), f("ret", B), f("thr", B)),
   c("await", f("v", V), f("next", B), f("thr", B)),
-  c("deopt", f("state", fs)),
   c("unreachable"),
-);
+] as const;
+
+export const hTerm0Sch: SumSch<HTerm0> = S.sum("t", ...hTermCases);
+export const hTermSSch: SumSch<HTermS> = S.sum("t", ...hTermCases, c("deopt", f("state", fs)));
 
 export const funcKindSch = S.sum(
   "k",
@@ -329,13 +344,13 @@ export const funcKindSch = S.sum(
   c("module", f("topLevelAwait", bool)),
   c("script"),
   c("classFieldInit"),
-  c("evalCode", f("contract", S.opt(S.id("contract"))), f("strict", bool)),
+  c("evalCode", f("contract", S.opt(S.id("contract", contractId))), f("strict", bool)),
 );
 
-export const frameStateSch = S.rec(f("id", fs), f("func", func), f("resume", S.id("r")), f("slots", S.list(stateSlot)), f("outer", S.opt(fs)));
-export const resumePointSch = S.rec(f("id", S.id("r")), f("block", B), f("after", int), f("live", S.list(V)));
+export const frameStateSch = S.rec(f("id", fs), f("func", func), f("resume", S.id("r", resumeId)), f("slots", S.list(stateSlot)), f("outer", S.opt(fs)));
+export const resumePointSch = S.rec(f("id", S.id("r", resumeId)), f("block", B), f("after", int), f("live", S.list(V)));
 export const bindingSch = S.rec(
-  f("id", S.id("bind")),
+  f("id", S.id("bind", bindingId)),
   f("name", str),
   f("kind", bindingKind),
   f(
@@ -345,19 +360,19 @@ export const bindingSch = S.rec(
       c("ssa"),
       c("box"),
       c("captured", f("index", int)),
-      c("env", f("layout", S.id("envl")), f("slot", int)),
+      c("env", f("layout", S.id("envl", envLayoutId)), f("slot", int)),
       c("global"),
     ),
   ),
 );
 
-export const lTypeSch: Sch = S.sum(
+export const lTypeSch: Sch<LType> = S.sum(
   "k",
-  c("int", f("bits", int)),
-  c("float", f("bits", int)),
+  c("int", f("bits", S.nums(1, 8, 16, 32, 64))),
+  c("float", f("bits", S.nums(32, 64))),
   c("value"),
   c("ref", f("kinds", S.list(cellKind))),
-  c("stack", f("layout", S.id("layout"))),
+  c("stack", f("layout", S.id("layout", layoutId))),
   c("raw"),
   c("exn"),
   c("tuple", f("elems", S.list(S.lazy(() => lTypeSch)))),
@@ -371,11 +386,11 @@ export const LOP_NAMES = [
   "intrinsic", "coroResume", "coroDone", "coroPromise", "exnValue",
 ] as const;
 
-const layout = S.id("layout");
-export const lOpSch = S.sum(
+const layout = S.id("layout", layoutId);
+export const lOpSch: SumSch<LOp> = S.sum(
   "op",
-  c("int", f("bits", int), f("v", S.bigint)),
-  c("float", f("bits", int), f("raw", { t: "dep", get: (r) => (r["bits"] === 32 ? S.f32bits : S.f64bits) })),
+  c("int", f("bits", S.nums(1, 8, 16, 32, 64)), f("v", S.bigint)),
+  c("float", f("bits", S.nums(32, 64)), f("raw", S.dep((r) => (r["bits"] === 32 ? S.f32bits : S.f64bits)))),
   c("valueConst", f("raw", S.bigint)),
   c("staticCell", f("sym", symbolSch)),
   c("iarith", f("o", S.enum("add", "sub", "mul", "sdiv", "udiv", "srem", "urem", "and", "or", "xor", "shl", "ashr", "lshr")), f("a", V), f("b", V)),
@@ -404,7 +419,7 @@ export const lOpSch = S.sum(
   c("loadShape", f("a", V)),
   c("loadRaw", f("ptr", V), f("offset", int), f("ty", lTypeSch)),
   c("storeRaw", f("ptr", V), f("offset", int), f("val", V)),
-  c("icRead", f("site", S.id("ic")), f("entry", int), f("field", S.enum("shape", "slot", "holder", "accessor"))),
+  c("icRead", f("site", S.id("ic", icSiteId)), f("entry", int), f("field", S.enum("shape", "slot", "holder", "accessor"))),
   c("clearField", f("base", V), f("layout", layout), f("field", int)),
   c("clearSlot", f("obj", V), f("slot", V)),
   c("alloc", f("layout", layout), f("shape", V)),
@@ -414,23 +429,23 @@ export const lOpSch = S.sum(
   c("release", f("a", V)),
   c("releaseReuse", f("a", V), f("layout", layout)),
   c("allocReuse", f("mem", V), f("layout", layout), f("shape", V)),
-  c("callRuntimeNT", f("fn", S.id("rt")), f("args", S.list(V))),
-  c("intrinsic", f("id", S.id("intr")), f("args", S.list(V))),
+  c("callRuntimeNT", f("fn", S.id("rt", runtimeFnId)), f("args", S.list(V))),
+  c("intrinsic", f("id", S.id("intr", intrinsicId)), f("args", S.list(V))),
   c("coroResume", f("h", V)),
   c("coroDone", f("h", V)),
   c("coroPromise", f("h", V)),
   c("exnValue", f("e", V)),
 );
 
-const lEdge = S.edge(true);
+const lEdge = S.edgeArgs;
 const callee = S.sum(
   "k",
   c("func", f("func", func)),
-  c("runtime", f("fn", S.id("rt"))),
+  c("runtime", f("fn", S.id("rt", runtimeFnId))),
   c("jsGeneric", f("closure", V)),
   c("external", f("sym", symbolSch)),
 );
-export const lTermSch = S.sum(
+export const lTermSch: SumSch<LTerm> = S.sum(
   "t",
   c("jump", f("edge", lEdge)),
   c("branch", f("cond", V), f("then", lEdge), f("else", lEdge), f("weight", S.enum("none", "thenCold", "elseCold"))),
@@ -461,9 +476,9 @@ export const lFuncKindSch = S.sum(
 
 export const blockKindSch = S.sum("k", c("normal"), c("cleanup"), c("catch"));
 
-export const sourceFileSch = S.rec(f("id", S.id("file")), f("path", str), f("importsIntrinsics", bool));
-export const envLayoutSch = S.rec(f("id", S.id("envl")), f("slots", S.list(S.rec(f("binding", S.id("bind")), f("name", str)))));
-export const resumeLinkSch = S.rec(f("func", func), f("resume", S.id("r")));
+export const sourceFileSch = S.rec(f("id", S.id("file", fileId)), f("path", str), f("importsIntrinsics", bool));
+export const envLayoutSch = S.rec(f("id", S.id("envl", envLayoutId)), f("slots", S.list(S.rec(f("binding", S.id("bind", bindingId)), f("name", str)))));
+export const resumeLinkSch = S.rec(f("func", func), f("resume", S.id("r", resumeId)));
 
 export const layoutSch = S.rec(
   f("id", layout),
@@ -472,7 +487,7 @@ export const layoutSch = S.rec(
   f("tail", S.sum("k", c("none"), c("array", f("elem", lTypeSch), f("lengthField", int)))),
 );
 export const runtimeFnSch = S.rec(
-  f("id", S.id("rt")),
+  f("id", S.id("rt", runtimeFnId)),
   f("name", str),
   f("sig", lSigSch),
   f("mayThrow", bool),
@@ -481,5 +496,5 @@ export const runtimeFnSch = S.rec(
   f("reads", bool),
   f("writes", bool),
 );
-export const resumeSigSch = S.rec(f("func", func), f("resume", S.id("r")), f("live", S.list(S.rec(f("v", V), f("ty", lTypeSch)))));
+export const resumeSigSch = S.rec(f("func", func), f("resume", S.id("r", resumeId)), f("live", S.list(S.rec(f("v", V), f("ty", lTypeSch)))));
 export const externalSch = S.rec(f("sym", symbolSch), f("sig", lSigSch), f("mayThrow", bool));

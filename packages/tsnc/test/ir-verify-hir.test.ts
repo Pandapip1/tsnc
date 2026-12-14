@@ -12,7 +12,7 @@ Diagnostics are compared as data, not as text.
 */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { parseHir, verifyHir, verifyHirModule } from "../src/ir/index.js";
+import { parseHir, ParseError, verifyHir, verifyHirModule } from "../src/ir/index.js";
 import type { HFunc0, HirDiagnostic, HirRule, HirWhy, HModule, IntrinsicDef, VerifyContext } from "../src/ir/index.js";
 
 const parseIntrinsic = (): IntrinsicDef => ({
@@ -326,9 +326,11 @@ b2: handler=none
   throw v=%4`);
     expectRule(diagnose(text), "H9", "tailCallHandler");
   });
-  test("H10 guard in a function that has resume points", () => {
-    const text = generic.replace("  %4 = number bits=1", `  guardAssumption a=asm0 state=fs0${sp}\n  %4 = number bits=1`);
-    expectRule(verifyHirModule(moduleOf(text), ctx()), "H10", "bothStages");
+  test("H10 is a type fact: the parser rejects HIRs-only ops and terminators in HIR0", () => {
+    assert.throws(() => moduleOf(generic.replace("  %4 = number bits=1", `  guardAssumption a=asm0 state=fs0${sp}\n  %4 = number bits=1`)), ParseError);
+    assert.throws(() => moduleOf(body(`b0: handler=none\n  deopt state=fs0`)), ParseError);
+    assert.throws(() => moduleOf(body(`b0: handler=none\n  %4 = i32 o=add a=%1 b=%1 state=fs0${sp}\n  return v=%1`)), ParseError);
+    assert.throws(() => moduleOf(body(`b0: handler=none entry=(func=fn0 resume=r0)\n  return v=%1`)), ParseError);
   });
   test("H11 frame state slot count differs from the resume point", () => {
     expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("slots=[value(v=%3)]", "slots=[]")), "H11", "slotCount");
@@ -384,11 +386,15 @@ b2: handler=none
     const text = fn(0, NORMAL, `b0: handler=none\n  %4 = closure func=fn0 captures=[%1] home=none${sp}\n  return v=%4`);
     expectRule(diagnose(text), "H15", "captureCount");
   });
-  test("H11 W or J instruction without its resume link", () => {
-    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace(" after=(func=fn0 resume=r1)", "")), "H11", "afterLink");
+  test("H11 resume links are typed: W or J without a link and pure ops with one do not parse", () => {
+    assert.throws(() => diagnoseSpeculated(VALID_SPECULATED.replace(" after=(func=fn0 resume=r1)", "")), ParseError);
+    assert.throws(() => diagnoseSpeculated(VALID_SPECULATED.replace("%5 = number bits=1", "%5 = number bits=1 after=(func=fn0 resume=r1)")), ParseError);
   });
-  test("H11 pure instruction carrying a resume link", () => {
-    const text = VALID_SPECULATED.replace("%5 = number bits=1", "%5 = number bits=1 after=(func=fn0 resume=r1)");
+  test("H11 newArray with spread needs its resume link", () => {
+    const text = VALID_SPECULATED.replace("%5 = number bits=1", "%5 = newArray elems=[(v=%3 spread=true)]").replace(
+      "  %6 = i32 o=add a=%4 b=%5 state=fs0",
+      "  %6 = i32 o=add a=%4 b=%4 state=fs0",
+    );
     expectRule(diagnoseSpeculated(text), "H11", "afterLink");
   });
   test("H11 guard naming a state other than the current resume point", () => {

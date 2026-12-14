@@ -17,7 +17,6 @@ type Point = { readonly block: BlockId; readonly index: number };
 const CONST_OPS: ReadonlySet<HOp["op"]> = new Set(["undefined", "null", "empty", "bool", "number", "string", "bigint", "machineInt"]);
 const CANONICAL_NAN = 0x7ff8_0000_0000_0000n;
 const isNanBits = (bits: bigint): boolean => (bits & 0x7ff0_0000_0000_0000n) === 0x7ff0_0000_0000_0000n && (bits & 0x000f_ffff_ffff_ffffn) !== 0n;
-const SPEC_OPS: ReadonlySet<HOp["op"]> = new Set(["guardKind", "guardShape", "guardAssumption", "materialize"]);
 const CALL_OPS: ReadonlySet<HOp["op"]> = new Set(["call", "construct", "callKnown", "superCall", "maybeDirectEval"]);
 
 export const normalEdges = (term: HTerm): readonly BlockId[] => {
@@ -242,7 +241,6 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
   const normalTargets = new Set<BlockId>();
   blocks.forEach((blk) => normalEdges(blk.term).filter(inRange).forEach((t) => normalTargets.add(t)));
 
-  const hirZero = func.stage === "generic";
   const states: readonly FrameState[] = func.stage === "speculated" ? func.frameStates : [];
   const stateOk = (st: FrameStateId): boolean => st >= 0 && st < states.length;
   const stateUses: { state: FrameStateId; at: Point; where: Where }[] = [];
@@ -325,7 +323,6 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
       if (inst.op.op === "caught" && !(i === 0 && handlers.has(b))) report("H6", "caughtElsewhere", where);
       if (inst.op.op === "resumed" && !(i === 0 && suspendTargetSet.has(b))) report("H8", "resumedElsewhere", where);
       const st = opState(inst.op);
-      if (hirZero && (SPEC_OPS.has(inst.op.op) || st !== null)) report("H10", "bothStages", where);
       if (st !== null) stateUses.push({ state: st, at, where });
       if (inst.op.op === "closure") {
         const target = module.funcs[inst.op.func];
@@ -397,7 +394,6 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
       if (blk.extra.handler !== null) report("H9", "tailCallHandler", tw);
     }
     if (term.t === "deopt") {
-      if (hirZero) report("H10", "bothStages", tw);
       const current = cursor.current;
       if (func.stage === "speculated" && current !== null && stateOk(term.state)) {
         const fs = func.frameStates[term.state]!;

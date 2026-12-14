@@ -320,17 +320,18 @@ export const checkBalance = (module: LModule, func: LFunc, intrinsics: readonly 
     }
   }
 
+  const dependsOnLost = (v: ValueId, ls: readonly ValueId[]): boolean => baseChain(v).some((x) => ls.includes(x));
   lost.forEach((ls, h) => {
     if (ls.length === 0) return;
     blocks.forEach((blk, bi) => {
       if (!dominates(cfg, blockId(h), blockId(bi))) return;
       blk.insts.forEach((inst, i) =>
         opOperands(inst.op)
-          .filter((v) => ls.includes(v))
+          .filter((v) => dependsOnLost(v, ls))
           .forEach((v) => out.push(diag("L13", "borrowInvalid", { k: "inst", block: blockId(bi), index: i }, [v]))),
       );
       termOperands(blk.term)
-        .filter((v) => ls.includes(v))
+        .filter((v) => dependsOnLost(v, ls))
         .forEach((v) => out.push(diag("L13", "borrowInvalid", { k: "term", block: blockId(bi) }, [v])));
     });
   });

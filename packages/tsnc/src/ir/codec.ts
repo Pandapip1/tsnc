@@ -1,53 +1,31 @@
-export type Fields = readonly (readonly [string, Sch])[];
-
-export type Sch =
-  | { readonly t: "int" }
-  | { readonly t: "bigint" }
-  | { readonly t: "bool" }
-  | { readonly t: "enum"; readonly of: readonly string[] }
-  | { readonly t: "id"; readonly p: string }
-  | { readonly t: "str" }
-  | { readonly t: "text" }
-  | { readonly t: "f64bits" }
-  | { readonly t: "f32bits" }
-  | { readonly t: "prims" }
-  | { readonly t: "span" }
-  | { readonly t: "lit"; readonly v: number }
-  | { readonly t: "opt"; readonly of: Sch }
-  | { readonly t: "list"; readonly of: Sch }
-  | { readonly t: "rec"; readonly f: Fields }
-  | { readonly t: "sum"; readonly tag: string; readonly cases: readonly (readonly [string, Fields])[] }
-  | { readonly t: "or"; readonly of: readonly Sch[] }
-  | { readonly t: "edge"; readonly args: boolean }
-  | { readonly t: "lazy"; readonly get: () => Sch }
-  | { readonly t: "dep"; readonly get: (record: Readonly<Record<string, unknown>>) => Sch }
-  | { readonly t: "custom"; readonly print: (v: unknown, c: Ctx) => string; readonly parse: (p: Parser) => unknown; readonly starts: (tok: Tok) => boolean };
-
-export const S = {
-  int: { t: "int" } as Sch,
-  bigint: { t: "bigint" } as Sch,
-  bool: { t: "bool" } as Sch,
-  str: { t: "str" } as Sch,
-  text: { t: "text" } as Sch,
-  f64bits: { t: "f64bits" } as Sch,
-  f32bits: { t: "f32bits" } as Sch,
-  prims: { t: "prims" } as Sch,
-  span: { t: "span" } as Sch,
-  enum: (...of: string[]): Sch => ({ t: "enum", of }),
-  id: (p: string): Sch => ({ t: "id", p }),
-  lit: (v: number): Sch => ({ t: "lit", v }),
-  opt: (of: Sch): Sch => ({ t: "opt", of }),
-  list: (of: Sch): Sch => ({ t: "list", of }),
-  rec: (...f: (readonly [string, Sch])[]): Sch => ({ t: "rec", f }),
-  sum: (tag: string, ...cases: (readonly [string, Fields])[]): Sch => ({ t: "sum", tag, cases }),
-  or: (...of: Sch[]): Sch => ({ t: "or", of }),
-  edge: (args: boolean): Sch => ({ t: "edge", args }),
-  lazy: (get: () => Sch): Sch => ({ t: "lazy", get }),
-};
+import { PRIM_KINDS, primKinds, primSet } from "./hir.js";
+import type { PrimKind, PrimSet } from "./hir.js";
+import { blockId, fileId, stringId, valueId } from "./skeleton.js";
+import type { BlockId, Span, StringId, ValueId } from "./skeleton.js";
 
 export type Ctx = { readonly strings: readonly string[] };
 
-export const PRIM_NAMES = ["undefined", "null", "boolean", "int32", "double", "string", "symbol", "bigint", "empty"] as const;
+export type Sch<T> = {
+  readonly print: (v: T, c: Ctx) => string;
+  readonly parse: (p: Parser) => T;
+  readonly starts: (t: Tok) => boolean;
+  readonly is: (v: unknown) => v is T;
+};
+
+export type Dep<T> = { readonly dep: (record: Readonly<Record<string, unknown>>) => Sch<T> };
+
+type AnySch = Sch<any>;
+type AnyDep = Dep<any>;
+export type Field = readonly [string, AnySch | AnyDep];
+type FieldT<S> = S extends Sch<infer T> ? T : S extends Dep<infer T> ? T : never;
+export type RecOf<F extends readonly Field[]> = { readonly [E in F[number] as E[0]]: FieldT<E[1]> };
+export type Case = readonly [string, readonly Field[]];
+export type SumOf<Tag extends string, C extends readonly Case[]> = {
+  [E in C[number] as E[0]]: { readonly [P in Tag]: E[0] } & RecOf<E[1]>;
+}[C[number][0]];
+export type SchT<S> = S extends Sch<infer T> ? T : never;
+export type SumSch<T> = Sch<T> & { readonly bare: Sch<T> };
+
 const CANONICAL_NAN = 0x7ff8_0000_0000_0000n;
 
 const f64FromBits = (bits: bigint): number => {
@@ -75,91 +53,293 @@ const bitsFromF32 = (d: number): bigint => {
   return BigInt(view.getUint32(0));
 };
 
-const field = (v: unknown, name: string): unknown => (v as Record<string, unknown>)[name];
 
-export const print = (sch: Sch, v: unknown, c: Ctx): string => {
-  switch (sch.t) {
-    case "int":
-    case "lit":
-      return String(v as number);
-    case "bigint":
-      return (v as bigint).toString();
-    case "bool":
-      return v ? "true" : "false";
-    case "enum":
-      return /^[A-Za-z_][A-Za-z0-9_]*$/.test(v as string) ? (v as string) : JSON.stringify(v);
-    case "id":
-      return sch.p === "%" ? `%${v as number}` : `${sch.p}${v as number}`;
-    case "str": {
-      const s = c.strings[v as number];
-      return s === undefined ? `str${v as number}` : `s${JSON.stringify(s)}`;
-    }
-    case "text":
-      return JSON.stringify(v as string);
-    case "f64bits": {
-      const d = f64FromBits(v as bigint);
+const isObj = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === "object" && v !== null && !Array.isArray(v);
+const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+const fieldSch = (f: AnySch | AnyDep, record: Readonly<Record<string, unknown>>): AnySch => ("dep" in f ? f.dep(record) : f);
+
+const printFieldList = (fields: readonly Field[], v: Readonly<Record<string, unknown>>, c: Ctx): string =>
+  fields.map(([name, f]) => `${name}=${fieldSch(f, v).print(v[name], c)}`).join(" ");
+
+const parseFieldList = (p: Parser, fields: readonly Field[]): Record<string, unknown> => {
+  const r: Record<string, unknown> = {};
+  for (const [name, f] of fields) {
+    p.word(name);
+    p.punct("=");
+    r[name] = fieldSch(f, r).parse(p);
+  }
+  return r;
+};
+
+const sch = <T>(s: Sch<T>): Sch<T> => s;
+
+const fromRecord = <T>(r: Record<string, unknown>): T => r as T;
+
+export const S = {
+  int: sch<number>({
+    print: (v: number) => String(v),
+    parse: (p: Parser) => p.int(),
+    starts: (t: Tok) => t.k === "num",
+    is: (v: unknown): v is number => typeof v === "number",
+  }),
+  nums: <const N extends number>(...ns: readonly N[]): Sch<N> => ({
+    print: (v) => String(v),
+    parse: (p) => {
+      const n = p.int();
+      return ns.find((x) => x === n) ?? p.fail(`one of ${ns.join("|")}`);
+    },
+    starts: (t) => t.k === "num",
+    is: (v): v is N => ns.some((x) => x === v),
+  }),
+  bigint: sch<bigint>({
+    print: (v: bigint) => v.toString(),
+    parse: (p: Parser) => {
+      const t = p.next();
+      if (t.k !== "num" || !/^-?\d+$/.test(t.s)) p.fail("an integer");
+      return BigInt(t.s);
+    },
+    starts: (t: Tok) => t.k === "num",
+    is: (v: unknown): v is bigint => typeof v === "bigint",
+  }),
+  bool: sch<boolean>({
+    print: (v: boolean) => (v ? "true" : "false"),
+    parse: (p: Parser) => {
+      const w = p.word();
+      if (w !== "true" && w !== "false") p.fail("true or false");
+      return w === "true";
+    },
+    starts: (t: Tok) => t.k === "word" && (t.s === "true" || t.s === "false"),
+    is: (v: unknown): v is boolean => typeof v === "boolean",
+  }),
+  enum: <const L extends string>(...of: readonly L[]): Sch<L> => ({
+    print: (v) => (IDENT.test(v) ? v : JSON.stringify(v)),
+    parse: (p) => {
+      const t = p.next();
+      return (t.k === "word" || t.k === "text" ? of.find((x) => x === t.s) : undefined) ?? p.fail(`one of ${of.join("|")}`);
+    },
+    starts: (t) => (t.k === "word" || t.k === "text") && of.some((x) => x === t.s),
+    is: (v): v is L => of.some((x) => x === v),
+  }),
+  id: <B extends number>(prefix: string, mk: (n: number) => B): Sch<B> => ({
+    print: (v) => (prefix === "%" ? `%${v}` : `${prefix}${v}`),
+    parse: (p) => mk(p.id(prefix)),
+    starts: (t) => idOf(t, prefix) !== null,
+    is: (v): v is B => typeof v === "number",
+  }),
+  str: sch<StringId>({
+    print: (v: StringId, c: Ctx) => {
+      const s = c.strings[v];
+      return s === undefined ? `str${v}` : `s${JSON.stringify(s)}`;
+    },
+    parse: (p: Parser) => {
+      if (p.isId("str")) return stringId(p.id("str"));
+      const s = p.sstr();
+      const i = p.strings.indexOf(s);
+      if (i < 0) p.fail(`an interned string ${JSON.stringify(s)}`);
+      return stringId(i);
+    },
+    starts: (t: Tok) => t.k === "sstr" || idOf(t, "str") !== null,
+    is: (v: unknown): v is StringId => typeof v === "number",
+  }),
+  text: sch<string>({
+    print: (v: string) => JSON.stringify(v),
+    parse: (p: Parser) => {
+      const t = p.next();
+      if (t.k !== "text") p.fail("a quoted text");
+      return t.s;
+    },
+    starts: (t: Tok) => t.k === "text",
+    is: (v: unknown): v is string => typeof v === "string",
+  }),
+  f64bits: sch<bigint>({
+    print: (v: bigint) => {
+      const d = f64FromBits(v);
       return Number.isNaN(d) ? "NaN" : Object.is(d, -0) ? "-0" : String(d);
-    }
-    case "prims": {
-      const set = v as number;
-      return `{${PRIM_NAMES.filter((_, i) => (set & (1 << i)) !== 0).join(",")}}`;
-    }
-    case "span": {
-      const s = v as { file: number; start: number; end: number };
-      return `@${s.file}:${s.start}..${s.end}`;
-    }
-    case "opt":
-      return v === null ? "none" : print(sch.of, v, c);
-    case "list":
-      return `[${(v as readonly unknown[]).map((x) => print(sch.of, x, c)).join(", ")}]`;
-    case "rec":
-      return `(${printFields(sch.f, v, c)})`;
-    case "sum": {
-      const tag = field(v, sch.tag) as string;
-      const fields = sch.cases.find(([name]) => name === tag)?.[1] ?? [];
-      return fields.length === 0 ? tag : `${tag}(${printFields(fields, v, c)})`;
-    }
-    case "or": {
-      const alt = sch.of.find((a) => fits(a, v)) ?? sch.of[0]!;
-      return print(alt, v, c);
-    }
-    case "edge": {
-      const e = v as { to: number; args?: readonly number[] };
-      return sch.args ? `b${e.to}(${(e.args ?? []).map((a) => `%${a}`).join(", ")})` : `b${e.to}`;
-    }
-    case "lazy":
-      return print(sch.get(), v, c);
-    case "dep":
-      return print(sch.get({}), v, c);
-    case "f32bits": {
-      const d = f32FromBits(v as bigint);
+    },
+    parse: (p: Parser) => {
+      const t = p.next();
+      if (t.k === "word" && t.s === "NaN") return CANONICAL_NAN;
+      if (t.k !== "num") p.fail("a number");
+      return bitsFromF64(Number(t.s));
+    },
+    starts: (t: Tok) => t.k === "num" || (t.k === "word" && t.s === "NaN"),
+    is: (v: unknown): v is bigint => typeof v === "bigint",
+  }),
+  f32bits: sch<bigint>({
+    print: (v: bigint) => {
+      const d = f32FromBits(v);
       if (Number.isNaN(d)) return "NaN";
       if (Object.is(d, -0)) return "-0";
-      for (let p = 1; p <= 9; p++) {
-        const t = d.toPrecision(p);
-        if (Math.fround(Number(t)) === d) return String(Number(t));
+      for (let k = 1; k <= 9; k++) {
+        const t = Number(d.toPrecision(k));
+        if (Math.fround(t) === d) return String(t);
       }
       return String(d);
-    }
-    case "custom":
-      return sch.print(v, c);
-  }
+    },
+    parse: (p: Parser) => {
+      const t = p.next();
+      if (t.k === "word" && t.s === "NaN") return CANONICAL_NAN32;
+      if (t.k !== "num") p.fail("a number");
+      const d = Number(t.s);
+      if (Math.fround(d) !== d) p.fail("a float32 value");
+      return bitsFromF32(d);
+    },
+    starts: (t: Tok) => t.k === "num" || (t.k === "word" && t.s === "NaN"),
+    is: (v: unknown): v is bigint => typeof v === "bigint",
+  }),
+  prims: sch<PrimSet>({
+    print: (v: PrimSet) => `{${primKinds(v).join(",")}}`,
+    parse: (p: Parser) => {
+      p.punct("{");
+      const kinds: PrimKind[] = [];
+      while (!p.isPunct("}")) {
+        const w = p.word();
+        const k = PRIM_KINDS.find((x) => x === w);
+        if (k === undefined) p.fail("a primitive kind");
+        kinds.push(k);
+        if (!p.isPunct("}")) p.punct(",");
+      }
+      p.punct("}");
+      return primSet(kinds);
+    },
+    starts: (t: Tok) => t.k === "punct" && t.s === "{",
+    is: (v: unknown): v is PrimSet => typeof v === "number",
+  }),
+  span: sch<Span>({
+    print: (v: Span) => `@${v.file}:${v.start}..${v.end}`,
+    parse: (p: Parser): Span => {
+      p.punct("@");
+      const file = fileId(p.int());
+      p.punct(":");
+      const start = p.int();
+      p.punct(".");
+      p.punct(".");
+      const end = p.int();
+      return { file, start, end };
+    },
+    starts: (t: Tok) => t.k === "punct" && t.s === "@",
+    is: (v: unknown): v is Span => isObj(v),
+  }),
+  none: sch<null>({
+    print: () => "none",
+    parse: (p: Parser) => {
+      p.word("none");
+      return null;
+    },
+    starts: (t: Tok) => t.k === "word" && t.s === "none",
+    is: (v: unknown): v is null => v === null,
+  }),
+  opt: <T>(of: Sch<T>): Sch<T | null> => ({
+    print: (v, c) => (v === null ? "none" : of.print(v, c)),
+    parse: (p) => {
+      if (p.isWord("none") && !of.starts(p.peek())) {
+        p.word("none");
+        return null;
+      }
+      return of.parse(p);
+    },
+    starts: (t) => (t.k === "word" && t.s === "none") || of.starts(t),
+    is: (v): v is T | null => v === null || of.is(v),
+  }),
+  list: <T>(of: Sch<T>): Sch<readonly T[]> => ({
+    print: (v, c) => `[${v.map((x) => of.print(x, c)).join(", ")}]`,
+    parse: (p) => {
+      p.punct("[");
+      const xs: T[] = [];
+      while (!p.isPunct("]")) {
+        xs.push(of.parse(p));
+        if (!p.isPunct("]")) p.punct(",");
+      }
+      p.punct("]");
+      return xs;
+    },
+    starts: (t) => t.k === "punct" && t.s === "[",
+    is: (v): v is readonly T[] => Array.isArray(v),
+  }),
+  rec: <const F extends readonly Field[]>(...fields: F): Sch<RecOf<F>> => ({
+    print: (v, c) => `(${printFieldList(fields, v, c)})`,
+    parse: (p) => {
+      p.punct("(");
+      const r = parseFieldList(p, fields);
+      p.punct(")");
+      return fromRecord<RecOf<F>>(r);
+    },
+    starts: (t) => t.k === "punct" && t.s === "(",
+    is: (v): v is RecOf<F> => isObj(v),
+  }),
+  sum: <const Tag extends string, const C extends readonly Case[]>(tag: Tag, ...cases: C): SumSch<SumOf<Tag, C>> => {
+    const printWith = (v: SumOf<Tag, C>, c: Ctx, open: string, close: string): string => {
+      if (!isObj(v)) throw new ParseError("a sum value must be an object");
+      const name = v[tag];
+      const fields = cases.find(([n]) => n === name)?.[1] ?? [];
+      return fields.length === 0 ? String(name) : `${String(name)}${open}${printFieldList(fields, v, c)}${close}`;
+    };
+    const parseWith = (p: Parser, bare: boolean): SumOf<Tag, C> => {
+      const name = p.word();
+      const hit = cases.find(([n]) => n === name) ?? p.fail(`a ${tag} tag`);
+      if (hit[1].length === 0) return fromRecord<SumOf<Tag, C>>({ [tag]: name });
+      if (!bare) p.punct("(");
+      const r = { [tag]: name, ...parseFieldList(p, hit[1]) };
+      if (!bare) p.punct(")");
+      return fromRecord<SumOf<Tag, C>>(r);
+    };
+    const starts = (t: Tok): boolean => t.k === "word" && cases.some(([n]) => n === t.s);
+    const is = (v: unknown): v is SumOf<Tag, C> => isObj(v) && cases.some(([n]) => n === v[tag]);
+    return {
+      print: (v, c) => printWith(v, c, "(", ")"),
+      parse: (p) => parseWith(p, false),
+      starts,
+      is,
+      bare: { print: (v, c) => printWith(v, c, " ", ""), parse: (p) => parseWith(p, true), starts, is },
+    };
+  },
+  or: <A, B>(a: Sch<A>, b: Sch<B>): Sch<A | B> => ({
+    print: (v, c) => {
+      if (a.is(v)) return a.print(v, c);
+      if (b.is(v)) return b.print(v, c);
+      throw new ParseError("value fits neither alternative");
+    },
+    parse: (p) => (a.starts(p.peek()) ? a.parse(p) : b.parse(p)),
+    starts: (t) => a.starts(t) || b.starts(t),
+    is: (v): v is A | B => a.is(v) || b.is(v),
+  }),
+  lazy: <T>(get: () => Sch<T>): Sch<T> => ({
+    print: (v, c) => get().print(v, c),
+    parse: (p) => get().parse(p),
+    starts: (t) => get().starts(t),
+    is: (v): v is T => get().is(v),
+  }),
+  dep: <T>(dep: (record: Readonly<Record<string, unknown>>) => Sch<T>): Dep<T> => ({ dep }),
+  edge: sch<{ readonly to: BlockId }>({
+    print: (v: { readonly to: BlockId }) => `b${v.to}`,
+    parse: (p: Parser) => ({ to: blockId(p.id("b")) }),
+    starts: (t: Tok) => idOf(t, "b") !== null,
+    is: (v: unknown): v is { readonly to: BlockId } => isObj(v),
+  }),
+  edgeArgs: sch<{ readonly to: BlockId; readonly args: readonly ValueId[] }>({
+    print: (v: { readonly to: BlockId; readonly args: readonly ValueId[] }) => `b${v.to}(${v.args.map((a) => `%${a}`).join(", ")})`,
+    parse: (p: Parser) => {
+      const to = blockId(p.id("b"));
+      p.punct("(");
+      const args: ValueId[] = [];
+      while (!p.isPunct(")")) {
+        args.push(valueId(p.id("%")));
+        if (!p.isPunct(")")) p.punct(",");
+      }
+      p.punct(")");
+      return { to, args };
+    },
+    starts: (t: Tok) => idOf(t, "b") !== null,
+    is: (v: unknown): v is { readonly to: BlockId; readonly args: readonly ValueId[] } => isObj(v),
+  }),
 };
 
-export const printFields = (fields: Fields, v: unknown, c: Ctx): string =>
-  fields.map(([name, s]) => `${name}=${print(s.t === "dep" ? s.get(v as Record<string, unknown>) : s, field(v, name), c)}`).join(" ");
+export const f = <const K extends string, T>(k: K, s: Sch<T> | Dep<T>): readonly [K, Sch<T> | Dep<T>] => [k, s];
+export const c = <const N extends string, const F extends readonly Field[]>(name: N, ...fields: F): readonly [N, F] => [name, fields];
 
-const fits = (sch: Sch, v: unknown): boolean => {
-  switch (sch.t) {
-    case "enum":
-      return typeof v === "string" && sch.of.includes(v);
-    case "id":
-    case "int":
-      return typeof v === "number";
-    default:
-      return true;
-  }
-};
+export const printFields = printFieldList;
+export const parseFields = parseFieldList;
 
 export type Tok =
   | { readonly k: "word"; readonly s: string }
@@ -309,164 +489,5 @@ export class Parser {
   }
   done(): boolean {
     return this.peek().k === "eof";
-  }
-
-  value(sch: Sch): unknown {
-    switch (sch.t) {
-      case "int":
-        return this.int();
-      case "lit": {
-        const n = this.int();
-        if (n !== sch.v) this.fail(String(sch.v));
-        return n;
-      }
-      case "bigint": {
-        const t = this.next();
-        if (t.k !== "num" || !/^-?\d+$/.test(t.s)) this.fail("an integer");
-        return BigInt(t.s);
-      }
-      case "bool": {
-        const w = this.word();
-        if (w !== "true" && w !== "false") this.fail("true or false");
-        return w === "true";
-      }
-      case "enum": {
-        const t = this.next();
-        if ((t.k !== "word" && t.k !== "text") || !sch.of.includes(t.s)) this.fail(`one of ${sch.of.join("|")}`);
-        return t.s;
-      }
-      case "id":
-        return this.id(sch.p);
-      case "str": {
-        if (this.isId("str")) return this.id("str");
-        const s = this.sstr();
-        const i = this.strings.indexOf(s);
-        if (i < 0) this.fail(`an interned string ${JSON.stringify(s)}`);
-        return i;
-      }
-      case "text": {
-        const t = this.next();
-        if (t.k !== "text") this.fail("a quoted text");
-        return t.s;
-      }
-      case "f64bits": {
-        const t = this.next();
-        if (t.k === "word" && t.s === "NaN") return CANONICAL_NAN;
-        if (t.k !== "num") this.fail("a number");
-        return bitsFromF64(Number(t.s));
-      }
-      case "prims": {
-        this.punct("{");
-        let set = 0;
-        while (!this.isPunct("}")) {
-          const w = this.word();
-          const i = PRIM_NAMES.indexOf(w as (typeof PRIM_NAMES)[number]);
-          if (i < 0) this.fail("a primitive kind");
-          set |= 1 << i;
-          if (!this.isPunct("}")) this.punct(",");
-        }
-        this.punct("}");
-        return set;
-      }
-      case "span": {
-        this.punct("@");
-        const file = this.int();
-        this.punct(":");
-        const start = this.int();
-        this.punct(".");
-        this.punct(".");
-        const end = this.int();
-        return { file, start, end };
-      }
-      case "opt":
-        if (this.isWord("none") && !(sch.of.t === "enum" && sch.of.of.includes("none"))) {
-          this.pos += 1;
-          return null;
-        }
-        return this.value(sch.of);
-      case "list": {
-        this.punct("[");
-        const xs: unknown[] = [];
-        while (!this.isPunct("]")) {
-          xs.push(this.value(sch.of));
-          if (!this.isPunct("]")) this.punct(",");
-        }
-        this.punct("]");
-        return xs;
-      }
-      case "rec": {
-        this.punct("(");
-        const r = this.fields(sch.f);
-        this.punct(")");
-        return r;
-      }
-      case "sum": {
-        const tag = this.word();
-        const c = sch.cases.find(([name]) => name === tag);
-        if (c === undefined) this.fail(`a ${sch.tag} tag`);
-        if (c[1].length === 0) return { [sch.tag]: tag };
-        this.punct("(");
-        const r = { [sch.tag]: tag, ...this.fields(c[1]) };
-        this.punct(")");
-        return r;
-      }
-      case "or": {
-        const alt = sch.of.find((a) => this.starts(a));
-        if (alt === undefined) this.fail("one of the alternatives");
-        return this.value(alt);
-      }
-      case "edge": {
-        const to = this.id("b");
-        if (!sch.args) return { to };
-        this.punct("(");
-        const args: number[] = [];
-        while (!this.isPunct(")")) {
-          args.push(this.id("%"));
-          if (!this.isPunct(")")) this.punct(",");
-        }
-        this.punct(")");
-        return { to, args };
-      }
-      case "lazy":
-        return this.value(sch.get());
-      case "dep":
-        return this.value(sch.get({}));
-      case "f32bits": {
-        const t = this.next();
-        if (t.k === "word" && t.s === "NaN") return CANONICAL_NAN32;
-        if (t.k !== "num") this.fail("a number");
-        const d = Number(t.s);
-        if (Math.fround(d) !== d && !Number.isNaN(d)) this.fail("a float32 value");
-        return bitsFromF32(d);
-      }
-      case "custom":
-        return sch.parse(this);
-    }
-  }
-
-  fields(fields: Fields): Record<string, unknown> {
-    const r: Record<string, unknown> = {};
-    for (const [name, s] of fields) {
-      this.word(name);
-      this.punct("=");
-      r[name] = this.value(s.t === "dep" ? s.get(r) : s);
-    }
-    return r;
-  }
-
-  starts(sch: Sch): boolean {
-    const t = this.peek();
-    switch (sch.t) {
-      case "id":
-        return idOf(t, sch.p) !== null;
-      case "enum":
-        return (t.k === "word" || t.k === "text") && sch.of.includes(t.s);
-      case "int":
-        return t.k === "num";
-      case "custom":
-        return sch.starts(t);
-      default:
-        return true;
-    }
   }
 }

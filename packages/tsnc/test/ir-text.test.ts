@@ -22,7 +22,7 @@ import {
   funcId,
   parseHir,
   parseLir,
-  WJ_OPS,
+  makeInstS,
   ParseError,
   primSet,
   printHir,
@@ -42,7 +42,7 @@ import {
   bindingId,
   fileId,
 } from "../src/ir/index.js";
-import type { HFunc0, HFuncS, HInstS, HModule, HOp, HTerm, HType, LModule, LOp, LTerm, LType, Span, ValueId } from "../src/ir/index.js";
+import type { HFunc0, HFuncS, HInstS, HModule, HOpS, HTerm, HType, LModule, LOp, LTerm, LType, Span, ValueId } from "../src/ir/index.js";
 
 const sp: Span = { file: fileId(0), start: 3, end: 9 };
 const VALUE: HType = { k: "js", prims: primSet(["undefined", "null", "boolean", "int32", "double", "string", "symbol", "bigint"]), obj: { k: "anyObject" } };
@@ -54,7 +54,7 @@ const bitsOf = (d: number): bigint => {
   return view.getBigUint64(0);
 };
 
-type HOpSamples = { readonly [K in HOp["op"]]: Extract<HOp, { op: K }> };
+type HOpSamples = { readonly [K in HOpS["op"]]: Extract<HOpS, { op: K }> };
 const hOps: HOpSamples = {
   undefined: { op: "undefined" },
   null: { op: "null" },
@@ -184,13 +184,12 @@ const doubles = [0, -0, 1, -1.5, Number.NaN, Infinity, -Infinity, 5e-324, 2 ** 5
 
 const H_STRINGS = ["f", 'quote " back \\ nl \n tab \t', "é中\ud800 lone", ""];
 
-const WJ: readonly string[] = WJ_OPS;
-const instS = (op: HOp, result: ValueId | null, hint: HType | null, i: number): HInstS => {
-  const base = { result, span: sp, hint, op };
-  if (WJ.includes(op.op) || (op.op === "unary" && !["not", "typeof"].includes(op.o)) || (op.op === "binary" && op.o !== "===" && op.o !== "!=="))
-    return { ...base, after: { func: funcId(0), resume: resumeId(i) } } as HInstS;
-  if (op.op === "newArray" || op.op === "intrinsic") return { ...base, after: i % 2 === 0 ? null : { func: funcId(1), resume: resumeId(0) } } as HInstS;
-  return base as HInstS;
+const instS = (op: HOpS, result: ValueId | null, hint: HType | null, i: number): HInstS => {
+  const base = { result, span: sp, hint };
+  const link = { func: funcId(0), resume: resumeId(i) };
+  const built = op.op === "newArray" || op.op === "intrinsic" ? makeInstS(base, op, i % 2 === 0 ? null : link) : (makeInstS(base, op, link) ?? makeInstS(base, op, null));
+  if (built === null) throw new Error(`no instruction form for ${op.op}`);
+  return built;
 };
 
 const hModule = (): HModule => {

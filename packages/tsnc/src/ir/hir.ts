@@ -288,7 +288,7 @@ export type MachineIntType = "i1" | "i8" | "i16" | "i32" | "i64";
 
 export type ResumeLink = { readonly func: FuncId; readonly resume: ResumeId };
 
-type InstBase = { readonly result: ValueId | null; readonly span: Span; readonly hint: HType | null };
+export type InstBase = { readonly result: ValueId | null; readonly span: Span; readonly hint: HType | null };
 
 export type HInst0 = InstBase & { readonly op: HOp0 };
 
@@ -320,6 +320,33 @@ export type HInstS =
   | (InstBase & { readonly op: Extract<HOpS, { readonly op: "newArray" | "intrinsic" }>; readonly after: ResumeLink | null });
 
 export type HInst = HInst0 | HInstS;
+
+const WJ_NAMES: readonly string[] = WJ_OPS;
+const FIELD_DEPENDENT: readonly string[] = ["unary", "binary", "newArray", "intrinsic"];
+const isWJ = (op: HOpS): op is WJOpS => WJ_NAMES.includes(op.op);
+const isPureOp = (op: HOpS): op is PureOpS => !WJ_NAMES.includes(op.op) && !FIELD_DEPENDENT.includes(op.op);
+const isPureUnary = (op: UnaryOp_): op is UnaryOp_ & { readonly o: "not" | "typeof" } => op.o === "not" || op.o === "typeof";
+const isJsUnary = (op: UnaryOp_): op is UnaryOp_ & { readonly o: "neg" | "plus" | "bitnot" } =>
+  op.o === "neg" || op.o === "plus" || op.o === "bitnot";
+const isStrictEq = (op: BinaryOp_): op is BinaryOp_ & { readonly o: "===" | "!==" } => op.o === "===" || op.o === "!==";
+const isJsBinary = (op: BinaryOp_): op is BinaryOp_ & { readonly o: Exclude<BinOp, "===" | "!=="> } => !isStrictEq(op);
+
+export const makeInstS = (base: InstBase, op: HOpS, after: ResumeLink | null): HInstS | null => {
+  if (op.op === "newArray" || op.op === "intrinsic") return { ...base, op, after };
+  if (op.op === "unary") {
+    if (isPureUnary(op)) return after === null ? { ...base, op } : null;
+    if (isJsUnary(op)) return after === null ? null : { ...base, op, after };
+    return null;
+  }
+  if (op.op === "binary") {
+    if (isStrictEq(op)) return after === null ? { ...base, op } : null;
+    if (isJsBinary(op)) return after === null ? null : { ...base, op, after };
+    return null;
+  }
+  if (isWJ(op)) return after === null ? null : { ...base, op, after };
+  if (isPureOp(op)) return after === null ? { ...base, op } : null;
+  return null;
+};
 
 export type HEdge = PhiJoin<HType>["edge"];
 
