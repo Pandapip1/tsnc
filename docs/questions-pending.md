@@ -151,6 +151,64 @@ From U1a. D163 puts `IntrinsicDef` in `packages/intrinsics` (tsnc imports it); D
 
 Recommendation: **A**: one source for each enum, and tsnc still owns `LOp`.
 
+### IA9. Which conversion turns an `i64` into a `raw` pointer and back
+
+From U1a (`u1a-intrinsics` 0851560). D162 allows `conv` to and from `raw` in intrinsic modules, but LIR's `conv` ops (5.3) have no pointer-integer conversion; the U1a draft uses `bitcast`, which LLVM does not allow between an integer and a pointer.
+
+- **A. Two new `conv` ops, `ptrToInt` and `intToPtr`,** lowered to LLVM `ptrtoint` and `inttoptr`, allowed only between `raw` and `int 64` in intrinsic modules (L11, D162). Cost: two ops added to 5.3 and their typing rules.
+- **B. `bitcast` between `raw` and `int 64`,** lowered to `ptrtoint`/`inttoptr` when the kinds differ. Cost: one op with two lowerings depending on operand kinds (principle 14).
+
+Recommendation: **A**.
+
+### IA10. How `i1` reads under "integers signed" (D166)
+
+D166 makes integers signed. As a signed 1-bit integer, true is -1; as a truth value, it is 1.
+
+- **A. `i1` is 0 or 1 in TS,** as LLVM's `zext` and JS booleans read it; the signed rule applies from `i8` up. Cost: an exception to D166's wording for one width.
+- **B. `i1` is 0 or -1,** following the signed rule. Cost: every comparison result reads as -1 in TS code, unlike any boolean.
+
+Recommendation: **A**.
+
+### IA11. The TS value of a `js` operand in the Node build
+
+Section 14.1 already settles that the Node build implements every intrinsic on a simulated heap, so a `js` value there is a D30 encoding over simulated cells. What is open is how that encoding is held as a TS value. D166 declares `js` as `unknown` in the generated declarations, so runtime code never inspects it directly.
+
+- **A. A `bigint` holding the 64-bit D30 encoding.** Cost: bigint arithmetic in the Node build for every tag test and box/unbox; values are compared with `===` on bigints, which is exact.
+- **B. A frozen wrapper object** `{ bits: bigint }`. Cost: an allocation per value in the Node build, and identity comparison breaks unless every value is interned.
+- **C. Two `number`s** (high and low 32 bits) in a tuple. Cost: an allocation per value and two-part comparisons.
+
+Recommendation: **A**.
+
+### IA12. `loadRef` and `storeRef` against one-op templates (D164, D167) and L16
+
+D167: `loadRef` is `loadRaw` then `retain` (owned), and `storeRef` consumes its reference. D164: a `lop` lowering holds one template LOp. `loadRef` therefore needs two ops, and `storeRef` has no op at all: L16 says `storeRaw` never stores an RC value, because references enter and leave the heap only through barriered stores. The template's type subset also needs `ref` (D157).
+
+- **A. Two new LIR ops for intrinsic modules only:** `loadRawOwned` (a `loadRaw` whose RC result is owned, so Perceus and the balance rule count it) and `storeRawOwned` (consumes an RC value into raw memory). L16 is read with "heap" meaning cells, as 19.1 defines heap counts (references held in heap cells): memory that is not a cell (C memory, libuv handles, handle-scope lists) is outside the heap, so storing a counted reference there needs no barrier, and the reference counts as held from outside the heap, like a frame's (19.1 roots). The precondition, that the address is not inside a cell, is unchecked: `raw` is untyped, so it rests on the runtime's code. Cost: two ops and an L16 reading whose precondition no verifier checks.
+- **B. Template sequences:** a `lop` lowering holds a list of template LOps (`loadRaw` then `retain`). `storeRef` still needs A's `storeRawOwned`, with the same reading of L16. Cost: sequences in templates, and the same unchecked precondition.
+
+A box-cell scheme (the raw memory holding a counted box's address) is not an option: putting the box's address into raw memory needs either an op that turns an owned `ref` into `raw` without releasing it (an exception to L13, since the owned count disappears from `Own`), and getting the box back needs `raw` to `ref` (forbidden by L15) or an RC-typed `loadRaw` of a reference never stored through an RC op. It moves the exception instead of removing it.
+
+Recommendation: **A**, with its unchecked precondition stated in L16.
+
+### IA13. Which `ref` rows exist, and the TS spelling of `cell` (D157)
+
+Rows such as `boxRef`, `unboxRef`, `kindTest` and `loadShape` take or return a `ref` with a kinds list (5.1). D165 makes one row per op and width; nothing says what varies for kinds.
+
+- **A. One row per op and kinds list the runtime uses,** generated from a list of kinds sets (`unboxRefString`, `unboxRefObject`), with `Cell<K>` in TS as an opaque branded type over a union of `CellKind` literals. Cost: the kinds sets are listed by hand in the table's source.
+- **B. One generic row per op** with the kinds taken from the TS type argument at each call (`unboxRef<"stringFlat8" | "stringFlat16">(v)`). Cost: the frontend reads type arguments as semantics in intrinsic modules, and the table no longer lists every row.
+
+Recommendation: **A**, which keeps D165's one-row-per-variant shape.
+
+### IA14. C rows: names, `size_t` and functions that do not return
+
+D168 lowers a C call through `{k: "c", symbol}`. Three parts are open.
+
+- Names: **A.** the row is named after the C symbol (`tsm_exit`, `uv_run`); **B.** a TS-style name mapped to the symbol. Cost of B: a second name per function.
+- `size_t`: **C.** always `i64`, with 32-bit targets zero-extending as D104 does for addresses; **D.** a target-sized `usize` machine type. Cost of D: a machine type whose width depends on the target; cost of C: conversions at every C call on 32-bit targets.
+- Functions that do not return (`tsm_exit`): **E.** a result kind `never`, lowered to the call followed by `unreachable` (a LIR `trap` terminator after it); **F.** no result, and the code after the call stays reachable. Cost of F: the verifier and Perceus see paths that never run, and must release values on them.
+
+Recommendation: **A, C and E**.
+
 ## Answered
 
 The question texts, options and costs of these are in git history (this file before plan-d134). Each answer is a DESIGN.md record.
