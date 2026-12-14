@@ -83,7 +83,7 @@ These answer Q1 to Q20 of the first version of this document (git history has th
 
 These answer N1 to N18 (git history has the options). They are requirements.
 
-- **D27 (N1). Deoptimisation:** through LLVM stack maps (deopt operand bundles / stack maps; the runtime rebuilds the generic frame from the stack map).
+- **D27 (N1). Deoptimisation (replaced by D75):** through LLVM stack maps (deopt operand bundles / stack maps; the runtime rebuilds the generic frame from the stack map).
 - **D28 (N2). Speculation guesses:** TS types plus our own type inference, for now.
 - **D29 (N3). Coroutine frames:** fork LLVM so its coroutine passes emit frame maps that the cycle collector reads. The change is made as an upstreamable patch in our LLVM fork; upstreaming is queued and needs approval to send.
 - **D30 (N4). NaN-boxing encoding:** JSC style (pointers raw, doubles offset by 2^49, int32 and other immediates in reserved high patterns).
@@ -147,7 +147,7 @@ These answer docs/ir.md section 16 (Q1 to Q21) and N19 to N21. They are requirem
 - **D53 (IR Q7).** Resume points after effects; self-describing deopt frames.
 - **D54 (IR Q8).** Deopt resumes in the compiled generic twin.
 - **D55 (IR Q9).** Invalidation uses static invalidation sets: the compiler works out at compile time which code can break each assumption and checks only right after that code; no epoch words checked everywhere. Repeated deopts: deopt sites are checked at compile time; deopt overhead exists only in code size; no runtime counters, flags or policy. Any conflict with D27 (stack maps) or D56 goes back to the user.
-- **D56 (IR Q10).** A deopt bundle on every call to a speculated function, so LLVM may inline anything.
+- **D56 (IR Q10, replaced by D75).** A deopt bundle on every call to a speculated function, so LLVM may inline anything.
 - **D57 (IR Q11).** tsnc lowers TS-only constructs itself (enums, namespaces, parameter properties, legacy decorators), matching tsc exactly, with full hints.
 - **D58 (IR Q12).** Boxes for contracted bindings; contracts as static data records.
 - **D59 (IR Q13).** eval is compiled ahead of time whenever the compiler can work out what the argument parses to, not only literals (with `mystr` known to hold only alphanumerics, `eval('"' + mystr + '"')` is the string `mystr`). JIT only otherwise. The check that `eval` is the real eval stays.
@@ -169,9 +169,21 @@ These answer docs/ir.md section 16 (Q1 to Q21) and N19 to N21. They are requirem
 
 - **D73. Whatever an eval could need stays alive until that eval, and no longer.** An eval site with an unbounded input is just another possible future use of everything in its contract. Once no eval site that could name a binding or global is reachable any more (and there are no other future uses), it is freed at its last use like anything else. This settles the D71/D45 tension.
 
-## Open questions for the user
+## Decisions on the IR conflicts C1 to C10 (user, 2026-12-14)
 
-The IR conflicts C1 to C10 are in docs/ir.md section 18 (branch `ir-draft`).
+- **D74 (C1).** Phis in HIR and block arguments in LIR, confirmed (D48).
+- **D75 (C2).** A cold deopt block calls the generic twin's resume entry directly with the live values. No stack maps, no unwinder, no deopt bundles on calls. **This replaces D27 and D56.** The frame-map LLVM fork for coroutines (D29) is still needed for the cycle collector; what it needs is re-checked now that stack maps are gone.
+- **D76 (C3).** Static kills plus a liveness-aware tracing collector. Its design goes into docs/ir.md and its shape comes back to the user before it is built.
+- **D77 (C4).** A C++ export whose result cannot be proven to match its hint is a compile error with a suggested narrowing (D66). A hint of `any` is trivially satisfied by any result, so an `any` result is never an error; it crosses as napi_value.
+- **D78 (C5).** Eval narrowing (D59, D72) uses an SMT solver (z3 or similar, ideally through LLVM's own SMT tooling) for direct eval, indirect eval and `new Function`.
+- **D79 (C6).** The eval cache: an entry lives as long as the eval'd string or its containing function, whichever is longer. Inline caches and shape transitions: weak references, cleared when a shape dies.
+- **D80 (C7).** Addon bitcode is analysed to narrow what native calls may read.
+- **D81 (C8).** SMT also decides when an eval site is no longer reachable (D73).
+- **D82 (C5, C8).** The solver always runs under a deterministic resource budget (for example z3 rlimit), never a wall-clock timeout, so the self-hosting fixed point stays byte-identical. "Unknown" means "may be needed": keep it alive, or JIT.
+- **D83 (C9).** TS lowering follows the project's tsconfig. D38 reads as "the target's C++ ABI". Catching C++ exceptions (D64) lives in libtsm's C++ part.
+- **D84 (C10).** A `liveCells()` test intrinsic checks that D71 frees data on time.
+
+## Open questions for the user
 
 ### N22. TS codes that cover both JS early errors and legal JS (D69)
 
