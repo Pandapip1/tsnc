@@ -1,7 +1,6 @@
 import ts from "typescript";
 import { accessorErrors } from "./expressions.js";
 import {
-  bodyContainsUseStrict,
   duplicates,
   isAsync,
   isSimpleParameterList,
@@ -12,6 +11,7 @@ import {
   parameterNames,
   privateName,
   propName,
+  useStrictDirective,
   type ClassMember,
 } from "./semantics.js";
 import { scopeErrors } from "./statements.js";
@@ -61,11 +61,12 @@ export const checkFunction = (node: FunctionNode, ctx: Context): readonly EarlyE
     unique || ctx.strict || !simple
       ? duplicates(names).map((binding) => error(parameterLists, ctx.file, binding.node, `duplicate parameter '${binding.name}'`))
       : [];
-  const useStrict =
-    bodyContainsUseStrict(ctx.file, body) && !simple
-      ? [error(rule, ctx.file, node.parameters.length > 0 ? node.parameters[0] ?? node : node, "'use strict' is not allowed in a function with a non-simple parameter list")]
-      : [];
   const statements = body !== undefined && ts.isBlock(body) ? body.statements : [];
+  const directive = useStrictDirective(ctx.file, statements);
+  const useStrict =
+    directive !== null && !simple
+      ? [error(rule, ctx.file, directive.parent, "'use strict' is not allowed in a function with a non-simple parameter list")]
+      : [];
   const lexical = new Set(lexicallyDeclaredNames(statements, "top").map((binding) => binding.name));
   const clash = names
     .filter((binding) => lexical.has(binding.name))

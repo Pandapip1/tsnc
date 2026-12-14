@@ -214,8 +214,11 @@ export const directives = (statements: readonly ts.Statement[]): readonly ts.Str
   return prologue;
 };
 
+export const useStrictDirective = (file: ts.SourceFile, statements: readonly ts.Statement[]): ts.StringLiteral | null =>
+  directives(statements).find((literal) => file.text.slice(literal.getStart(file) + 1, literal.getEnd() - 1) === "use strict") ?? null;
+
 export const containsUseStrict = (file: ts.SourceFile, statements: readonly ts.Statement[]): boolean =>
-  directives(statements).some((literal) => file.text.slice(literal.getStart(file) + 1, literal.getEnd() - 1) === "use strict");
+  useStrictDirective(file, statements) !== null;
 
 export const bodyContainsUseStrict = (file: ts.SourceFile, body: ts.ConciseBody | undefined): boolean =>
   body !== undefined && ts.isBlock(body) && containsUseStrict(file, body.statements);
