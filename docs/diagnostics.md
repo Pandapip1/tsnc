@@ -61,7 +61,7 @@ The pass owns each early error (D132). A TypeScript diagnostic whose code is in 
 | --- | --- |
 | 1013, 1014, 1048, 1054, 1186, 2462 | rest parameter or element not last, with a trailing comma or initializer; getter with parameters |
 | 1100, 1101, 1102, 1210, 1212, 1213, 1214, 1215, 1262, 1346, 1347 | strict-mode rules: `with`, `delete x`, `eval`/`arguments`, reserved words, `"use strict"` with a non-simple parameter list |
-| 1103, 1108, 1163, 1308, 1359, 2523 | `for await`, `return`, `yield` or `await` where they are not allowed |
+| 1103, 1163, 1308, 1359, 2523 | `for await`, `return`, `yield` or `await` where they are not allowed |
 | 1104, 1105, 1107, 1113, 1114, 1115, 1116 | `break`, `continue`, labels and `default` clauses |
 | 1155, 1190, 1091, 1492 | missing or forbidden initializers in `const`, `for-of`, `for-in` and `using` declarations |
 | 1198, 1199 | invalid Unicode escapes |
@@ -77,7 +77,7 @@ The pass owns each early error (D132). A TypeScript diagnostic whose code is in 
 
 All other diagnostics, including type errors, have `negative: null`.
 
-Codes that also cover legal JavaScript are left out of the table: TS1117 (duplicate properties; only a duplicate `__proto__` is an error), TS2300 and TS2393 (duplicate identifiers and functions, legal for `var` and sloppy functions) and TS2451 (redeclared block-scoped variable, legal for Annex B block functions). The early-error pass decides these cases from the spec.
+Codes that also cover legal JavaScript are left out of the table: TS1108 (`return` outside a function, legal at the top of CommonJS code, D174), TS1117 (duplicate properties; only a duplicate `__proto__` is an error), TS2300 and TS2393 (duplicate identifiers and functions, legal for `var` and sloppy functions) and TS2451 (redeclared block-scoped variable, legal for Annex B block functions). The early-error pass decides these cases from the spec.
 
 ### Gap check
 

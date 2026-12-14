@@ -19,7 +19,6 @@ export const negativeCodes: ReadonlyMap<number, Negative> = new Map<number, Nega
   [1104, parse],
   [1105, parse],
   [1107, parse],
-  [1108, parse],
   [1113, parse],
   [1114, parse],
   [1115, parse],
@@ -83,7 +82,7 @@ export const negativeCodes: ReadonlyMap<number, Negative> = new Map<number, Nega
   [18016, parse],
 ]);
 
-export const ambiguousCodes: ReadonlySet<number> = new Set([1117, 2300, 2393, 2451]);
+export const ambiguousCodes: ReadonlySet<number> = new Set([1108, 1117, 2300, 2393, 2451]);
 
 export const ownedByEarlyErrors = (code: number): boolean =>
   ambiguousCodes.has(code) || negativeCodes.get(code)?.phase === "parse";
