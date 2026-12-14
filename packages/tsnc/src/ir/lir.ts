@@ -6,6 +6,7 @@ import type {
   IcSiteId,
   IntrinsicId,
   LayoutId,
+  ResumeId,
   RuntimeFnId,
   Span,
   StringId,
@@ -177,13 +178,19 @@ export type RuntimeFn = {
 
 export type External = { readonly sym: Symbol_; readonly sig: LSig; readonly mayThrow: boolean };
 
+export type ResumeSig = {
+  readonly func: FuncId;
+  readonly resume: ResumeId;
+  readonly live: readonly { readonly v: ValueId; readonly ty: LType }[];
+};
+
 export type LModule = {
   readonly files: readonly SourceFile[];
-  readonly strings: readonly string[];
   readonly shapes: readonly Shape[];
   readonly icSites: readonly IcSite[];
   readonly layouts: readonly Layout[];
   readonly runtimeFns: readonly RuntimeFn[];
   readonly externals: readonly External[];
+  readonly resumePoints: readonly ResumeSig[];
   readonly funcs: readonly LFunc[];
 };

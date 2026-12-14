@@ -129,12 +129,15 @@ const isStrict = (f: HFunc): boolean => {
   }
 };
 
-export const verifyHir = (module: HModule, func: HFunc, intrinsics: readonly IntrinsicDef[]): readonly HirDiagnostic[] => {
+export type VerifyContext = { readonly strings: readonly string[]; readonly intrinsics: readonly IntrinsicDef[] };
+
+export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): readonly HirDiagnostic[] => {
+  const { strings, intrinsics } = ctx;
   const out: HirDiagnostic[] = [];
   const report = <R extends HirRule>(rule: R, why: HirWhy[R], where: Where, values: readonly ValueId[] = []): void => {
     out.push({ rule, why, func: func.id, where, values } as HirDiagnostic);
   };
-  const blocks = func.graph.blocks;
+  const blocks: readonly HBlock[] = func.graph.blocks;
   const n = blocks.length;
   const inRange = (b: BlockId): boolean => Number.isInteger(b) && b >= 0 && b < n;
   const block = (b: BlockId): HBlock => blocks[b]!;
@@ -208,9 +211,9 @@ export const verifyHir = (module: HModule, func: HFunc, intrinsics: readonly Int
     return true;
   };
 
-  const isEmptySource = (v: ValueId): boolean => {
+  const fromForInNext = (v: ValueId): boolean => {
     const d = defs.get(v);
-    return d?.k === "inst" && (d.op.op === "forInNext" || d.op.op === "empty");
+    return d?.k === "inst" && d.op.op === "forInNext";
   };
 
   const checkUses = (uses: readonly Use[], at: Point, where: Where): void => {
@@ -225,7 +228,7 @@ export const verifyHir = (module: HModule, func: HFunc, intrinsics: readonly Int
       }
       const tNoEmpty: HType = t.k === "js" ? { ...t, prims: (t.prims & ~PRIM_EMPTY) as PrimSet } : t;
       if (!satisfies(tNoEmpty, u.req)) report("H4", "operandType", where, [u.v]);
-      if (!(u.req.k === "js" && u.req.emptyOk) && hasEmpty(t))
+      if (!(u.req.k === "js" && u.req.emptyOk) && !fromForInNext(u.v) && hasEmpty(t))
         report("H17", "emptyOperand", where, [u.v]);
     }
   };
@@ -243,10 +246,12 @@ export const verifyHir = (module: HModule, func: HFunc, intrinsics: readonly Int
   const states: readonly FrameState[] = func.stage === "speculated" ? func.frameStates : [];
   const stateOk = (st: FrameStateId): boolean => st >= 0 && st < states.length;
   const stateUses: { state: FrameStateId; at: Point; where: Where }[] = [];
+  const exits: (ResumeLink | null)[] = blocks.map(() => null);
+  const linkOk = (link: ResumeLink): boolean => module.generic[link.func]?.resumePoints[link.resume] !== undefined;
 
   const checkRefs = (op: HOp, where: Where): void => {
     const shapeOk = (s: number): boolean => s >= 0 && s < module.shapes.length;
-    const strOk = (s: number): boolean => s >= 0 && s < module.strings.length;
+    const strOk = (s: number): boolean => s >= 0 && s < strings.length;
     const bad = (() => {
       switch (op.op) {
         case "string":
@@ -268,13 +273,13 @@ export const verifyHir = (module: HModule, func: HFunc, intrinsics: readonly Int
         case "guardAssumption":
           return op.a < 0 || op.a >= module.assumptions.length;
         case "argumentsObject":
-          return op.mapped !== null && !op.mapped.every((b) => b >= 0 && b < func.bindings.length);
+          return op.mapped !== null && !op.mapped.every((b) => b >= 0 && b < module.bindings.length);
         case "guardKind":
           return !isValidType({ k: "js", prims: op.prims, obj: op.obj });
         case "envNew":
           return op.layout < 0 || op.layout >= module.envLayouts.length;
         case "boxNew":
-          return op.binding < 0 || op.binding >= func.bindings.length;
+          return op.binding < 0 || op.binding >= module.bindings.length;
         default:
           return false;
       }
@@ -309,14 +314,14 @@ export const verifyHir = (module: HModule, func: HFunc, intrinsics: readonly Int
       });
     });
 
-    const cursor: { current: ResumeLink | null } = { current: null };
+    const cursor: { current: ResumeLink | null } = { current: "entry" in blk.extra ? blk.extra.entry : null };
     blk.insts.forEach((inst: HInst, i) => {
       const where: Where = { k: "inst", block: b, index: i };
       const at = { block: b, index: i };
       checkRefs(inst.op, where);
       if ((resultType(inst.op, typeOf, intrinsics) === null) !== (inst.result === null)) report("H4", "resultPresence", where);
       if (inst.hint !== null && !isValidType(inst.hint)) report("H4", "badType", where);
-      checkUses(operandUses(inst.op, intrinsics, isEmptySource), at, where);
+      checkUses(operandUses(inst.op, intrinsics), at, where);
       if (inst.op.op === "caught" && !(i === 0 && handlers.has(b))) report("H6", "caughtElsewhere", where);
       if (inst.op.op === "resumed" && !(i === 0 && suspendTargetSet.has(b))) report("H8", "resumedElsewhere", where);
       const st = opState(inst.op);
@@ -338,23 +343,23 @@ export const verifyHir = (module: HModule, func: HFunc, intrinsics: readonly Int
         if (t?.k === "env" && (layout === undefined || inst.op.slot < 0 || inst.op.slot >= layout.slots.length))
           report("H4", "operandType", where, [inst.op.env]);
       }
-      if (inst.op.op === "boxNew" && func.bindings[inst.op.binding]?.home.k === "ssa") report("H14", "ssaBoxed", where);
+      if (inst.op.op === "boxNew" && module.bindings[inst.op.binding]?.home.k === "ssa") report("H14", "ssaBoxed", where);
       if (inst.op.op === "maybeDirectEval") {
         const contract = module.evalContracts[inst.op.contract];
         contract?.scopes.forEach((scope) =>
           scope.bindings.forEach((cb) => {
-            const home = func.bindings[cb.binding]?.home.k;
-            if (home !== "box" && home !== "env") report("H14", "contractHome", where);
+            const home = module.bindings[cb.binding]?.home.k;
+            if (home !== "box" && home !== "env" && home !== "global") report("H14", "contractHome", where);
           }),
         );
       }
       const effects = effectsOf(inst.op, intrinsics);
       const writesOrCalls = effects.callsJs || effects.writes !== null;
+      const link = "after" in inst ? inst.after : null;
       if (func.stage === "speculated" && writesOrCalls) {
-        const link = inst.after;
-        if (link === null || module.generic[link.func]?.resumePoints[link.resume] === undefined) report("H11", "afterLink", where);
+        if (link === null || !linkOk(link)) report("H11", "afterLink", where);
         else cursor.current = link;
-      } else if (inst.after !== null) report("H11", "afterLink", where);
+      } else if (link !== null) report("H11", "afterLink", where);
       const current = cursor.current;
       if (func.stage === "speculated" && st !== null && current !== null && stateOk(st)) {
         const fs = func.frameStates[st]!;
@@ -400,7 +405,34 @@ export const verifyHir = (module: HModule, func: HFunc, intrinsics: readonly Int
       }
       stateUses.push({ state: term.state, at: tat, where: tw });
     }
+    exits[bi] = cursor.current;
   });
+
+  if (func.stage === "speculated") {
+    func.graph.blocks.forEach((blk, bi) => {
+      const b = blockId(bi);
+      const where: Where = { k: "block", block: b };
+      const entry = blk.extra.entry;
+      if (!linkOk(entry)) {
+        report("H11", "afterLink", where);
+        return;
+      }
+      const owner = module.generic[entry.func]!;
+      const point = owner.resumePoints[entry.resume]!;
+      const fresh = point.after === 0 && blockStartPoints(owner).includes(point.block);
+      if (bi === 0) {
+        if (entry.func !== func.id || point.block !== 0 || point.after !== 0) report("H11", "entryPoint", where);
+        return;
+      }
+      if ((handlers.has(b) || suspendTargetSet.has(b)) && !fresh) report("H11", "entryPoint", where);
+      if (fresh) return;
+      cfg.preds[bi]!.forEach((p) => {
+        const out = exits[p];
+        if (!cfg.reachable[p] || out === null || out === undefined) return;
+        if (out.func !== entry.func || out.resume !== entry.resume) report("H11", "joinDisagree", where);
+      });
+    });
+  }
 
   for (const h of handlers) {
     const blk = block(h);
@@ -426,7 +458,7 @@ export const verifyHir = (module: HModule, func: HFunc, intrinsics: readonly Int
         }),
       );
       ub.insts.forEach((inst, i) =>
-        operandUses(inst.op, intrinsics, isEmptySource).forEach((x) => {
+        operandUses(inst.op, intrinsics).forEach((x) => {
           if (!atStartOfAll(x.v)) report("H7", "handlerSees", { k: "inst", block: u, index: i }, [x.v]);
         }),
       );
@@ -448,14 +480,11 @@ export const verifyHir = (module: HModule, func: HFunc, intrinsics: readonly Int
     if (!cfg.reachable[i]) report("H16", "unreachable", { k: "block", block: blockId(i) });
   });
 
-  func.bindings.forEach((bd, i) => {
-    if (bd.id !== i) report("H1", "tableId", { k: "func" });
-  });
   if (!(module.files[func.span.file]?.importsIntrinsics ?? false)) {
     const machineUseOk = new Map<ValueId, boolean>();
     for (const [v, t] of types) if (t.k === "machine") machineUseOk.set(v, t.m === "i32");
     blocks.forEach((blk) => {
-      blk.insts.forEach((inst) => operandUses(inst.op, intrinsics, isEmptySource).forEach((u) => machineUseOk.has(u.v) && machineUseOk.set(u.v, false)));
+      blk.insts.forEach((inst) => operandUses(inst.op, intrinsics).forEach((u) => machineUseOk.has(u.v) && machineUseOk.set(u.v, false)));
       const t = blk.term;
       if (t.t !== "switch") termUses(t).forEach((u) => machineUseOk.has(u.v) && machineUseOk.set(u.v, false));
     });
@@ -465,6 +494,24 @@ export const verifyHir = (module: HModule, func: HFunc, intrinsics: readonly Int
   if (func.stage === "generic") verifyResumePoints(func, report, inRange);
   else verifyFrameStates(module, func, report, stateUses, defs, available, cfg);
   return out;
+};
+
+const blockStartPoints = (f: HFunc0): readonly BlockId[] => {
+  const blocks = f.graph.blocks;
+  const cfg = cfgOf(blocks.length, (b) => {
+    const blk = blocks[b]!;
+    return [...normalEdges(blk.term), ...suspendTargets(blk.term), ...(blk.extra.handler === null ? [] : [blk.extra.handler])].filter(
+      (t) => t >= 0 && t < blocks.length,
+    );
+  });
+  return blocks
+    .map((_, i) => blockId(i))
+    .filter(
+      (b) =>
+        blocks.some((blk) => blk.extra.handler === b) ||
+        blocks.some((blk) => suspendTargets(blk.term).includes(b)) ||
+        cfg.preds[b]!.some((p) => dominates(cfg, b, p)),
+    );
 };
 
 type Report = <R extends HirRule>(rule: R, why: HirWhy[R], where: Where, values?: readonly ValueId[]) => void;
@@ -565,7 +612,7 @@ const verifyFrameStates = (
 
 };
 
-export const verifyHirModule = (module: HModule, intrinsics: readonly IntrinsicDef[]): readonly HirDiagnostic[] => [
-  ...module.generic.flatMap((f) => verifyHir(module, f, intrinsics)),
-  ...module.funcs.flatMap((f) => (f.stage === "speculated" ? verifyHir(module, f, intrinsics) : [])),
+export const verifyHirModule = (module: HModule, ctx: VerifyContext): readonly HirDiagnostic[] => [
+  ...module.generic.flatMap((f) => verifyHir(module, f, ctx)),
+  ...module.funcs.flatMap((f) => (f.stage === "speculated" ? verifyHir(module, f, ctx) : [])),
 ];

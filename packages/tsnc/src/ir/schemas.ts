@@ -139,11 +139,11 @@ const machineOrJs = S.sum("k", c("machine", f("m", machineType)), c("js"), c("re
 export const intrinsicSch = (lopNames: readonly string[]): Sch =>
   S.rec(
     f("id", S.id("intr")),
-    f("name", str),
+    f("name", S.text),
     f("params", S.list(machineOrJs)),
     f("result", S.opt(machineOrJs)),
     f("effects", S.rec(f("throws", bool), f("allocates", bool), f("reads", bool), f("writes", bool))),
-    f("lower", S.sum("k", c("lop", f("op", S.enum(...lopNames))), c("llvm", f("name", S.text)), c("runtime", f("fn", S.id("rt"))))),
+    f("lower", S.sum("k", c("lop", f("op", S.enum(...lopNames))), c("llvm", f("name", S.text)), c("runtime", f("name", S.text)))),
   );
 
 const objFact = S.sum(
@@ -375,7 +375,7 @@ const layout = S.id("layout");
 export const lOpSch = S.sum(
   "op",
   c("int", f("bits", int), f("v", S.bigint)),
-  c("float", f("bits", int), f("raw", S.bigint)),
+  c("float", f("bits", int), f("raw", { t: "dep", get: (r) => (r["bits"] === 32 ? S.f32bits : S.f64bits) })),
   c("valueConst", f("raw", S.bigint)),
   c("staticCell", f("sym", symbolSch)),
   c("iarith", f("o", S.enum("add", "sub", "mul", "sdiv", "udiv", "srem", "urem", "and", "or", "xor", "shl", "ashr", "lshr")), f("a", V), f("b", V)),
@@ -481,4 +481,5 @@ export const runtimeFnSch = S.rec(
   f("reads", bool),
   f("writes", bool),
 );
+export const resumeSigSch = S.rec(f("func", func), f("resume", S.id("r")), f("live", S.list(S.rec(f("v", V), f("ty", lTypeSch)))));
 export const externalSch = S.rec(f("sym", symbolSch), f("sig", lSigSch), f("mayThrow", bool));

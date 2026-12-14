@@ -19,7 +19,7 @@ export type HirWhy = {
   readonly H8: "yieldKind" | "awaitKind" | "targetPhis" | "targetStart" | "targetIsHandler" | "resumedElsewhere";
   readonly H9: "tailCallKind" | "tailCallHandler";
   readonly H10: "bothStages";
-  readonly H11: "badState" | "badResume" | "slotCount" | "slotUnavailable" | "badVirtual" | "afterLink" | "notCurrent";
+  readonly H11: "badState" | "badResume" | "slotCount" | "slotUnavailable" | "badVirtual" | "afterLink" | "notCurrent" | "entryPoint" | "joinDisagree";
   readonly H12: "outerCycle" | "outerFunc" | "callResultCount" | "outerResume";
   readonly H13: "machineIntoJs" | "notIntrinsicModule";
   readonly H14: "ssaBoxed" | "contractHome";
@@ -46,14 +46,14 @@ export type LirWhy = {
   readonly L3: "argCount" | "argType";
   readonly L3a: "tupleUse" | "extractIndex";
   readonly L4: "operandType" | "operandCount" | "resultPresence" | "badRef" | "callForm";
-  readonly L5: "unproven";
+  readonly L5: "unproven" | "kindUnproven";
   readonly L6: "stackEscapes" | "stackAcrossSuspend";
   readonly L7: "entry" | "unwindTarget" | "exnParam" | "cleanupExit" | "catchExit" | "exnValueInNormal" | "catchRetOutside" | "resumeOutside";
   readonly L8: "suspendInHandler" | "tailCallInHandler";
   readonly L9: "suspendOutsideCoroutine";
   readonly L10: "ownedArgs" | "notGenericCallee" | "callerNotJsEntry";
   readonly L11: "notIntrinsicModule";
-  readonly L12: "twinCaller" | "twinParams";
+  readonly L12: "twinCaller" | "twinParams" | "twinResume" | "twinUnusedSlot" | "resumeSigOrder";
   readonly L13: "consumedNotOwned" | "borrowInvalid" | "joinMismatch" | "leakAtExit" | "retainInvalid";
   readonly L14: "nanNotCanonical";
   readonly L15: "rcProducer";

@@ -1,18 +1,20 @@
 import type { LirDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
 import type { LFunc, LModule, LOp, LTerm, LType } from "./lir.js";
 import type { IntrinsicDef } from "./tables.js";
-import type { CalleeDecl } from "./lirTypes.js";
 import { calleeDecl, convOf, isRc, lSuccs, typeLOp } from "./lirTypes.js";
-import { blockId, cfgOf } from "./skeleton.js";
-import { opOperands } from "./verifyLir.js";
+import { blockId, cfgOf, dominates } from "./skeleton.js";
+import { opOperands, termOperands } from "./verifyLir.js";
 import type { BlockId, ValueId } from "./skeleton.js";
 
 type Borrow =
   | { readonly k: "always" }
-  | { readonly k: "load"; readonly base: ValueId }
-  | { readonly k: "alias"; readonly of: readonly ValueId[] };
+  | { readonly k: "load"; readonly base: ValueId | null }
+  | { readonly k: "alias"; readonly of: ValueId };
 
 type Own = readonly ValueId[];
+type State = { readonly own: Own; readonly loads: readonly ValueId[] };
+type Edge = { readonly from: BlockId; readonly to: BlockId; readonly state: State };
+type Diag = LirDiagnostic;
 
 const sorted = (xs: readonly ValueId[]): ValueId[] => [...xs].sort((a, b) => a - b);
 const remove = (own: Own, v: ValueId): Own | null => {
@@ -39,12 +41,16 @@ const invalidatesLoads = (op: LOp): boolean =>
   op.op === "alloc" ||
   op.op === "allocVar" ||
   op.op === "allocReuse" ||
-  op.op === "storeField" || op.op === "storeSlot" || op.op === "clearField" || op.op === "clearSlot" || op.op === "storeRaw";
+  op.op === "storeField" ||
+  op.op === "storeSlot" ||
+  op.op === "clearField" ||
+  op.op === "clearSlot" ||
+  op.op === "storeRaw";
 
 type InstOwnership = {
   readonly consumes: readonly ValueId[];
   readonly borrows: readonly ValueId[];
-  readonly result: "owned" | "load" | "static" | "alias" | "move" | "none";
+  readonly result: "owned" | "borrow" | "move" | "none";
 };
 
 const ownershipOf = (op: LOp, rc: (v: ValueId) => boolean, module: LModule): InstOwnership => {
@@ -54,13 +60,10 @@ const ownershipOf = (op: LOp, rc: (v: ValueId) => boolean, module: LModule): Ins
     case "releaseReuse":
       return { consumes: [op.a], borrows: [], result: "none" };
     case "storeField":
-    case "storeSlot":
     case "initField":
-      return {
-        consumes: rcOnly([op.val]),
-        borrows: rcOnly(op.op === "storeSlot" ? [op.obj] : [op.base]),
-        result: "none",
-      };
+      return { consumes: rcOnly([op.val]), borrows: rcOnly([op.base]), result: "none" };
+    case "storeSlot":
+      return { consumes: rcOnly([op.val]), borrows: rcOnly([op.obj]), result: "none" };
     case "retain":
       return { consumes: [], borrows: [op.a], result: "owned" };
     case "boxRef":
@@ -70,92 +73,109 @@ const ownershipOf = (op: LOp, rc: (v: ValueId) => boolean, module: LModule): Ins
     case "allocVar":
     case "allocReuse":
     case "exnValue":
-      return { consumes: [], borrows: [], result: "owned" };
+      return { consumes: [], borrows: rcOnly(opOperands(op)), result: "owned" };
     case "loadField":
+      return { consumes: [], borrows: rcOnly([op.base]), result: "borrow" };
     case "loadSlot":
-      return { consumes: [], borrows: rcOnly([op.op === "loadField" ? op.base : op.obj]), result: "load" };
+      return { consumes: [], borrows: rcOnly([op.obj]), result: "borrow" };
     case "loadRaw":
-      return { consumes: [], borrows: [], result: "load" };
     case "staticCell":
-      return { consumes: [], borrows: [], result: "static" };
     case "valueConst":
     case "boxInt32":
     case "boxF64":
     case "boxBool":
-      return { consumes: [], borrows: [], result: "static" };
-    case "select":
-      return { consumes: [], borrows: rcOnly([op.a, op.b]), result: "alias" };
+      return { consumes: [], borrows: [], result: "borrow" };
     case "callRuntimeNT": {
       const d = module.runtimeFns[op.fn];
       const consumes = d === undefined ? [] : op.args.filter((v, i) => rc(v) && convOf(d.sig, i) === "owned");
       return { consumes, borrows: op.args.filter((v) => rc(v) && !consumes.includes(v)), result: "owned" };
     }
     default:
-      return { consumes: [], borrows: rcOnly(opOperands(op)), result: op.op === "intrinsic" ? "owned" : "none" };
+      return { consumes: [], borrows: rcOnly(opOperands(op)), result: "none" };
+  }
+};
+
+const borrowOfOp = (op: LOp): Borrow | null => {
+  switch (op.op) {
+    case "staticCell":
+    case "valueConst":
+    case "boxInt32":
+    case "boxF64":
+    case "boxBool":
+      return { k: "always" };
+    case "loadField":
+      return { k: "load", base: op.base };
+    case "loadSlot":
+      return { k: "load", base: op.obj };
+    case "loadRaw":
+      return { k: "load", base: null };
+    case "boxRef":
+    case "unboxRef":
+      return { k: "alias", of: op.a };
+    default:
+      return null;
   }
 };
 
 export const checkBalance = (module: LModule, func: LFunc, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] => {
-  const out: LirDiagnostic[] = [];
-  const report = <R extends LirRule>(rule: R, why: LirWhy[R], where: Where, values: readonly ValueId[] = []): void => {
-    out.push({ rule, why, func: func.id, where, values } as LirDiagnostic);
-  };
   const blocks = func.graph.blocks;
   const n = blocks.length;
   const inRange = (b: BlockId): boolean => b >= 0 && b < n;
   const cfg = cfgOf(n, (b) => lSuccs(blocks[b]!.term).map((s) => s.to).filter(inRange));
+  const diag = <R extends LirRule>(rule: R, why: LirWhy[R], where: Where, values: readonly ValueId[]): Diag =>
+    ({ rule, why, func: func.id, where, values }) as Diag;
 
-  const types = new Map<ValueId, LType>();
-  blocks.forEach((blk) => blk.join.forEach((p) => types.set(p.id, p.ty)));
-  for (const b of cfg.rpo) {
-    const blk = blocks[b]!;
-    for (const inst of blk.insts) {
+  const types = new Map<ValueId, LType>(blocks.flatMap((blk) => blk.join.map((p) => [p.id, p.ty] as const)));
+  for (const b of cfg.rpo)
+    for (const inst of blocks[b]!.insts) {
       const t = typeLOp(inst.op, (v) => types.get(v), module, intrinsics).result;
       if (inst.result !== null && t !== null && t !== "bad") types.set(inst.result, t);
     }
-  }
   const rc = (v: ValueId): boolean => {
     const t = types.get(v);
     return t !== undefined && isRc(t);
   };
 
-  const borrows = new Map<ValueId, Borrow>();
-  func.sig.params.forEach((p, i) => {
-    const id = blocks[0]?.join[i]?.id;
-    if (id !== undefined && p.conv === "borrowed" && isRc(p.ty)) borrows.set(id, { k: "always" });
-  });
+  const entryParams = blocks[0]?.join ?? [];
+  const borrows: ReadonlyMap<ValueId, Borrow> = new Map<ValueId, Borrow>([
+    ...func.sig.params.flatMap((p, i): [ValueId, Borrow][] => {
+      const id = entryParams[i]?.id;
+      return id !== undefined && p.conv === "borrowed" && isRc(p.ty) ? [[id, { k: "always" }]] : [];
+    }),
+    ...blocks.flatMap((blk) =>
+      blk.insts.flatMap((inst): [ValueId, Borrow][] => {
+        const b = inst.result === null ? null : borrowOfOp(inst.op);
+        return inst.result === null || b === null ? [] : [[inst.result, b]];
+      }),
+    ),
+  ]);
 
-  const baseChain = (v: ValueId): ValueId[] => {
+  const baseChain = (v: ValueId): readonly ValueId[] => {
     const chain: ValueId[] = [];
-    let cur: ValueId | undefined = v;
-    while (cur !== undefined && !chain.includes(cur)) {
+    let cur: ValueId | null = v;
+    while (cur !== null && !chain.includes(cur)) {
       chain.push(cur);
-      const b = borrows.get(cur);
-      cur = b?.k === "load" ? b.base : undefined;
+      const b: Borrow | undefined = borrows.get(cur);
+      cur = b?.k === "load" ? b.base : b?.k === "alias" ? b.of : null;
     }
     return chain;
   };
 
-  type State = { own: Own; loads: readonly ValueId[] };
-  const entryState: (State | null)[] = blocks.map(() => null);
   const ownParams = (b: BlockId): ValueId[] =>
     b === 0
       ? func.sig.params.flatMap((p, i) => {
-          const id = blocks[0]!.join[i]?.id;
+          const id = entryParams[i]?.id;
           return id !== undefined && p.conv === "owned" && isRc(p.ty) ? [id] : [];
         })
       : blocks[b]!.join.filter((p) => isRc(p.ty)).map((p) => p.id);
 
-  const declOf = (term: LTerm): CalleeDecl | undefined =>
-    term.t === "invoke" || term.t === "tailCall" ? calleeDecl(term.callee, module) : undefined;
+  const declOf = (term: LTerm) => (term.t === "invoke" || term.t === "tailCall" ? calleeDecl(term.callee, module) : undefined);
 
-  const walk = (b: BlockId, start: State, emit: boolean): { out: State; edges: { to: BlockId; state: State }[] } => {
+  const walk = (b: BlockId, start: State): { readonly edges: readonly Edge[]; readonly diags: readonly Diag[] } => {
     const blk = blocks[b]!;
+    const diags: Diag[] = [];
     let own = start.own;
     let loads = start.loads;
-    const fail = <R extends LirRule>(rule: R, why: LirWhy[R], where: Where, values: readonly ValueId[]): void => {
-      if (emit) report(rule, why, where, values);
-    };
     const valid = (v: ValueId, seen: readonly ValueId[] = []): boolean => {
       if (own.includes(v)) return true;
       if (seen.includes(v)) return false;
@@ -165,170 +185,154 @@ export const checkBalance = (module: LModule, func: LFunc, intrinsics: readonly 
         case "always":
           return true;
         case "load":
-          return loads.includes(v) && valid(br.base, [...seen, v]);
+          return loads.includes(v) && (br.base === null || valid(br.base, [...seen, v]));
         case "alias":
-          return br.of.every((x) => valid(x, [...seen, v]));
+          return valid(br.of, [...seen, v]);
       }
     };
     const consume = (v: ValueId, where: Where, rule: "L13" | "L10" = "L13"): void => {
       const next = remove(own, v);
-      if (next === null) {
-        if (rule === "L10") fail("L10", "ownedArgs", where, [v]);
-        else fail("L13", "consumedNotOwned", where, [v]);
-      } else own = next;
+      if (next !== null) own = next;
+      else diags.push(rule === "L10" ? diag("L10", "ownedArgs", where, [v]) : diag("L13", "consumedNotOwned", where, [v]));
     };
     const borrow = (v: ValueId, where: Where): void => {
-      if (!valid(v)) fail("L13", "borrowInvalid", where, [v]);
-    };
-    const killLoads = (): void => {
-      loads = [];
-    };
-    const killDerived = (released: ValueId): void => {
-      loads = loads.filter((l) => !baseChain(l).slice(1).includes(released));
+      if (!valid(v)) diags.push(diag("L13", "borrowInvalid", where, [v]));
     };
 
     blk.insts.forEach((inst, i) => {
       const where: Where = { k: "inst", block: b, index: i };
       const o = ownershipOf(inst.op, rc, module);
       o.borrows.forEach((v) => borrow(v, where));
-      if (inst.op.op === "retain" && !valid(inst.op.a)) fail("L13", "retainInvalid", where, [inst.op.a]);
+      if (inst.op.op === "retain" && !valid(inst.op.a)) diags.push(diag("L13", "retainInvalid", where, [inst.op.a]));
       o.consumes.forEach((v) => consume(v, where));
-      if (invalidatesLoads(inst.op)) killLoads();
-      if (inst.op.op === "release" || inst.op.op === "releaseReuse") killDerived(inst.op.a);
+      if (invalidatesLoads(inst.op)) loads = [];
+      if (inst.op.op === "release" || inst.op.op === "releaseReuse") {
+        const released = inst.op.a;
+        loads = loads.filter((l) => !baseChain(l).slice(1).includes(released));
+      }
       const r = inst.result;
       if (r === null || !rc(r)) return;
-      switch (o.result) {
-        case "owned":
-          own = [...own, r];
-          break;
-        case "load":
-          borrows.set(r, { k: "load", base: "base" in inst.op ? inst.op.base : "obj" in inst.op ? inst.op.obj : r });
-          loads = [...loads, r];
-          break;
-        case "static":
-          borrows.set(r, { k: "always" });
-          break;
-        case "alias":
-          borrows.set(r, { k: "alias", of: o.borrows });
-          break;
-        case "move": {
-          const a = (inst.op as { readonly a: ValueId }).a;
-          const next = remove(own, a);
-          if (next !== null) own = [...next, r];
-          else if (valid(a)) borrows.set(r, { k: "alias", of: [a] });
-          else fail("L13", "consumedNotOwned", where, [a]);
-          break;
-        }
-        case "none":
-          break;
+      if (o.result === "owned") own = [...own, r];
+      if (o.result === "borrow" && borrows.get(r)?.k === "load") loads = [...loads, r];
+      if (o.result === "move") {
+        const a = (inst.op as { readonly a: ValueId }).a;
+        const next = remove(own, a);
+        if (next !== null) own = [...next, r];
+        else if (!valid(a)) diags.push(diag("L13", "consumedNotOwned", where, [a]));
       }
     });
 
     const term = blk.term;
     const tw: Where = { k: "term", block: b };
-    const edges: { to: BlockId; state: State }[] = [];
+    const edges: Edge[] = [];
     const leaveEmpty = (): void => {
-      if (own.length > 0) fail("L13", "leakAtExit", tw, sorted(own));
+      if (own.length > 0) diags.push(diag("L13", "leakAtExit", tw, sorted(own)));
+    };
+    const edgeTo = (to: BlockId, args: readonly ValueId[], offset: number): void => {
+      if (!inRange(to)) return;
+      const saved = own;
+      const params = blocks[to]!.join;
+      args.forEach((v, i) => {
+        const p = params[i + offset];
+        if (p !== undefined && isRc(p.ty)) consume(v, tw);
+      });
+      edges.push({ from: b, to, state: { own, loads } });
+      own = saved;
     };
     switch (term.t) {
       case "jump":
       case "branch":
       case "switchInt":
-      case "catchRet": {
-        for (const s of lSuccs(term)) {
-          if (!inRange(s.to) || s.args === "exn" || s.args === "none") continue;
-          const saved = own;
-          const params = blocks[s.to]!.join;
-          s.args.forEach((v, i) => {
-            const p = params[i];
-            if (p !== undefined && isRc(p.ty)) consume(v, tw);
-          });
-          edges.push({ to: s.to, state: { own, loads } });
-          own = saved;
-        }
+      case "catchRet":
+        for (const s of lSuccs(term)) if (s.args !== "exn" && s.args !== "none") edgeTo(s.to, s.args, 0);
         break;
-      }
       case "invoke": {
         const decl = declOf(term);
-        const consumed: ValueId[] = [];
         if (term.callee.k === "jsGeneric") borrow(term.callee.closure, tw);
-        term.args.forEach((v, i) => {
-          if (!rc(v)) return;
-          if (decl !== undefined && convOf(decl.sig, i) === "owned") consumed.push(v);
-          else borrow(v, tw);
-        });
+        const consumed = term.args.filter((v, i) => rc(v) && decl !== undefined && convOf(decl.sig, i) === "owned");
+        term.args.filter((v) => rc(v) && !consumed.includes(v)).forEach((v) => borrow(v, tw));
         consumed.forEach((v) => consume(v, tw));
-        killLoads();
-        if (term.unwind !== null) edges.push({ to: term.unwind, state: { own, loads } });
+        loads = [];
+        if (term.unwind !== null) edges.push({ from: b, to: term.unwind, state: { own, loads } });
         else leaveEmpty();
-        const offset = decl?.sig.ret === null || decl === undefined ? 0 : 1;
-        const params = inRange(term.normal.to) ? blocks[term.normal.to]!.join : [];
-        term.normal.args.forEach((v, i) => {
-          const p = params[i + offset];
-          if (p !== undefined && isRc(p.ty)) consume(v, tw);
-        });
-        edges.push({ to: term.normal.to, state: { own, loads } });
+        edgeTo(term.normal.to, term.normal.args, decl === undefined || decl.sig.ret === null ? 0 : 1);
         break;
       }
-      case "tailCall": {
+      case "tailCall":
         if (term.callee.k === "jsGeneric") borrow(term.callee.closure, tw);
         term.args.filter(rc).forEach((v) => consume(v, tw, "L10"));
-        if (own.length > 0) fail("L10", "ownedArgs", tw, sorted(own));
+        if (own.length > 0) diags.push(diag("L10", "ownedArgs", tw, sorted(own)));
         break;
-      }
       case "return":
         if (term.v !== null && rc(term.v)) consume(term.v, tw);
         leaveEmpty();
         break;
       case "throw":
         consume(term.v, tw);
-        if (term.unwind !== null) edges.push({ to: term.unwind, state: { own, loads } });
+        if (term.unwind !== null) edges.push({ from: b, to: term.unwind, state: { own, loads } });
         else leaveEmpty();
         break;
       case "resume":
         leaveEmpty();
         break;
       case "suspend":
-        edges.push({ to: term.resume, state: { own, loads } }, { to: term.destroy, state: { own, loads } });
+        edges.push({ from: b, to: term.resume, state: { own, loads } }, { from: b, to: term.destroy, state: { own, loads } });
         break;
       case "trap":
         break;
     }
-    return { out: { own, loads }, edges };
+    return { edges, diags };
   };
 
-  const loadsIn: (readonly ValueId[] | null)[] = blocks.map((_, i) => (i === 0 ? [] : null));
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const b of cfg.rpo) {
-      const start = loadsIn[b];
-      if (start === null || start === undefined) continue;
-      const { edges } = walk(b, { own: [], loads: start }, false);
-      for (const e of edges) {
-        if (!inRange(e.to)) continue;
-        const prev = loadsIn[e.to];
-        const next = prev === null || prev === undefined ? [...e.state.loads] : prev.filter((x) => e.state.loads.includes(x));
-        if (prev === null || prev === undefined || next.length !== prev.length) {
-          loadsIn[e.to] = next;
-          changed = true;
-        }
+  const out: Diag[] = [];
+  const incoming: Edge[][] = blocks.map(() => []);
+  const entry: (State | null)[] = blocks.map(() => null);
+  const lost: ValueId[][] = blocks.map(() => []);
+  const entryOwn = (e: Edge): Own => [...e.state.own, ...ownParams(e.to)];
+  const mismatch = (to: BlockId, a: Own, e: Edge): void => {
+    if (!sameMultiset(a, entryOwn(e))) out.push(diag("L13", "joinMismatch", { k: "block", block: to }, symmetricDiff(a, entryOwn(e))));
+  };
+
+  for (const b of cfg.rpo) {
+    const ins = incoming[b]!;
+    const first = ins[0];
+    const state: State | null =
+      b === 0
+        ? { own: ownParams(blockId(0)), loads: [] }
+        : first === undefined
+          ? null
+          : {
+              own: entryOwn(first),
+              loads: ins.slice(1).reduce<readonly ValueId[]>((acc, e) => acc.filter((l) => e.state.loads.includes(l)), first.state.loads),
+            };
+    if (state === null) continue;
+    ins.slice(1).forEach((e) => mismatch(b, state.own, e));
+    entry[b] = state;
+    const { edges, diags } = walk(b, state);
+    out.push(...diags);
+    for (const e of edges) {
+      const target = entry[e.to];
+      if (target === null || target === undefined) incoming[e.to]!.push(e);
+      else {
+        mismatch(e.to, target.own, e);
+        lost[e.to]!.push(...target.loads.filter((l) => !e.state.loads.includes(l) && !lost[e.to]!.includes(l)));
       }
     }
   }
 
-  entryState[0] = { own: ownParams(blockId(0)), loads: [] };
-  for (const b of cfg.rpo) {
-    const st = entryState[b];
-    if (st === null || st === undefined) continue;
-    const { edges } = walk(b, { own: st.own, loads: loadsIn[b] ?? [] }, true);
-    for (const e of edges) {
-      if (!inRange(e.to)) continue;
-      const own = [...e.state.own, ...ownParams(e.to)];
-      const prev = entryState[e.to];
-      if (prev === null || prev === undefined) entryState[e.to] = { own, loads: [] };
-      else if (!sameMultiset(prev.own, own)) report("L13", "joinMismatch", { k: "block", block: e.to }, symmetricDiff(prev.own, own));
-    }
-  }
+  lost.forEach((ls, h) => {
+    if (ls.length === 0) return;
+    blocks.forEach((blk, bi) => {
+      if (!dominates(cfg, blockId(h), blockId(bi))) return;
+      blk.insts.forEach((inst, i) =>
+        opOperands(inst.op)
+          .filter((v) => ls.includes(v))
+          .forEach((v) => out.push(diag("L13", "borrowInvalid", { k: "inst", block: blockId(bi), index: i }, [v]))),
+      );
+      termOperands(blk.term)
+        .filter((v) => ls.includes(v))
+        .forEach((v) => out.push(diag("L13", "borrowInvalid", { k: "term", block: blockId(bi) }, [v])));
+    });
+  });
   return out;
 };

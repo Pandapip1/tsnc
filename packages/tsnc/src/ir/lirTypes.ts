@@ -34,7 +34,6 @@ export const lEqual = (a: LType, b: LType): boolean => {
 export const lSubtype = (a: LType, b: LType): boolean =>
   a.k === "ref" && b.k === "ref" ? a.kinds.every((k) => b.kinds.includes(k)) : lEqual(a, b);
 
-const isPtr = (t: LType): boolean => t.k === "raw" || t.k === "value" || t.k === "ref";
 
 export const fromMachineOrJsL = (t: MachineOrJs): LType => {
   switch (t.k) {
@@ -87,7 +86,7 @@ export const typeLOp = (
     const ta = typeOf(a);
     return [
       { v: a, ok: pred },
-      { v: b, ok: (t) => pred(t) && (ta === undefined || lEqual(t, ta) || (isPtr(t) && isPtr(ta))) },
+      { v: b, ok: (t) => pred(t) && (ta === undefined || lEqual(t, ta)) },
     ];
   };
   const field = (layout: number, index: number): LType | undefined => module.layouts[layout]?.fields[index]?.ty;
@@ -151,10 +150,7 @@ export const typeLOp = (
     }
     case "select": {
       const ta = typeOf(op.a);
-      return {
-        checks: [{ v: op.c, ok: (t) => lEqual(t, L_I1) }, ...same(op.a, op.b, (t) => t.k !== "tuple")],
-        result: ta ?? "bad",
-      };
+      return { checks: [], result: ta ?? "bad" };
     }
     case "boxInt32":
       return { checks: [{ v: op.a, ok: (t) => lEqual(t, L_I32) }], result: L_VALUE };
@@ -256,8 +252,11 @@ export const typeLOp = (
 const argChecks = (args: readonly ValueId[], sig: LSig): Check[] =>
   args.map((v, i) => ({ v, ok: (t: LType) => sig.params[i] !== undefined && lSubtype(t, sig.params[i].ty) }));
 
+export const GENERIC_CLOSURE: LType = { k: "ref", kinds: CELL_KINDS };
+
 export const GENERIC_SIG: LSig = {
   params: [
+    { ty: GENERIC_CLOSURE, conv: "borrowed" },
     { ty: L_VALUE, conv: "borrowed" },
     { ty: L_VALUE, conv: "borrowed" },
     { ty: L_I32, conv: "borrowed" },
@@ -283,7 +282,7 @@ export const calleeDecl = (callee: Callee, module: LModule): CalleeDecl | undefi
       return r === undefined ? undefined : { sig: r.sig, needsInvoke: r.mayThrow || r.mayCallJs, genericEntry: false };
     }
     case "jsGeneric":
-      return { sig: GENERIC_SIG, needsInvoke: true, genericEntry: true };
+      return { sig: { params: GENERIC_SIG.params.slice(1), ret: GENERIC_SIG.ret }, needsInvoke: true, genericEntry: true };
     case "external": {
       const e = module.externals.find((x) => x.sym.mangled === callee.sym.mangled);
       return e === undefined ? undefined : { sig: e.sig, needsInvoke: true, genericEntry: false };

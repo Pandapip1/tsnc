@@ -226,21 +226,22 @@ export type Req =
   | { readonly k: "elems"; readonly kind: ElemKind }
   | { readonly k: "captured" }
   | { readonly k: "machine"; readonly m: MachineType }
-  | { readonly k: "switchOn" };
+  | { readonly k: "switchOn" }
+  | { readonly k: "hasShape"; readonly shape: ShapeId };
 
 export type Use = { readonly v: ValueId; readonly req: Req };
 
 const J: Req = { k: "js", emptyOk: false };
 const JE: Req = { k: "js", emptyOk: true };
 const is = (ty: HType): Req => ({ k: "is", ty });
-const shapeReq = (s: ShapeId): Req => is(js(0 as PrimSet, { k: "shapes", shapes: [s] }));
+const shapeReq = (shape: ShapeId): Req => ({ k: "hasShape", shape });
 
 const keyUses = (key: { readonly k: string; readonly v?: ValueId }): Use[] =>
   key.k === "value" && key.v !== undefined ? [{ v: key.v, req: J }] : [];
 
 const argUses = (args: readonly { readonly v: ValueId }[]): Use[] => args.map((a) => ({ v: a.v, req: J }));
 
-export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[], isEmptySource: (v: ValueId) => boolean): readonly Use[] => {
+export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[]): readonly Use[] => {
   switch (op.op) {
     case "undefined":
     case "null":
@@ -272,13 +273,11 @@ export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[], isEmpt
     case "toObject":
     case "toBoolean":
       return [{ v: op.a, req: J }];
-    case "binary": {
-      const eq = op.o === "===" || op.o === "!==";
+    case "binary":
       return [
-        { v: op.a, req: eq && isEmptySource(op.a) ? JE : J },
-        { v: op.b, req: eq && isEmptySource(op.b) ? JE : J },
+        { v: op.a, req: J },
+        { v: op.b, req: J },
       ];
-    }
     case "inc":
     case "dec":
       return [{ v: op.a, req: is(T_NUMERIC) }];
@@ -462,6 +461,8 @@ export const satisfies = (t: HType, req: Req): boolean => {
       return t.k === "machine" && t.m === req.m;
     case "switchOn":
       return t.k === "js" || (t.k === "machine" && t.m === "i32");
+    case "hasShape":
+      return t.k === "js" && t.obj?.k === "shapes" && t.obj.shapes.includes(req.shape);
   }
 };
 

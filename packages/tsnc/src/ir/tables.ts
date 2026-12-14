@@ -8,7 +8,6 @@ import type {
   FuncId,
   IntrinsicId,
   PrivateNameId,
-  RuntimeFnId,
   ShapeId,
   Span,
   StringId,
@@ -191,11 +190,11 @@ export type MachineOrJs =
 export type IntrinsicLowering =
   | { readonly k: "lop"; readonly op: LOpName }
   | { readonly k: "llvm"; readonly name: string }
-  | { readonly k: "runtime"; readonly fn: RuntimeFnId };
+  | { readonly k: "runtime"; readonly name: string };
 
 export type IntrinsicDef = {
   readonly id: IntrinsicId;
-  readonly name: StringId;
+  readonly name: string;
   readonly params: readonly MachineOrJs[];
   readonly result: MachineOrJs | null;
   readonly effects: {

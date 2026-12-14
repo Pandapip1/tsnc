@@ -13,20 +13,22 @@ Diagnostics are compared as data, not as text.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { parseHir, verifyHir, verifyHirModule } from "../src/ir/index.js";
-import type { HFunc0, HirDiagnostic, HirRule, HirWhy, HModule, IntrinsicDef } from "../src/ir/index.js";
+import type { HFunc0, HirDiagnostic, HirRule, HirWhy, HModule, IntrinsicDef, VerifyContext } from "../src/ir/index.js";
 
 const parseIntrinsic = (): IntrinsicDef => ({
   id: 0 as IntrinsicDef["id"],
-  name: 1 as IntrinsicDef["name"],
+  name: "x",
   params: [],
   result: { k: "machine", m: "i32" },
   effects: { throws: false, allocates: false, reads: false, writes: false },
   lower: { k: "llvm", name: "x" },
 });
 
-const header = (importsIntrinsics = false): string => `hir
+const BOXED = '(id=bind0 name=s"x" kind=let home=box)';
+const header = (importsIntrinsics = false, bindings = BOXED): string => `hir
 strings [s"f", s"x"]
 files [(id=file0 path=s"f" importsIntrinsics=${importsIntrinsics})]
+bindings [${bindings}]
 shapes [
   (id=shape0 kind=object proto=null props=[] inlineSlots=0 extensible=true dictionary=false acyclic=false trace=(words=[] tail=none) origin=builtin(name=s"f"))
 ]
@@ -42,9 +44,8 @@ heapLocs []
 const NORMAL = "normal(strict=true thisMode=strict constructorKind=none)";
 const SLOPPY = "normal(strict=false thisMode=sloppy constructorKind=none)";
 
-const genericTables = (resumePoints = "", bindings = ""): string => `  resumePoints [${resumePoints}]\n  bindings [${bindings}]`;
-const specTables = (frameStates: string, virtualObjects = "", bindings = ""): string =>
-  `  frameStates [${frameStates}]\n  virtualObjects [${virtualObjects}]\n  bindings [${bindings}]`;
+const genericTables = (resumePoints = ""): string => `  resumePoints [${resumePoints}]`;
+const specTables = (frameStates: string, virtualObjects = ""): string => `  frameStates [${frameStates}]\n  virtualObjects [${virtualObjects}]`;
 
 const fn = (id: number, kind: string, body: string, tables = genericTables(), stage = "generic", captures = ""): string => `
 func fn${id} stage=${stage} name=s"f" kind=${kind} restParam=false captures=[${captures}] span=@0:0..1 {
@@ -125,7 +126,7 @@ b3: handler=none
   jump edge=b1
 b1: handler=none
   %7 = forInNext it=%4${sp}
-  %8 = binary o="===" a=%7 b=%5${sp}
+  %8 = binary o="===" a=%7 b=%1${sp}
   branch cond=%8 then=b2 else=b3
 b2: handler=none
   %9 = boxLoad box=%6${sp}
@@ -134,7 +135,6 @@ b2: handler=none
 b3: handler=none
   boxStore box=%6 val=%7${sp}
   jump edge=b1`,
-    genericTables("", "(id=bind0 name=s\"x\" kind=let home=box)"),
   ),
   finallyTag: fn(
     0,
@@ -164,15 +164,17 @@ const generic = fn(
   %4 = number bits=1${sp}
   %5 = binary o="+" a=%3 b=%4${sp}
   return v=%5`,
-  genericTables("(id=r0 block=b0 after=1 live=[%3])"),
+  genericTables("(id=r0 block=b0 after=0 live=[%3]), (id=r1 block=b0 after=1 live=[%3])"),
 );
 
-const speculated = (body: string, states = "(id=fs0 func=fn0 resume=r0 slots=[value(v=%3)] outer=none)", virtuals = ""): string =>
-  fn(0, NORMAL, body, specTables(states, virtuals), "speculated");
+const withEntries = (body: string, entry = "(func=fn0 resume=r0)"): string =>
+  body.replace(/^(b\d+: handler=\S+)$/gm, `$1 entry=${entry}`);
+const speculated = (body: string, states = "(id=fs0 func=fn0 resume=r1 slots=[value(v=%3)] outer=none)", virtuals = ""): string =>
+  fn(0, NORMAL, withEntries(body), specTables(states, virtuals), "speculated");
 
 const VALID_SPECULATED = speculated(
   `b0: handler=none
-  setProp obj=%1 key=name(s=s"x") val=%3 strict=true after=(func=fn0 resume=r0)${sp}
+  setProp obj=%1 key=name(s=s"x") val=%3 strict=true after=(func=fn0 resume=r1)${sp}
   %4 = guardKind v=%3 prims={int32} obj=none state=fs0${sp}
   %5 = number bits=1${sp}
   %6 = i32 o=add a=%4 b=%5 state=fs0${sp}
@@ -181,15 +183,23 @@ const VALID_SPECULATED = speculated(
 
 const moduleText = (funcs: readonly string[], importsIntrinsics = false): string =>
   header(importsIntrinsics) + "generic\n" + funcs.join("") + "funcs\n" + funcs.join("");
-const moduleOf = (...funcs: string[]): HModule => parseHir(moduleText(funcs));
+const moduleOf = (...funcs: string[]): HModule => parseHir(moduleText(funcs)).module;
+const STRINGS = ["f", "x"];
+const ctx = (intrinsics: readonly IntrinsicDef[] = []): VerifyContext => ({ strings: STRINGS, intrinsics });
 
-const diagnose = (text: string, intrinsics: readonly IntrinsicDef[] = [], importsIntrinsics = false): readonly HirDiagnostic[] =>
-  verifyHirModule(parseHir(moduleText([text], importsIntrinsics)), intrinsics);
-const diagnoseSpeculated = (text: string): readonly HirDiagnostic[] => {
-  const m = moduleOf(generic);
-  const f = parseHir(header() + "generic\nfuncs\n" + text).funcs[0]!;
-  return verifyHir(m, f, []);
+const diagnose = (
+  text: string,
+  opts: { readonly intrinsics?: readonly IntrinsicDef[]; readonly importsIntrinsics?: boolean; readonly bindings?: string } = {},
+): readonly HirDiagnostic[] => {
+  const t = header(opts.importsIntrinsics ?? false, opts.bindings ?? BOXED) + "generic\n" + text + "funcs\n" + text;
+  return verifyHirModule(parseHir(t).module, ctx(opts.intrinsics ?? []));
 };
+const speculatedAgainst = (genericText: string, specText: string): readonly HirDiagnostic[] => {
+  const m = moduleOf(genericText);
+  const f = parseHir(header() + "generic\nfuncs\n" + specText).module.funcs[0]!;
+  return verifyHir(m, f, ctx());
+};
+const diagnoseSpeculated = (text: string): readonly HirDiagnostic[] => speculatedAgainst(generic, text);
 
 const expectRule = <R extends HirRule>(diags: readonly HirDiagnostic[], rule: R, why: HirWhy[R]): void => {
   assert.ok(
@@ -318,7 +328,7 @@ b2: handler=none
   });
   test("H10 guard in a function that has resume points", () => {
     const text = generic.replace("  %4 = number bits=1", `  guardAssumption a=asm0 state=fs0${sp}\n  %4 = number bits=1`);
-    expectRule(verifyHirModule(moduleOf(text), []), "H10", "bothStages");
+    expectRule(verifyHirModule(moduleOf(text), ctx()), "H10", "bothStages");
   });
   test("H11 frame state slot count differs from the resume point", () => {
     expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("slots=[value(v=%3)]", "slots=[]")), "H11", "slotCount");
@@ -330,7 +340,7 @@ b2: handler=none
     expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("slots=[value(v=%3)]", "slots=[value(v=%6)]")), "H11", "slotUnavailable");
   });
   test("H11 frame state names a missing resume point", () => {
-    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("resume=r0", "resume=r5")), "H11", "badResume");
+    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("resume=r1 slots", "resume=r5 slots")), "H11", "badResume");
   });
   test("H12 cyclic outer chain", () => {
     const states = "(id=fs0 func=fn0 resume=r0 slots=[value(v=%3)] outer=fs1), (id=fs1 func=fn0 resume=r0 slots=[callResult] outer=fs0)";
@@ -351,53 +361,80 @@ b2: handler=none
   test("H13 machine value flowing into a JS op", () => {
     const intr = parseIntrinsic();
     const text = body(`b0: handler=none\n  %4 = intrinsic id=intr0 args=[]${sp}\n  %5 = toBoolean a=%4${sp}\n  return v=%1`);
-    expectRule(diagnose(text, [intr], true), "H13", "machineIntoJs");
+    expectRule(diagnose(text, { intrinsics: [intr], importsIntrinsics: true }), "H13", "machineIntoJs");
   });
   test("H13 machine value outside an intrinsic-using module", () => {
     const text = body(`b0: handler=none\n  %4 = machineInt m=i64 v=3${sp}\n  %5 = toBoolean a=%4${sp}\n  return v=%1`);
     expectRule(diagnose(text), "H13", "notIntrinsicModule");
   });
   test("H14 boxed binding whose home is ssa", () => {
-    const text = fn(0, NORMAL, `b0: handler=none\n  %4 = boxNew init=%1 binding=bind0${sp}\n  return v=%1`, genericTables("", "(id=bind0 name=s\"x\" kind=let home=ssa)"));
-    expectRule(diagnose(text), "H14", "ssaBoxed");
+    const text = body(`b0: handler=none\n  %4 = boxNew init=%1 binding=bind0${sp}\n  return v=%1`);
+    expectRule(diagnose(text, { bindings: '(id=bind0 name=s"x" kind=let home=ssa)' }), "H14", "ssaBoxed");
   });
   test("H14 contract naming a binding that is not boxed", () => {
     const text = fn(
       0,
       SLOPPY,
       `b0: handler=none\n  %4 = maybeDirectEval callee=%1 args=[] contract=contract0${sp}\n  return v=%4`,
-      genericTables("(id=r0 block=b0 after=1 live=[])", "(id=bind0 name=s\"x\" kind=let home=captured(index=0))"),
+      genericTables("(id=r0 block=b0 after=1 live=[])"),
     );
-    expectRule(diagnose(text), "H14", "contractHome");
+    expectRule(diagnose(text, { bindings: '(id=bind0 name=s"x" kind=let home=captured(index=0))' }), "H14", "contractHome");
   });
   test("H15 closure with the wrong number of captures", () => {
     const text = fn(0, NORMAL, `b0: handler=none\n  %4 = closure func=fn0 captures=[%1] home=none${sp}\n  return v=%4`);
     expectRule(diagnose(text), "H15", "captureCount");
   });
   test("H11 W or J instruction without its resume link", () => {
-    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace(" after=(func=fn0 resume=r0)", "")), "H11", "afterLink");
+    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace(" after=(func=fn0 resume=r1)", "")), "H11", "afterLink");
+  });
+  test("H11 pure instruction carrying a resume link", () => {
+    const text = VALID_SPECULATED.replace("%5 = number bits=1", "%5 = number bits=1 after=(func=fn0 resume=r1)");
+    expectRule(diagnoseSpeculated(text), "H11", "afterLink");
   });
   test("H11 guard naming a state other than the current resume point", () => {
-    const states = "(id=fs0 func=fn0 resume=r0 slots=[value(v=%3)] outer=none), (id=fs1 func=fn0 resume=r1 slots=[] outer=none)";
+    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("resume=r1 slots=[value(v=%3)]", "resume=r0 slots=[value(v=%3)]")), "H11", "notCurrent");
+  });
+  test("H11 entry block not linked to the entry resume point", () => {
+    const text = VALID_SPECULATED.replace("b0: handler=none entry=(func=fn0 resume=r0)", "b0: handler=none entry=(func=fn0 resume=r1)");
+    expectRule(diagnoseSpeculated(text), "H11", "entryPoint");
+  });
+  test("H11 predecessors disagree with a block's entry point", () => {
     const g = fn(
       0,
       NORMAL,
-      `b0: handler=none\n  setProp obj=%1 key=name(s=s"x") val=%3 strict=true${sp}\n  setProp obj=%1 key=name(s=s"x") val=%3 strict=true${sp}\n  return v=%3`,
-      genericTables("(id=r0 block=b0 after=1 live=[%3]), (id=r1 block=b0 after=2 live=[])"),
+      `b0: handler=none
+  %4 = toBoolean a=%1${sp}
+  branch cond=%4 then=b1 else=b2
+b1: handler=none
+  setProp obj=%1 key=name(s=s"x") val=%3 strict=true${sp}
+  jump edge=b2
+b2: handler=none
+  return v=%3`,
+      genericTables("(id=r0 block=b0 after=0 live=[%3]), (id=r1 block=b1 after=1 live=[%3])"),
     );
     const spec = fn(
       0,
       NORMAL,
-      `b0: handler=none
+      `b0: handler=none entry=(func=fn0 resume=r0)
+  %4 = toBoolean a=%1${sp}
+  branch cond=%4 then=b1 else=b2
+b1: handler=none entry=(func=fn0 resume=r0)
   setProp obj=%1 key=name(s=s"x") val=%3 strict=true after=(func=fn0 resume=r1)${sp}
-  %4 = guardKind v=%3 prims={int32} obj=none state=fs0${sp}
-  return v=%4`,
-      specTables(states),
+  jump edge=b2
+b2: handler=none entry=(func=fn0 resume=r1)
+  %5 = guardKind v=%3 prims={int32} obj=none state=fs0${sp}
+  return v=%5`,
+      specTables("(id=fs0 func=fn0 resume=r1 slots=[value(v=%3)] outer=none)"),
       "speculated",
     );
-    const m = parseHir(moduleText([g]));
-    const f = parseHir(header() + "generic\nfuncs\n" + spec).funcs[0]!;
-    expectRule(verifyHir(m, f, []), "H11", "notCurrent");
+    assert.deepStrictEqual(diagnose(g), []);
+    expectRule(speculatedAgainst(g, spec), "H11", "joinDisagree");
+    const otherEntry = spec.replace("b2: handler=none entry=(func=fn0 resume=r1)", "b2: handler=none entry=(func=fn0 resume=r0)");
+    expectRule(speculatedAgainst(g, otherEntry), "H11", "joinDisagree");
+  });
+  test("H11 frame state with a missing virtual object", () => {
+    const text = speculated(`b0: handler=none\n  deopt state=fs0`, "(id=fs0 func=fn0 resume=r0 slots=[virtual(obj=3)] outer=none)");
+    expectRule(diagnoseSpeculated(text), "H11", "badVirtual");
   });
   test("H20 NaN constant that is not the canonical NaN", () => {
     const m = moduleOf(body(`b0: handler=none\n  %4 = number bits=NaN${sp}\n  return v=%4`));
@@ -408,7 +445,62 @@ b2: handler=none
       ...f,
       graph: { blocks: [{ ...blk, insts: [{ ...inst, op: { op: "number", bits: 0x7ff8_0000_0000_0001n } }] }] },
     };
-    expectRule(verifyHir({ ...m, generic: [bad], funcs: [bad] }, bad, []), "H20", "nanNotCanonical");
+    assert.deepStrictEqual(verifyHir(m, f, ctx()), []);
+    expectRule(verifyHir({ ...m, generic: [bad], funcs: [bad] }, bad, ctx()), "H20", "nanNotCanonical");
+  });
+  test("H4 invalid type in a guard", () => {
+    expectRule(diagnoseSpeculated(VALID_SPECULATED.replace("prims={int32} obj=none", "prims={} obj=none")), "H4", "badType");
+  });
+  test("H6 handler with phis", () => {
+    const text = body(`b0: handler=none
+  jump edge=b1
+b1: handler=b2
+  %4 = call callee=%1 thisArg=%2 args=[]${sp}
+  return v=%4
+b2: handler=none
+  %5 = phi value [b1: %1]
+  %6 = caught${sp}
+  throw v=%6`);
+    expectRule(diagnose(text), "H6", "handlerPhis");
+  });
+  test("H8 suspension target with phis", () => {
+    const text = VALID["generator"]!.replace("b1: handler=none\n  %4 = resumed", "b1: handler=none\n  %7 = phi value [b0: %1]\n  %4 = resumed");
+    expectRule(diagnose(text), "H8", "targetPhis");
+  });
+  test("H8 suspension target that is also a handler", () => {
+    const text = VALID["generator"]!.replace("b0: handler=none\n  yield", "b0: handler=b3\n  yield");
+    expectRule(diagnose(text), "H8", "targetIsHandler");
+  });
+  test("H14 contract binding at global home is accepted", () => {
+    const text = fn(
+      0,
+      SLOPPY,
+      `b0: handler=none\n  %4 = maybeDirectEval callee=%1 args=[] contract=contract0${sp}\n  return v=%4`,
+      genericTables("(id=r0 block=b0 after=1 live=[])"),
+    );
+    assert.deepStrictEqual(diagnose(text, { bindings: '(id=bind0 name=s"x" kind=var home=global)' }), []);
+    expectRule(diagnose(text, { bindings: '(id=bind0 name=s"x" kind=var home=ssa)' }), "H14", "contractHome");
+  });
+  test("H17 forInNext value used by any consumer is allowed, other empty values are not", () => {
+    const text = body(`b0: handler=none
+  %4 = forInStart obj=%1${sp}
+  %5 = forInNext it=%4${sp}
+  %6 = toBoolean a=%5${sp}
+  %7 = empty${sp}
+  %8 = binary o="===" a=%5 b=%7${sp}
+  return v=%1`);
+    const diags = diagnose(text);
+    assert.deepStrictEqual(
+      diags.filter((d) => d.rule === "H17").map((d) => d.values),
+      [[7]],
+    );
+  });
+  test("H4 slot access on a shapes fact that does not contain the shape", () => {
+    const text = speculated(`b0: handler=none
+  %4 = guardShape v=%3 shapes=[shape0] state=fs0${sp}
+  %5 = slotLoad obj=%4 shape=shape1 slot=0 assumes=[]${sp}
+  return v=%5`, "(id=fs0 func=fn0 resume=r0 slots=[value(v=%3)] outer=none)");
+    expectRule(diagnoseSpeculated(text), "H4", "operandType");
   });
   test("H15 closure of a missing function", () => {
     expectRule(diagnose(body(`b0: handler=none\n  %4 = closure func=fn9 captures=[] home=none${sp}\n  return v=%4`)), "H15", "badFunc");
@@ -425,7 +517,7 @@ b2: handler=none
   %5 = boxNew init=%4 binding=bind0${sp}
   %6 = boxLoad box=%5${sp}
   %7 = binary o="+" a=%6 b=%1${sp}
-  return v=%7`, genericTables("", "(id=bind0 name=s\"x\" kind=let home=box)"));
+  return v=%7`);
     expectRule(diagnose(text), "H17", "emptyOperand");
   });
 });

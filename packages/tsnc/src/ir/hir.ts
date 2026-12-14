@@ -131,7 +131,7 @@ export type ConstOp =
   | { readonly op: "number"; readonly bits: bigint }
   | { readonly op: "string"; readonly s: StringId };
 
-export type HOp =
+export type HOpCommon =
   | ConstOp
   | { readonly op: "bigint"; readonly s: StringId }
   | { readonly op: "regexp"; readonly pattern: StringId; readonly flags: StringId }
@@ -223,16 +223,6 @@ export type HOp =
   | { readonly op: "forInStart"; readonly obj: ValueId }
   | { readonly op: "forInNext"; readonly it: ValueId }
   | { readonly op: "dynamicImport"; readonly spec: ValueId; readonly options: ValueId | null }
-  | {
-      readonly op: "guardKind";
-      readonly v: ValueId;
-      readonly prims: PrimSet;
-      readonly obj: ObjFact | null;
-      readonly state: FrameStateId;
-    }
-  | { readonly op: "guardShape"; readonly v: ValueId; readonly shapes: readonly ShapeId[]; readonly state: FrameStateId }
-  | { readonly op: "guardAssumption"; readonly a: AssumptionId; readonly state: FrameStateId }
-  | { readonly op: "i32"; readonly o: I32Op; readonly a: ValueId; readonly b: ValueId; readonly state: FrameStateId | null }
   | { readonly op: "f64"; readonly o: F64Op; readonly a: ValueId; readonly b: ValueId }
   | { readonly op: "cmpNum"; readonly o: CmpOp; readonly a: ValueId; readonly b: ValueId }
   | {
@@ -244,6 +234,31 @@ export type HOp =
     }
   | { readonly op: "slotStore"; readonly obj: ValueId; readonly shape: ShapeId; readonly slot: number; readonly val: ValueId }
   | { readonly op: "shapeTransition"; readonly obj: ValueId; readonly from: ShapeId; readonly to: ShapeId; readonly val: ValueId }
+  | { readonly op: "arrayLength"; readonly arr: ValueId }
+  | { readonly op: "stringLength"; readonly s: ValueId }
+  | { readonly op: "stringConcat"; readonly a: ValueId; readonly b: ValueId }
+  | {
+      readonly op: "callKnown";
+      readonly func: FuncId;
+      readonly closure: ValueId;
+      readonly thisArg: ValueId;
+      readonly args: readonly ValueId[];
+      readonly assumes: readonly AssumptionId[];
+    }
+  | { readonly op: "kill"; readonly target: KillTarget }
+  | { readonly op: "caught" }
+  | { readonly op: "resumed" };
+
+export type HOpSpecOnly =
+  | {
+      readonly op: "guardKind";
+      readonly v: ValueId;
+      readonly prims: PrimSet;
+      readonly obj: ObjFact | null;
+      readonly state: FrameStateId;
+    }
+  | { readonly op: "guardShape"; readonly v: ValueId; readonly shapes: readonly ShapeId[]; readonly state: FrameStateId }
+  | { readonly op: "guardAssumption"; readonly a: AssumptionId; readonly state: FrameStateId }
   | {
       readonly op: "elemLoad";
       readonly arr: ValueId;
@@ -259,39 +274,56 @@ export type HOp =
       readonly kind: ElemKind;
       readonly state: FrameStateId;
     }
-  | { readonly op: "arrayLength"; readonly arr: ValueId }
-  | { readonly op: "stringLength"; readonly s: ValueId }
-  | { readonly op: "stringConcat"; readonly a: ValueId; readonly b: ValueId }
-  | {
-      readonly op: "callKnown";
-      readonly func: FuncId;
-      readonly closure: ValueId;
-      readonly thisArg: ValueId;
-      readonly args: readonly ValueId[];
-      readonly assumes: readonly AssumptionId[];
-    }
-  | { readonly op: "kill"; readonly target: KillTarget }
   | { readonly op: "materialize"; readonly obj: VirtualObject }
-  | { readonly op: "caught" }
-  | { readonly op: "resumed" };
+  | { readonly op: "i32"; readonly o: I32Op; readonly a: ValueId; readonly b: ValueId; readonly state: FrameStateId };
 
+export type I32Unstated = { readonly op: "i32"; readonly o: I32Op; readonly a: ValueId; readonly b: ValueId; readonly state: null };
+
+export type HOp0 = HOpCommon | I32Unstated;
+export type HOpS = HOpCommon | I32Unstated | HOpSpecOnly;
+export type HOp = HOpS;
 export type HOpName = HOp["op"];
 
 export type MachineIntType = "i1" | "i8" | "i16" | "i32" | "i64";
 
 export type ResumeLink = { readonly func: FuncId; readonly resume: ResumeId };
 
-export type HInst = {
-  readonly result: ValueId | null;
-  readonly span: Span;
-  readonly hint: HType | null;
-  readonly after: ResumeLink | null;
-  readonly op: HOp;
-};
+type InstBase = { readonly result: ValueId | null; readonly span: Span; readonly hint: HType | null };
+
+export type HInst0 = InstBase & { readonly op: HOp0 };
+
+export const WJ_OPS = [
+  "toNumeric", "toNumber", "toString", "toPropertyKey", "getProp", "getSuper", "privateGet", "setProp", "setSuper",
+  "deleteProp", "defineProp", "setPrototype", "hasProp", "privateSet", "privateDefine", "privateHas", "copyDataProperties",
+  "call", "construct", "superCall", "maybeDirectEval", "classCreate", "dynLookup", "dynStore", "dynThis", "dynTypeof",
+  "dynDelete", "globalLoad", "globalStore", "globalDeclare", "getIterator", "iterNext", "iterClose", "iterCloseOnThrow",
+  "iterResultDone", "iterResultValue", "forInStart", "forInNext", "callKnown", "dynamicImport", "boxStore", "envStore",
+  "slotStore", "shapeTransition", "elemLoad", "elemStore", "kill",
+] as const;
+export type WJOpName = (typeof WJ_OPS)[number];
+type FieldDependentName = "unary" | "binary" | "newArray" | "intrinsic";
+type PureOpS = Exclude<HOpS, { readonly op: WJOpName | FieldDependentName }>;
+type WJOpS = Extract<HOpS, { readonly op: WJOpName }>;
+type UnaryOp_ = Extract<HOpS, { readonly op: "unary" }>;
+type BinaryOp_ = Extract<HOpS, { readonly op: "binary" }>;
+
+type WithAfter<O> = InstBase & { readonly op: O; readonly after: ResumeLink };
+type NoAfter<O> = InstBase & { readonly op: O };
+
+export type HInstS =
+  | NoAfter<PureOpS>
+  | WithAfter<WJOpS>
+  | NoAfter<UnaryOp_ & { readonly o: "not" | "typeof" }>
+  | WithAfter<UnaryOp_ & { readonly o: "neg" | "plus" | "bitnot" }>
+  | NoAfter<BinaryOp_ & { readonly o: "===" | "!==" }>
+  | WithAfter<BinaryOp_ & { readonly o: Exclude<BinOp, "===" | "!=="> }>
+  | (InstBase & { readonly op: Extract<HOpS, { readonly op: "newArray" | "intrinsic" }>; readonly after: ResumeLink | null });
+
+export type HInst = HInst0 | HInstS;
 
 export type HEdge = PhiJoin<HType>["edge"];
 
-export type HTerm =
+type HTermCommon =
   | { readonly t: "jump"; readonly edge: HEdge }
   | { readonly t: "branch"; readonly cond: ValueId; readonly then: HEdge; readonly else: HEdge }
   | {
@@ -305,13 +337,20 @@ export type HTerm =
   | { readonly t: "tailCall"; readonly callee: ValueId; readonly thisArg: ValueId; readonly args: readonly Arg[] }
   | { readonly t: "yield"; readonly v: ValueId; readonly next: BlockId; readonly ret: BlockId; readonly thr: BlockId }
   | { readonly t: "await"; readonly v: ValueId; readonly next: BlockId; readonly thr: BlockId }
-  | { readonly t: "deopt"; readonly state: FrameStateId }
   | { readonly t: "unreachable" };
 
-export type HBlockExtra = { readonly handler: BlockId | null };
+export type HTerm0 = HTermCommon;
+export type HTermS = HTermCommon | { readonly t: "deopt"; readonly state: FrameStateId };
+export type HTerm = HTermS;
 
-export type HGraph = Graph<PhiJoin<HType>, HInst, HTerm, HBlockExtra>;
-export type HBlock = HGraph["blocks"][number];
+export type HBlockExtra0 = { readonly handler: BlockId | null };
+export type HBlockExtraS = { readonly handler: BlockId | null; readonly entry: ResumeLink };
+
+export type HGraph0 = Graph<PhiJoin<HType>, HInst0, HTerm0, HBlockExtra0>;
+export type HGraphS = Graph<PhiJoin<HType>, HInstS, HTermS, HBlockExtraS>;
+export type HBlock0 = HGraph0["blocks"][number];
+export type HBlockS = HGraphS["blocks"][number];
+export type HBlock = HBlock0 | HBlockS;
 
 export type BindingHome =
   | { readonly k: "ssa" }
@@ -362,15 +401,18 @@ type HFuncBase = {
   readonly kind: FuncKind;
   readonly params: readonly Param<HType>[];
   readonly restParam: boolean;
-  readonly graph: HGraph;
-  readonly bindings: readonly Binding[];
   readonly captures: readonly BindingId[];
   readonly span: Span;
 };
 
-export type HFunc0 = HFuncBase & { readonly stage: "generic"; readonly resumePoints: readonly ResumePoint[] };
+export type HFunc0 = HFuncBase & {
+  readonly stage: "generic";
+  readonly graph: HGraph0;
+  readonly resumePoints: readonly ResumePoint[];
+};
 export type HFuncS = HFuncBase & {
   readonly stage: "speculated";
+  readonly graph: HGraphS;
   readonly frameStates: readonly FrameState[];
   readonly virtualObjects: readonly VirtualObject[];
 };
@@ -378,7 +420,7 @@ export type HFunc = HFunc0 | HFuncS;
 
 export type HModule = {
   readonly files: readonly SourceFile[];
-  readonly strings: readonly string[];
+  readonly bindings: readonly Binding[];
   readonly shapes: readonly Shape[];
   readonly icSites: readonly IcSite[];
   readonly envLayouts: readonly EnvLayout[];

@@ -22,6 +22,7 @@ import {
   funcId,
   parseHir,
   parseLir,
+  WJ_OPS,
   ParseError,
   primSet,
   printHir,
@@ -41,7 +42,7 @@ import {
   bindingId,
   fileId,
 } from "../src/ir/index.js";
-import type { HFunc0, HFuncS, HModule, HOp, HTerm, HType, LModule, LOp, LTerm, LType, Span } from "../src/ir/index.js";
+import type { HFunc0, HFuncS, HInstS, HModule, HOp, HTerm, HType, LModule, LOp, LTerm, LType, Span, ValueId } from "../src/ir/index.js";
 
 const sp: Span = { file: fileId(0), start: 3, end: 9 };
 const VALUE: HType = { k: "js", prims: primSet(["undefined", "null", "boolean", "int32", "double", "string", "symbol", "bigint"]), obj: { k: "anyObject" } };
@@ -181,17 +182,22 @@ const hTypes: readonly HType[] = [
 
 const doubles = [0, -0, 1, -1.5, Number.NaN, Infinity, -Infinity, 5e-324, 2 ** 53 + 2, 1e21, 0.1, -2147483648];
 
+const H_STRINGS = ["f", 'quote " back \\ nl \n tab \t', "é中\ud800 lone", ""];
+
+const WJ: readonly string[] = WJ_OPS;
+const instS = (op: HOp, result: ValueId | null, hint: HType | null, i: number): HInstS => {
+  const base = { result, span: sp, hint, op };
+  if (WJ.includes(op.op) || (op.op === "unary" && !["not", "typeof"].includes(op.o)) || (op.op === "binary" && op.o !== "===" && op.o !== "!=="))
+    return { ...base, after: { func: funcId(0), resume: resumeId(i) } } as HInstS;
+  if (op.op === "newArray" || op.op === "intrinsic") return { ...base, after: i % 2 === 0 ? null : { func: funcId(1), resume: resumeId(0) } } as HInstS;
+  return base as HInstS;
+};
+
 const hModule = (): HModule => {
   const ops = Object.values(hOps);
   const insts = [
-    ...ops.map((op, i) => ({
-      result: v(100 + i),
-      span: sp,
-      hint: hTypes[i % hTypes.length]!,
-      after: i % 2 === 0 ? { func: funcId(0), resume: resumeId(i) } : null,
-      op,
-    })),
-    ...doubles.map((d) => ({ result: null, span: sp, hint: null, after: null, op: { op: "number" as const, bits: bitsOf(d) } })),
+    ...ops.map((op, i) => instS(op, v(100 + i), hTypes[i % hTypes.length]!, i)),
+    ...doubles.map((d) => instS({ op: "number", bits: bitsOf(d) }, null, null, 0)),
   ];
   const terms = Object.values(hTerms);
   const speculated: HFuncS = {
@@ -207,14 +213,18 @@ const hModule = (): HModule => {
           join: [{ id: v(50), ty: VALUE, incoming: [{ from: b(1), v: v(0) }, { from: b(2), v: v(1) }] }],
           insts,
           term: terms[0]!,
-          extra: { handler: null },
+          extra: { handler: null, entry: { func: funcId(1), resume: resumeId(0) } },
         },
-        ...terms.slice(1).map((term, i) => ({ join: [], insts: [], term, extra: { handler: i % 2 === 0 ? b(0) : null } })),
+        ...terms.slice(1).map((term, i) => ({
+          join: [],
+          insts: [],
+          term,
+          extra: { handler: i % 2 === 0 ? b(0) : null, entry: { func: funcId(0), resume: resumeId(i) } },
+        })),
       ],
     },
     frameStates: [{ id: fs0, func: funcId(0), resume: resumeId(0), slots: [{ k: "const", c: { op: "string", s: s(1) } }], outer: null }],
     virtualObjects: [{ shape: shapeId(0), fields: [{ k: "virtual", obj: 0 }] }],
-    bindings: [{ id: bindingId(0), name: s(0), kind: "catchParam", home: { k: "env", layout: envLayoutId(0), slot: 2 } }],
     captures: [bindingId(0)],
     span: sp,
   };
@@ -227,7 +237,6 @@ const hModule = (): HModule => {
     restParam: false,
     graph: { blocks: [{ join: [], insts: [], term: { t: "unreachable" }, extra: { handler: null } }] },
     resumePoints: [{ id: resumeId(0), block: b(0), after: 0, live: [v(0), v(3)] }],
-    bindings: [],
     captures: [],
     span: sp,
   };
@@ -236,7 +245,7 @@ const hModule = (): HModule => {
     envLayouts: [{ id: envLayoutId(0), slots: [{ binding: bindingId(0), name: s(1) }] }],
     generic: [generic],
     funcs: [speculated, generic],
-    strings: ["f", 'quote " back \\ nl \n tab \t', "é中\ud800 lone", ""],
+    bindings: [{ id: bindingId(0), name: s(0), kind: "catchParam", home: { k: "env", layout: envLayoutId(0), slot: 2 } }],
     shapes: [
       {
         id: shapeId(0),
@@ -279,7 +288,7 @@ type LOpSamples = { readonly [K in LOp["op"]]: Extract<LOp, { op: K }> };
 const L = layoutId(0);
 const lOps: LOpSamples = {
   int: { op: "int", bits: 64, v: -(2n ** 63n) },
-  float: { op: "float", bits: 64, raw: 0xfff8_0000_0000_0001n },
+  float: { op: "float", bits: 32, raw: 0x3fc0_0000n },
   valueConst: { op: "valueConst", raw: 0xfffe_0000_ffff_ffffn },
   staticCell: { op: "staticCell", sym: { mangled: "_ZN3app4lit0E" } },
   iarith: { op: "iarith", o: "lshr", a: v(0), b: v(1) },
@@ -354,7 +363,10 @@ const lTypes: readonly LType[] = [
 
 const lModule = (): LModule => ({
   files: [{ id: fileId(0), path: s(0), importsIntrinsics: false }],
-  strings: ["s"],
+  resumePoints: [
+    { func: funcId(0), resume: resumeId(0), live: [{ v: v(0), ty: { k: "value" } }, { v: v(3), ty: { k: "int", bits: 32 } }] },
+    { func: funcId(0), resume: resumeId(2), live: [] },
+  ],
   shapes: [],
   icSites: [],
   layouts: [
@@ -403,22 +415,22 @@ const lModule = (): LModule => ({
 describe("IR text form", () => {
   test("HIR: every op, terminator and type round-trips", () => {
     const m = hModule();
-    const text = printHir(m);
-    assert.deepStrictEqual(parseHir(text), m);
-    assert.equal(printHir(parseHir(text)), text);
-    assert.equal(printHir(m), text);
+    const text = printHir(H_STRINGS, m);
+    assert.deepStrictEqual(parseHir(text), { strings: H_STRINGS, module: m });
+    assert.equal(printHir(H_STRINGS, parseHir(text).module), text);
+    assert.equal(printHir(H_STRINGS, m), text);
   });
 
   test("LIR: every op, terminator and type round-trips", () => {
     const m = lModule();
-    const text = printLir(m);
-    assert.deepStrictEqual(parseLir(text), m);
-    assert.equal(printLir(parseLir(text)), text);
+    const text = printLir(["s"], m);
+    assert.deepStrictEqual(parseLir(text), { strings: ["s"], module: m });
+    assert.equal(printLir(["s"], parseLir(text).module), text);
   });
 
   test("doubles keep their exact bits", () => {
     const m = hModule();
-    const parsed = parseHir(printHir(m));
+    const parsed = parseHir(printHir(H_STRINGS, m)).module;
     const bits = (mm: HModule) =>
       mm.funcs[0]!.graph.blocks[0]!.insts.flatMap((i) => (i.op.op === "number" ? [i.op.bits] : []));
     assert.deepStrictEqual(bits(parsed), bits(m));
@@ -434,6 +446,7 @@ strings [
 files [
   (id=file0 path=s"f" importsIntrinsics=false)
 ]
+bindings []
 shapes []
 icSites []
 envLayouts []
@@ -446,7 +459,6 @@ generic
 func fn0 stage=generic name=s"f" kind=normal(strict=true thisMode=strict constructorKind=none) restParam=false captures=[] span=@0:0..40 {
   params (%0: js(prims={} obj=callable), %1: value, %2: value, %3: value)
   resumePoints []
-  bindings []
 b0: handler=none
   %4 = number bits=1 @0:3..4
   %5 = binary o="<" a=%3 b=%4 hint=js(prims={boolean} obj=none) @0:3..10
@@ -461,22 +473,28 @@ b2: handler=none
 
 funcs
 `;
-    assert.equal(printHir(parseHir(text)), text);
+    const parsed = parseHir(text);
+    assert.equal(printHir(parsed.strings, parsed.module), text);
   });
 
   test("malformed text is rejected, not repaired", () => {
-    const good = printHir({ ...hModule(), funcs: [hModule().funcs[1]!] });
+    const good = printHir(H_STRINGS, { ...hModule(), funcs: [hModule().funcs[1]!] });
     assert.throws(() => parseHir(good.replace("b0:", "b1:")), ParseError);
     assert.throws(() => parseHir(good.replace("unreachable", "unreachabl")), ParseError);
     assert.throws(() => parseHir(good.replace("strings [", "strings (")), ParseError);
     assert.throws(() => parseHir(good.replace('s"f"', 's"f')), ParseError);
-    assert.throws(() => parseLir(printLir(lModule()).replace("capacity=4", "capacity=5").replace("kind=box", "kind=boxx")), ParseError);
+    assert.throws(() => parseLir(printLir(["s"], lModule()).replace("capacity=4", "capacity=5").replace("kind=box", "kind=boxx")), ParseError);
   });
 
   test("strings outside the table print as ids and survive", () => {
     const m = hModule();
     const f = m.funcs[1]!;
     const m2: HModule = { ...m, funcs: [{ ...f, name: s(99) }] };
-    assert.deepStrictEqual(parseHir(printHir(m2)), m2);
+    assert.deepStrictEqual(parseHir(printHir(H_STRINGS, m2)).module, m2);
+  });
+  test("LIR floats print as decimals and NaN, never as bits", () => {
+    const text = printLir(["s"], lModule());
+    assert.ok(text.includes("float bits=32 raw=1.5"));
+    assert.ok(!text.includes("raw=1069547520"));
   });
 });

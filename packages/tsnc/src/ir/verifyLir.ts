@@ -1,7 +1,8 @@
 import type { LirDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
 import type { LBlock, LFunc, LModule, LOp, LTerm, LType, TagTest } from "./lir.js";
-import type { IntrinsicDef } from "./tables.js";
-import { calleeArgChecks, calleeDecl, convOf, isRc, lEqual, lSubtype, lSuccs, typeLOp } from "./lirTypes.js";
+import type { CellKind, IntrinsicDef } from "./tables.js";
+import { CELL_KINDS } from "./tables.js";
+import { calleeArgChecks, calleeDecl, convOf, GENERIC_CLOSURE, isRc, lEqual, lSubtype, lSuccs, typeLOp } from "./lirTypes.js";
 import type { Check } from "./lirTypes.js";
 import { checkBalance } from "./balance.js";
 import { blockId, cfgOf, dominates } from "./skeleton.js";
@@ -82,7 +83,7 @@ export const opOperands = (op: LOp): readonly ValueId[] => {
   }
 };
 
-const termOperands = (term: LTerm): readonly ValueId[] => {
+export const termOperands = (term: LTerm): readonly ValueId[] => {
   switch (term.t) {
     case "jump":
       return term.edge.args;
@@ -116,12 +117,9 @@ const UNBOX_NEEDS: Partial<Record<LOp["op"], readonly TagTest[]>> = {
   loadField: ["cell"],
 };
 
-type Fact = string;
-const fact = (v: ValueId, t: TagTest): Fact => `${v}:${t}`;
 const implied = (t: TagTest): readonly TagTest[] =>
   t === "int32" || t === "double" ? [t, "number"] : t === "undefined" || t === "null" ? [t, "undefinedOrNull"] : [t];
 
-const intersect = (a: readonly Fact[], b: readonly Fact[]): Fact[] => a.filter((x) => b.includes(x));
 
 const RC_PRODUCERS: ReadonlySet<LOp["op"]> = new Set([
   "alloc", "allocVar", "allocReuse", "staticCell", "valueConst", "retain", "boxInt32", "boxF64", "boxBool", "boxRef",
@@ -135,6 +133,19 @@ const canonicalFloat = (bits: 32 | 64, raw: bigint): boolean => {
   }
   const nan = (raw & 0x7f80_0000n) === 0x7f80_0000n && (raw & 0x007f_ffffn) !== 0n;
   return !nan || raw === 0x7fc0_0000n;
+};
+
+const UNDEFINED_BITS = 0xan;
+
+const twinUnion = (module: LModule, of: LFunc["id"]): readonly { readonly v: ValueId; readonly ty: LType }[] | null => {
+  const slots: { v: ValueId; ty: LType }[] = [];
+  for (const sig of module.resumePoints.filter((r) => r.func === of))
+    for (const l of sig.live) {
+      const seen = slots.find((x) => x.v === l.v);
+      if (seen === undefined) slots.push({ v: l.v, ty: l.ty });
+      else if (!lEqual(seen.ty, l.ty)) return null;
+    }
+  return slots.sort((a, b) => a.v - b.v);
 };
 
 export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] => {
@@ -173,6 +184,10 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
     });
   });
   const typeOf = (v: ValueId): LType | undefined => types.get(v);
+  const defOpOf = (v: ValueId): LOp | undefined => {
+    const d = defs.get(v);
+    return d?.k === "inst" ? d.op : undefined;
+  };
   const order = [...cfg.rpo, ...blocks.map((_, i) => blockId(i)).filter((b) => !cfg.reachable[b])];
   const typings = new Map<string, ReturnType<typeof typeLOp>>();
   for (const b of order) {
@@ -203,6 +218,25 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
     return true;
   };
 
+
+  const checkTwinCall = (args: readonly ValueId[], of: number, where: Where): void => {
+    const union = twinUnion(module, of as LFunc["id"]);
+    const idOp = args[0] === undefined ? undefined : defOpOf(args[0]);
+    const sig = idOp?.op === "int" ? module.resumePoints.find((r) => r.func === of && BigInt(r.resume) === idOp.v) : undefined;
+    if (union === null || sig === undefined) {
+      report("L12", "twinResume", where);
+      return;
+    }
+    union.forEach((slot, i) => {
+      if (sig.live.some((l) => l.v === slot.v)) return;
+      const arg = args[i + 1];
+      const d = arg === undefined ? undefined : defOpOf(arg);
+      const filler = isRc(slot.ty)
+        ? d?.op === "valueConst" && d.raw === UNDEFINED_BITS
+        : (d?.op === "int" && d.v === 0n) || (d?.op === "float" && d.raw === 0n);
+      if (!filler) report("L12", "twinUnusedSlot", where, arg === undefined ? [] : [arg]);
+    });
+  };
 
   const runChecks = (checks: readonly Check[], where: Where): void => {
     for (const c of checks) {
@@ -236,7 +270,8 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
         if (typeOf(val)?.k === "stack") report("L6", "stackEscapes", where, [val]);
       }
       if (inst.op.op === "storeRaw" && isRcType(typeOf(inst.op.val))) report("L16", "storeRawRc", where, [inst.op.val]);
-      if ((inst.op.op === "loadRaw" || inst.op.op === "storeRaw" || inst.op.op === "intrinsic") && !intrinsicModule)
+      const rawArith = inst.op.op === "conv" && (inst.op.to.k === "raw" || typeOf(inst.op.a)?.k === "raw");
+      if ((inst.op.op === "loadRaw" || inst.op.op === "storeRaw" || inst.op.op === "intrinsic" || rawArith) && !intrinsicModule)
         report("L11", "notIntrinsicModule", where);
       if (inst.op.op === "float" && !canonicalFloat(inst.op.bits, inst.op.raw)) report("L14", "nanNotCanonical", where);
       if (inst.result !== null && isRcType(types.get(inst.result)) && !RC_PRODUCERS.has(inst.op.op))
@@ -270,7 +305,7 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
       else {
         if (decl.sig.params.length !== callArgs.length) report("L4", "operandCount", tw);
         runChecks(calleeArgChecks(callArgs, decl.sig), tw);
-        if (term.callee.k === "jsGeneric") runChecks([{ v: term.callee.closure, ok: (t) => t.k === "ref" || t.k === "value" }], tw);
+        if (term.callee.k === "jsGeneric") runChecks([{ v: term.callee.closure, ok: (t) => lSubtype(t, GENERIC_CLOSURE) }], tw);
         callArgs.forEach((v, i) => {
           if (typeOf(v)?.k !== "stack") return;
           const k = term.callee.k;
@@ -292,6 +327,7 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
             return preds[coldTo]!.length === 1 && preds[coldTo]![0] === pi && dominates(cfg, coldTo, b);
           });
           if (!cold) report("L12", "twinCaller", tw);
+          checkTwinCall(term.args, callee.kind.of, tw);
         }
       }
     }
@@ -360,33 +396,61 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
   });
 
   if (func.kind.k === "twin") {
+    const union = twinUnion(module, func.kind.of);
     const [first, ...rest] = func.sig.params;
-    if (first === undefined || !lEqual(first.ty, { k: "int", bits: 32 }) || rest.some((p) => isRc(p.ty) && p.conv !== "owned"))
-      report("L12", "twinParams", { k: "func" });
+    const ok =
+      union !== null &&
+      first !== undefined &&
+      lEqual(first.ty, { k: "int", bits: 32 }) &&
+      rest.length === union.length &&
+      rest.every((p, i) => lEqual(p.ty, union[i]!.ty) && (!isRc(p.ty) || p.conv === "owned"));
+    if (!ok) report("L12", "twinParams", { k: "func" });
+  }
+  if (func.kind.k === "twin") {
+    const sorted = module.resumePoints.every((r, i) => {
+      const prev = module.resumePoints[i - 1];
+      return prev === undefined || prev.func < r.func || (prev.func === r.func && prev.resume < r.resume);
+    });
+    if (!sorted) report("L12", "resumeSigOrder", { k: "func" });
   }
 
-  checkProvenTags(func, cfg, typeOf, report);
+  checkProvenTags(module, func, cfg, typeOf, report);
   checkStackAcrossSuspend(func, cfg, typeOf, report);
   return out;
 };
 
 type Report = <R extends LirRule>(rule: R, why: LirWhy[R], where: Where, values?: readonly ValueId[]) => void;
 
-const checkProvenTags = (func: LFunc, cfg: Cfg, typeOf: (v: ValueId) => LType | undefined, report: Report): void => {
+type ProofFact =
+  | { readonly k: "tag"; readonly v: ValueId; readonly test: TagTest }
+  | { readonly k: "kinds"; readonly v: ValueId; readonly kinds: readonly CellKind[] };
+
+const sameFact = (x: ProofFact, y: ProofFact): boolean =>
+  x.k === "tag" ? y.k === "tag" && y.v === x.v && y.test === x.test : y.k === "kinds" && y.v === x.v && lEqual({ k: "ref", kinds: x.kinds }, { k: "ref", kinds: y.kinds });
+const meet = (a: readonly ProofFact[], b: readonly ProofFact[]): ProofFact[] => a.filter((x) => b.some((y) => sameFact(x, y)));
+const sameFacts = (a: readonly ProofFact[], b: readonly ProofFact[]): boolean => a.length === b.length && meet(a, b).length === a.length;
+
+const checkProvenTags = (module: LModule, func: LFunc, cfg: Cfg, typeOf: (v: ValueId) => LType | undefined, report: Report): void => {
   const blocks = func.graph.blocks;
-  const tests = new Map<ValueId, { v: ValueId; test: TagTest }>();
+  const defOp = new Map<ValueId, LOp>();
   blocks.forEach((blk) =>
     blk.insts.forEach((inst) => {
-      if (inst.result !== null && inst.op.op === "tagTest") tests.set(inst.result, { v: inst.op.a, test: inst.op.test });
+      if (inst.result !== null) defOp.set(inst.result, inst.op);
     }),
   );
-  const edgeFacts = (from: BlockId, to: BlockId): readonly Fact[] => {
+  const root = (r: ValueId): ValueId => {
+    const d = defOp.get(r);
+    return d?.op === "unboxRef" ? d.a : r;
+  };
+  const edgeFacts = (from: BlockId, to: BlockId): readonly ProofFact[] => {
     const t = blocks[from]!.term;
     if (t.t !== "branch" || t.then.to === t.else.to || t.then.to !== to) return [];
-    const test = tests.get(t.cond);
-    return test === undefined ? [] : implied(test.test).map((x) => fact(test.v, x));
+    const d = defOp.get(t.cond);
+    if (d?.op === "tagTest") return implied(d.test).map((test) => ({ k: "tag" as const, v: d.a, test }));
+    if (d?.op === "kindTest") return [{ k: "kinds", v: root(d.a), kinds: d.kinds }];
+    return [];
   };
-  const factsIn: (readonly Fact[] | null)[] = blocks.map((_, i) => (i === 0 ? [] : null));
+  const factsIn: (readonly ProofFact[] | null)[] = blocks.map((_, i) => (i === 0 ? [] : null));
   let changed = true;
   while (changed) {
     changed = false;
@@ -395,25 +459,39 @@ const checkProvenTags = (func: LFunc, cfg: Cfg, typeOf: (v: ValueId) => LType | 
       const incoming = cfg.preds[b]!.filter((p) => cfg.reachable[p] && factsIn[p] !== null).map((p) => [...factsIn[p]!, ...edgeFacts(p, b)]);
       const first = incoming[0];
       if (first === undefined) continue;
-      const next = incoming.slice(1).reduce(intersect, first).sort();
+      const next = incoming.slice(1).reduce(meet, first);
       const prev = factsIn[b];
-      if (prev === null || prev === undefined || prev.length !== next.length || prev.some((x, i) => x !== next[i])) {
+      if (prev === null || prev === undefined || !sameFacts(prev, next)) {
         factsIn[b] = next;
         changed = true;
       }
     }
   }
+  const hasTag = (facts: readonly ProofFact[], v: ValueId, tests: readonly TagTest[]): boolean =>
+    facts.some((f) => f.k === "tag" && f.v === v && tests.includes(f.test));
+  const hasKinds = (facts: readonly ProofFact[], v: ValueId, allowed: readonly CellKind[]): boolean =>
+    allowed.length === CELL_KINDS.length || facts.some((f) => f.k === "kinds" && f.v === v && f.kinds.every((k) => allowed.includes(k)));
   blocks.forEach((blk, bi) => {
     const facts = factsIn[bi];
     if (facts === null || facts === undefined) return;
     blk.insts.forEach((inst, i) => {
-      const needs = UNBOX_NEEDS[inst.op.op];
+      const where: Where = { k: "inst", block: blockId(bi), index: i };
+      const op = inst.op;
+      const needs = UNBOX_NEEDS[op.op];
       if (needs === undefined) return;
-      const operand = inst.op.op === "loadField" ? inst.op.base : "a" in inst.op ? (inst.op.a as ValueId) : null;
+      const operand = op.op === "loadField" ? op.base : "a" in op ? (op.a as ValueId) : null;
       if (operand === null || typeOf(operand)?.k !== "value") return;
-      if (!needs.some((t) => facts.includes(fact(operand, t)))) report("L5", "unproven", { k: "inst", block: blockId(bi), index: i }, [operand]);
+      if (!hasTag(facts, operand, needs)) report("L5", "unproven", where, [operand]);
+      const kinds: readonly CellKind[] | null =
+        op.op === "unboxRef" ? op.kinds : op.op === "loadField" ? kindsOfLayout(module, op.layout) : null;
+      if (kinds !== null && !hasKinds(facts, operand, kinds)) report("L5", "kindUnproven", where, [operand]);
     });
   });
+};
+
+const kindsOfLayout = (module: LModule, layout: number): readonly CellKind[] => {
+  const kind = module.layouts[layout]?.kind;
+  return kind === undefined || kind === "stackObject" ? [] : [kind];
 };
 
 const checkStackAcrossSuspend = (func: LFunc, cfg: Cfg, typeOf: (v: ValueId) => LType | undefined, report: Report): void => {

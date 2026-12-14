@@ -9,6 +9,7 @@ export type Sch =
   | { readonly t: "str" }
   | { readonly t: "text" }
   | { readonly t: "f64bits" }
+  | { readonly t: "f32bits" }
   | { readonly t: "prims" }
   | { readonly t: "span" }
   | { readonly t: "lit"; readonly v: number }
@@ -19,6 +20,7 @@ export type Sch =
   | { readonly t: "or"; readonly of: readonly Sch[] }
   | { readonly t: "edge"; readonly args: boolean }
   | { readonly t: "lazy"; readonly get: () => Sch }
+  | { readonly t: "dep"; readonly get: (record: Readonly<Record<string, unknown>>) => Sch }
   | { readonly t: "custom"; readonly print: (v: unknown, c: Ctx) => string; readonly parse: (p: Parser) => unknown; readonly starts: (tok: Tok) => boolean };
 
 export const S = {
@@ -28,6 +30,7 @@ export const S = {
   str: { t: "str" } as Sch,
   text: { t: "text" } as Sch,
   f64bits: { t: "f64bits" } as Sch,
+  f32bits: { t: "f32bits" } as Sch,
   prims: { t: "prims" } as Sch,
   span: { t: "span" } as Sch,
   enum: (...of: string[]): Sch => ({ t: "enum", of }),
@@ -59,6 +62,19 @@ const bitsFromF64 = (d: number): bigint => {
   return view.getBigUint64(0);
 };
 
+const CANONICAL_NAN32 = 0x7fc0_0000n;
+const f32FromBits = (bits: bigint): number => {
+  const view = new DataView(new ArrayBuffer(4));
+  view.setUint32(0, Number(BigInt.asUintN(32, bits)));
+  return view.getFloat32(0);
+};
+const bitsFromF32 = (d: number): bigint => {
+  if (Number.isNaN(d)) return CANONICAL_NAN32;
+  const view = new DataView(new ArrayBuffer(4));
+  view.setFloat32(0, d);
+  return BigInt(view.getUint32(0));
+};
+
 const field = (v: unknown, name: string): unknown => (v as Record<string, unknown>)[name];
 
 export const print = (sch: Sch, v: unknown, c: Ctx): string => {
@@ -82,7 +98,7 @@ export const print = (sch: Sch, v: unknown, c: Ctx): string => {
       return JSON.stringify(v as string);
     case "f64bits": {
       const d = f64FromBits(v as bigint);
-      return Object.is(d, -0) ? "-0" : String(d);
+      return Number.isNaN(d) ? "NaN" : Object.is(d, -0) ? "-0" : String(d);
     }
     case "prims": {
       const set = v as number;
@@ -113,13 +129,25 @@ export const print = (sch: Sch, v: unknown, c: Ctx): string => {
     }
     case "lazy":
       return print(sch.get(), v, c);
+    case "dep":
+      return print(sch.get({}), v, c);
+    case "f32bits": {
+      const d = f32FromBits(v as bigint);
+      if (Number.isNaN(d)) return "NaN";
+      if (Object.is(d, -0)) return "-0";
+      for (let p = 1; p <= 9; p++) {
+        const t = d.toPrecision(p);
+        if (Math.fround(Number(t)) === d) return String(Number(t));
+      }
+      return String(d);
+    }
     case "custom":
       return sch.print(v, c);
   }
 };
 
 export const printFields = (fields: Fields, v: unknown, c: Ctx): string =>
-  fields.map(([name, s]) => `${name}=${print(s, field(v, name), c)}`).join(" ");
+  fields.map(([name, s]) => `${name}=${print(s.t === "dep" ? s.get(v as Record<string, unknown>) : s, field(v, name), c)}`).join(" ");
 
 const fits = (sch: Sch, v: unknown): boolean => {
   switch (sch.t) {
@@ -401,6 +429,16 @@ export class Parser {
       }
       case "lazy":
         return this.value(sch.get());
+      case "dep":
+        return this.value(sch.get({}));
+      case "f32bits": {
+        const t = this.next();
+        if (t.k === "word" && t.s === "NaN") return CANONICAL_NAN32;
+        if (t.k !== "num") this.fail("a number");
+        const d = Number(t.s);
+        if (Math.fround(d) !== d && !Number.isNaN(d)) this.fail("a float32 value");
+        return bitsFromF32(d);
+      }
       case "custom":
         return sch.parse(this);
     }
@@ -411,7 +449,7 @@ export class Parser {
     for (const [name, s] of fields) {
       this.word(name);
       this.punct("=");
-      r[name] = this.value(s);
+      r[name] = this.value(s.t === "dep" ? s.get(r) : s);
     }
     return r;
   }
