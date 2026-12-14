@@ -8,10 +8,15 @@ docs/ir.md sections 19 to 21 (main 27247e6, from ir-draft e457af3): liveness-awa
 
 ## Waiting on the user
 
+- BLOCKER: edamame is unreachable from the Mac (Mac now on 192.168.1.x; edamame.local does not resolve). Blocks the LLVM frame-map fork build (patch written, untested), the GNU ld bug reproduction, and the llvm-bindings branch tests. Bring edamame back on the Mac's network, or say where to build (the Mac has about 3 GB free).
+- DESIGN.md N25 (musl error for a missing symbol version).
+
 - docs/ir.md section 21, Q1 to Q12 (twin resume entries, deopt in generators, finding frames below a collection point, allocation site at run time, one or two collectors, pauses, liveness table form, liveCells intrinsics, reaching the solver, budget, caching, SMT in the JIT).
 - DESIGN.md N22 (TS codes covering both early errors and legal JS), N23 (library kind per package or profile), N24 (`tsm test --release`).
 
 ## Landed on main (all reviewed)
+
+- musl fork Pandapip1/musl `ours` 85c1e34: loader binds by symbol version (D68); libc-test test fails before, passes after; no other suite change.
 
 - Docs: DESIGN.md D1 to D84; docs/ir.md; docs/diagnostics.md.
 - Workspace, typed package.json and package-lock v3 library, tsnc frontend.
@@ -22,6 +27,5 @@ docs/ir.md sections 19 to 21 (main 27247e6, from ir-draft e457af3): liveness-awa
 
 - IR code (branch `ir`): HIR/LIR data structures, verifiers, text forms; excludes what depends on Q1, Q2.
 - LLVM fork Pandapip1/llvm-project: coroutine frame maps (D29, D62), on edamame.
-- musl fork Pandapip1/musl: loader honours symbol versions (D68), on edamame.
 - tsm-n20 (D69, D70) review fixes: early-error codes, test262 negative-test gap check, `.d.ts` exclusion, library file names.
 - llvm-bindings fork branch tests on edamame (static-link failure was the dev shell missing libffi, zlib, libxml2; fixed in 03b469a; create-target-machine-null passes 138/138).
