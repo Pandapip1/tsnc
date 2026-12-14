@@ -457,7 +457,17 @@ b2(%6: value): normal
     assert.ok(whys.includes("resumeSigConflict"));
     assert.ok(whys.includes("twinParams"));
     assert.ok(whys.includes("twinResume"));
+  });
+  test("L12 a valid resume id under a conflicting table skips only the union comparison", () => {
+    const sigs =
+      "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)]), (func=fn0 resume=r1 live=[(v=%0 ty=raw)]), (func=fn0 resume=r2 live=[])]";
+    const text = header.replace("resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + fib.replace("%5 = int bits=32 v=0", "%5 = int bits=32 v=2") + twin;
+    const whys = verifyLirModule(parseLir(text).module, []).filter((d) => d.rule === "L12").map((d) => d.why);
+    assert.ok(whys.includes("resumeSigConflict"));
     assert.ok(!whys.includes("twinUnusedSlot"));
+    assert.ok(!whys.includes("twinResume"));
+    const consistent = text.replace("(func=fn0 resume=r1 live=[(v=%0 ty=raw)])", "(func=fn0 resume=r1 live=[(v=%0 ty=value)])");
+    assert.ok(verifyLirModule(parseLir(consistent).module, []).some((d) => d.why === "twinUnusedSlot"));
   });
   test("L5 unboxRef with kinds that no kindTest proved", () => {
     const text = one(`b0(%0: value): normal
