@@ -84,6 +84,7 @@ const executeJob = async (
         case 'raw':
           return { kind: 'script', source: job.path, moduleRoot, preludes: [], output } as const;
         case 'module': {
+          if (job.meta.flags.has('raw')) return { kind: 'module', source: job.path, moduleRoot, preludes: [], output } as const;
           const prelude = join(dir, 'prelude.js');
           writeFileSync(prelude, preludeFor(suite, job.meta));
           return { kind: 'module', source: job.path, moduleRoot, preludes: [prelude], output } as const;

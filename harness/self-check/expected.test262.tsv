@@ -37,6 +37,7 @@ test/built-ins/eval/private-identifiers-not-empty.js	strict	pass
 test/built-ins/eval/prop-desc.js	sloppy	pass
 test/built-ins/eval/prop-desc.js	strict	pass
 test/language/comments/hashbang/escaped-hash-x23.js	raw	pass
+test/language/comments/hashbang/module.js	module	pass
 test/language/eval-code/direct/arrow-fn-a-following-parameter-is-named-arguments-arrow-func-declare-arguments-assign.js	sloppy	pass
 test/language/eval-code/indirect/always-non-strict.js	strict	pass
 test/language/eval-code/indirect/block-decl-strict.js	sloppy	pass
@@ -46,6 +47,7 @@ test/language/expressions/dynamic-import/usage/nested-arrow-assignment-expressio
 test/language/module-code/comment-single-line-html-close.js	module	pass
 test/language/module-code/early-dup-export-dflt-id.js	module	pass
 test/language/module-code/eval-this.js	module	pass
+test/language/module-code/import-attributes/allow-nlt-before-with.js	module	pass
 test/language/module-code/instn-iee-err-circular.js	module	pass
 test/language/module-code/instn-named-err-not-found-dflt.js	module	pass
 test/language/statements/for-of/arguments-mapped.js	sloppy	pass
