@@ -148,9 +148,18 @@ describe("tsnc CLI", () => {
     return byLine;
   };
 
+  const ownProject = async (name: string, text: string): Promise<{ readonly cwd: string; readonly input: string }> => {
+    const cwd = join(project, name.replace(/\.ts$/, ""));
+    await mkdir(join(cwd, "src"), { recursive: true });
+    await writeFile(join(cwd, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "es2025", module: "preserve", strict: true } }));
+    const input = join("src", name);
+    await writeFile(join(cwd, input), text);
+    return { cwd, input };
+  };
+
   const expectRules = async (name: string, header: string, cases: readonly (readonly [string, string])[]): Promise<void> => {
-    const input = await source(name, `${header}${cases.map(([, code]) => code).join("\n")}\n`);
-    const result = run(project, [input, "--error-format=json"]);
+    const { cwd, input } = await ownProject(name, `${header}${cases.map(([, code]) => code).join("\n")}\n`);
+    const result = run(cwd, [input, "--error-format=json"]);
     assert.equal(result.status, 1);
     const byLine = earlyErrorsByLine(result.stderr);
     const offset = header.split("\n").length;
@@ -206,8 +215,8 @@ describe("tsnc CLI", () => {
   });
 
   test("a TypeScript diagnostic at an early error's span becomes a note under it (D132)", async () => {
-    const input = await source("nested.ts", "export {};\nfunction f(eval: number) { return eval; }\n");
-    const result = run(project, [input, "--error-format=json"]);
+    const { cwd, input } = await ownProject("nested.ts", "export {};\nfunction f(eval: number) { return eval; }\n");
+    const result = run(cwd, [input, "--error-format=json"]);
     assert.equal(result.status, 1);
     const diagnostics = jsonLines(result.stderr).map(record);
     const early = diagnostics.find((diagnostic) => clauseOf(diagnostic) === "sec-identifiers-static-semantics-early-errors");
@@ -217,7 +226,7 @@ describe("tsnc CLI", () => {
     const notes = children.map(record);
     assert.ok(notes.some((note) => record(note["code"] ?? {})["code"] === "TS1215" && note["level"] === "note"));
     assert.equal(diagnostics.some((diagnostic) => record(diagnostic["code"] ?? {})["code"] === "TS1215"), false);
-    const human = run(project, [input]);
+    const human = run(cwd, [input]);
     assert.match(human.stderr, /^error: 'eval' cannot be bound in strict mode code\n/m);
     assert.match(human.stderr, /= note: ECMA-262 Identifiers: Early Errors: https:\/\/tc39\.es\/ecma262\/#sec-identifiers-static-semantics-early-errors\n/);
     assert.match(human.stderr, /= note\[TS1215\]: /);
