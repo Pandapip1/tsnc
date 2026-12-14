@@ -1,25 +1,34 @@
 # Backlog
 
-New work goes here the moment it appears. Items marked "waiting on user" depend on an open question in DESIGN.md.
+New work goes here the moment it appears. D-numbers are decisions and N-numbers open questions in DESIGN.md.
 
-## Now
+## Running
 
-- DESIGN.md: record the user's decisions verbatim and write up the open questions.
-- Correctness harnesses: test262 runner, differential-vs-Node runner, fixed-point check script, each pointed at a compiler command.
-- Proof: @designliquido/llvm-bindings builds against nix LLVM on macOS arm64 and emits and runs a native program from TypeScript under Node.
+- Workspace layout (D14), fork of TypeScript 6.0.3 (D1), tsm skeleton: package.json and package-lock v3 types, `tsm new`, `build`/`run`/`test` arguments (D15). Branch `workspace`.
+- LLVM proof build and run; llvm-bindings fork: finalisers plus dispose (D19), Linker use after free, null TargetMachine, shared libLLVM (D20), missing APIs, funclet EH (D10), coroutines (D11), deopt support (D7). Branch `llvm-proof`, fork Pandapip1/llvm-bindings.
+- Harness: rename, `EvalUnsupportedError` as xfail, no exclusions (D16), first stderr line in differential runs (D17). Branch `harness`.
 
-## Waiting on user
+## Compiler pipeline, in order
 
-- tsm CLI skeleton (package.json handling): needs the bootstrap stages, repo layout and lockfile format (DESIGN.md Q13, Q14, Q15).
-- Everything in the compiler and runtime: needs DESIGN.md Q1 to Q12.
+1. IR specs `docs/ir.md` for both IRs (waiting on N9).
+2. Value encoding and napi_value representation (waiting on N4, N5).
+3. Frontend to high-level IR, IR verifier and text form.
+4. High-level passes: type inference, speculation with deopt exits (waiting on N1, N2).
+5. Low-level IR: shapes and inline caches (D6), Perceus refcounts with borrow inference and escape analysis (D3), refcount balance checker (D2).
+6. LLVM lowering: zero-cost unwinding (D10), coroutines (D11, waiting on N3).
+7. Runtime core in TS on `tsnc:intrinsics` (D8): allocator, refcounts, ORC cycle collector (D4), exit heap census, shapes, strings with ropes (D12).
+8. Built-ins: ECMA-262 with Annex B, Temporal (waiting on N6), Intl through system ICU via pkg-config, option on the command line and in the `tsm` field (D21).
+9. libuv event loop; Node subset: fs, path, process, timers, Buffer.
+10. Node-API host: exported napi_*, addon sources to bitcode with LTO (D9).
+11. tsnc command line and structured diagnostics (waiting on N7); tsm build, run, test wired to tsnc (waiting on N8).
+12. Self-hosting: stages 1 to 3, fixed-point check in CI.
 
 ## Later
 
 - Node's own test suite runner for fs, path, process, timers, Buffer.
-- Differential corpus: fuzzer and real-world programs (DESIGN.md open question).
+- Deterministic differential program generator and npm test-suite corpus (D17).
+- Structured diagnostics in the test262 negative-test contract once N7 is answered.
+- Switch to a build of Pandapip1/TypeScript `ours` when it carries its first patch.
+- Profile-guided speculation, if N2 picks B later.
 - CI for macOS arm64, Linux x86_64, Linux arm64, Windows x86_64.
-- Fork microsoft/TypeScript at v6.0.3 if Q1 picks option A.
-- Heap census at exit in every harness, if Q4's definition of "never leak" is accepted.
-- llvm-bindings fork (Pandapip1/llvm-bindings): fix the leaks (no finaliser or dispose on Context, Module, IRBuilder, TargetMachine), the Linker use after free, the unchecked null in createTargetMachine; then upstream each fix (needs user approval to send). Waiting on Q19 for the freeing interface.
-- llvm-bindings fork: add CreateMemCpy/CreateMemSet, CreateAtomicCmpXchg, CreateFence, tail calls, bitcode read from buffer, host CPU features, DIBuilder composite types, pass pipeline strings; upstream each.
-- LLVM proof: build and run proofs/llvm-bindings on branch llvm-proof once about 3.5 GB disk is free (needs about 0.5 GB).
+- Upstream each llvm-bindings fix (needs user approval to send).
