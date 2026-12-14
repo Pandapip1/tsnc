@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -219,7 +220,7 @@ const fingerprint = async (root: string): Promise<SourceFingerprint> => {
   const files = await sourceFiles(root);
   const hash = createHash("sha256");
   for (const file of files) hash.update(`${file}\0${await readFile(join(root, file), "utf8")}\0`);
-  hash.update(`typescript:${ts.version}`);
+  hash.update(`typescript:${ts.version}\0${await readFile(createRequire(import.meta.url).resolve("typescript"), "utf8")}`);
   return { files, typescript: ts.version, sha256: hash.digest("hex") };
 };
 

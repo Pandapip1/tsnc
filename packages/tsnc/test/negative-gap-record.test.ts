@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -29,7 +30,7 @@ test("the committed test262 negative-gap record was made from the current source
   const files = await sourceFiles();
   const hash = createHash("sha256");
   for (const file of files) hash.update(`${file}\0${await readFile(join(root, file), "utf8")}\0`);
-  hash.update(`typescript:${ts.version}`);
+  hash.update(`typescript:${ts.version}\0${await readFile(createRequire(import.meta.url).resolve("typescript"), "utf8")}`);
   assert.deepEqual(
     record.sources,
     { files, typescript: ts.version, sha256: hash.digest("hex") },

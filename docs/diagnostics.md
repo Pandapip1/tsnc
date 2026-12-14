@@ -65,6 +65,7 @@ The pass owns each early error (D132). A TypeScript diagnostic whose code is in 
 | 1104, 1105, 1107, 1113, 1114, 1115, 1116 | `break`, `continue`, labels and `default` clauses |
 | 1155, 1190, 1091, 1492 | missing or forbidden initializers in `const`, `for-of`, `for-in` and `using` declarations |
 | 1198, 1199 | invalid Unicode escapes |
+| 1121, 1487, 1488, 1489 | legacy octal and leading-zero literals and escapes in strict code (the TypeScript fork reports them only there) |
 | 1232, 1258, 2528 | `import` or `export default` in the wrong place, more than one default export |
 | 1325, 1358, 1450 | spread or extra arguments in dynamic import, tagged template in an optional chain |
 | 1499, 1500, 1506, 1515, 1516, 1518, 1522, 1528, 1531, 1532 | regular expression syntax errors that do not depend on the Unicode data or the target |
