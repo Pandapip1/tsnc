@@ -369,7 +369,23 @@ export const bindingSch = S.rec(
   ),
 );
 
-export const lTypeSch: Sch<LType> = S.sum(
+const INT_BITS = [1, 8, 16, 32, 64] as const;
+const FLOAT_BITS = [32, 64] as const;
+const widthSch = <const N extends number>(prefix: string, widths: readonly N[]): Sch<N> => ({
+  atomic: true,
+  print: (v) => `${prefix}${v}`,
+  parse: (p) => {
+    const t = p.next();
+    const text = t.k === "word" ? t.s : t.k === "num" ? `${prefix}${t.s}` : "";
+    return widths.find((n) => `${prefix}${n}` === text) ?? p.fail(`one of ${widths.map((n) => `${prefix}${n}`).join("|")}`);
+  },
+  starts: (t) => (t.k === "word" && widths.some((n) => `${prefix}${n}` === t.s)) || (t.k === "num" && widths.some((n) => String(n) === t.s)),
+  is: (v): v is N => widths.some((n) => n === v),
+});
+const intBits = widthSch("i", INT_BITS);
+const floatBits = widthSch("f", FLOAT_BITS);
+
+const lTypeLong: Sch<LType> = S.sum(
   "k",
   c("int", f("bits", S.nums(1, 8, 16, 32, 64))),
   c("float", f("bits", S.nums(32, 64))),
@@ -380,6 +396,18 @@ export const lTypeSch: Sch<LType> = S.sum(
   c("exn"),
   c("tuple", f("elems", S.list(S.lazy(() => lTypeSch)))),
 );
+
+export const lTypeSch: Sch<LType> = {
+  print: (v, c) => (v.k === "int" ? intBits.print(v.bits, c) : v.k === "float" ? floatBits.print(v.bits, c) : lTypeLong.print(v, c)),
+  parse: (p) => {
+    const t = p.peek();
+    if (intBits.starts(t)) return { k: "int", bits: intBits.parse(p) };
+    if (floatBits.starts(t)) return { k: "float", bits: floatBits.parse(p) };
+    return lTypeLong.parse(p);
+  },
+  starts: (t) => intBits.starts(t) || floatBits.starts(t) || lTypeLong.starts(t),
+  is: (v): v is LType => lTypeLong.is(v),
+};
 
 export const LOP_NAMES = [
   "int", "float", "valueConst", "staticCell", "iarith", "iarithOvf", "extract", "icmp", "farith", "fcmp", "conv", "select",
@@ -392,8 +420,8 @@ export const LOP_NAMES = [
 const layout = S.id("layout", layoutId);
 export const lOpSch: SumSch<LOp> = S.sum(
   "op",
-  c("int", f("bits", S.nums(1, 8, 16, 32, 64)), f("v", S.bigint)),
-  c("float", f("bits", S.nums(32, 64)), f("raw", S.dep((r) => (r["bits"] === 32 ? S.f32bits : S.f64bits)))),
+  c("int", f("bits", intBits), f("v", S.bigint)),
+  c("float", f("bits", floatBits), f("raw", S.dep((r) => (r["bits"] === 32 ? S.f32bits : S.f64bits)))),
   c("valueConst", f("raw", S.bigint)),
   c("staticCell", f("sym", symbolSch)),
   c("iarith", f("o", S.enum("add", "sub", "mul", "sdiv", "udiv", "srem", "urem", "and", "or", "xor", "shl", "ashr", "lshr")), f("a", V), f("b", V)),

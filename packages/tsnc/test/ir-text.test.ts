@@ -15,6 +15,8 @@ Failure modes of the text form this file covers:
 - the parser silently accepting malformed text.
 */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, test } from "node:test";
 import {
   blockId as b,
@@ -462,15 +464,15 @@ func fn0 stage=generic name=s"f" kind=normal(strict=true thisMode=strict constru
   params (%0: js(prims={} obj=callable), %1: value, %2: value, %3: value)
   resumePoints []
 b0: handler=none
-  %4 = number bits=1 @0:3..4
-  %5 = binary o="<" a=%3 b=%4 hint=js(prims={boolean} obj=none) @0:3..10
-  %6 = toBoolean a=%5 @0:3..10
-  branch cond=%6 then=b1 else=b2
+  %4 = number 1 @0:3..4
+  %5 = binary "<", %3, %4 hint=js(prims={boolean} obj=none) @0:3..10
+  %6 = toBoolean %5 @0:3..10
+  branch %6, b1, b2
 b1: handler=none
-  jump edge=b2
+  jump b2
 b2: handler=none
   %7 = phi value [b0: %3, b1: %4]
-  return v=%7
+  return %7
 }
 
 funcs
@@ -496,7 +498,30 @@ funcs
   });
   test("LIR floats print as decimals and NaN, never as bits", () => {
     const text = printLir(["s"], lModule());
-    assert.ok(text.includes("float bits=32 raw=1.5"));
+    assert.ok(text.includes("float f32, 1.5"));
     assert.ok(!text.includes("raw=1069547520"));
+  });
+  test("positional fields also parse in their named spelling and print positionally (D156)", () => {
+    const named = printHir(H_STRINGS, hModule()).replace("%100 = undefined", "%100 = undefined");
+    const parsed = parseHir(named.replace(/^(\s*%\d+ = )toNumeric (%\d+)/m, "$1toNumeric a=$2"));
+    assert.equal(printHir(parsed.strings, parsed.module), named);
+    assert.throws(() => parseHir(named.replace(/^(\s*%\d+ = )binary "!==", /m, "$1binary \"!==\" ")), ParseError);
+  });
+  test("the docs/ir.md examples are printer output (D156)", () => {
+    const doc = readFileSync(join(import.meta.dirname, "..", "..", "..", "..", "docs", "ir.md"), "utf8");
+    const blocks = (tag: string): string[] =>
+      [...doc.matchAll(new RegExp("```" + tag + "\\n([\\s\\S]*?)```", "g"))].map((m) => m[1] ?? "");
+    const hir = blocks("tsnc-hir");
+    const lir = blocks("tsnc-lir");
+    assert.equal(hir.length, 1);
+    assert.equal(lir.length, 1);
+    for (const t of hir) {
+      const p = parseHir(t);
+      assert.equal(printHir(p.strings, p.module), t);
+    }
+    for (const t of lir) {
+      const p = parseLir(t);
+      assert.equal(printLir(p.strings, p.module), t);
+    }
   });
 });
