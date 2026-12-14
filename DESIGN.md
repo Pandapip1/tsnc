@@ -73,6 +73,11 @@ These answer Q1 to Q20 of the first version of this document (git history has th
   - With Intl turned off: if static analysis proves the program uses Intl, that is a compile error pointing at the use; otherwise, any reference to Intl at runtime throws a ReferenceError whose message says Intl was disabled at compile time.
   - This is the one sanctioned C dependency in the runtime, beyond the small libuv/OS glue.
 
+- **D22. Libraries:** packages used as libraries compile to library objects. Shared libraries are the default; static is on request.
+- **D23. Mangling:** Itanium C++ mangling. How package names and versions map into it (so two versions of one package can coexist) is still open (N10).
+- **D24. C/C++ exports:** every normally exported function is exported to C/C++ automatically, and C/C++ header files are generated automatically. Where a signature uses a non-C type, the runtime library **libtsm** exports what's needed in its own definitions: structs, enums, constructors, destructors and so on.
+- **D25. What crosses the C boundary:** plain C types (ints, floats, pointers, structs, byte buffers) for zero-cost calls, plus napi_value handles when C code needs real JS values, using our own Node-API implementation.
+
 ## Open questions for the user
 
 New shape questions raised by the decisions above. Nothing that depends on one is built until it is answered.
@@ -143,3 +148,36 @@ Recommendation: **A**.
 ### N9. The two IRs' data models (D2)
 
 The exact instruction sets of the high-level and low-level IRs are data models, so they are your call. Options: **A.** an agent drafts `docs/ir.md` (types, instructions, invariants, verifier rules, text form) for your review before any IR code; **B.** you specify them. Recommendation: **A**.
+
+### N10. Package names and versions in Itanium mangling (D23)
+
+Two versions of one package must coexist in one process, so the version must be part of every symbol.
+
+- **A. Package as an outer namespace, version as an inner one:** `pkg::v1_2_3::module::fn` mangled as nested names (`_ZN3pkg6v1_2_37module2fnE...`). Readable in demanglers. Cost: npm names contain `@`, `/`, `.` and `-`, so they need an escape scheme inside identifiers (for example `_` followed by hex); exact version strings with prerelease and build tags get long.
+- **B. Package plus a semver-compatibility bucket:** `v1` for `1.x.y`, `v0_3` for `0.3.x` (cargo's rule). Symbols stay stable across compatible updates, so a shared library can be swapped for a compatible version. Cost: two copies in the same bucket cannot coexist, so tsm must unify them (as cargo does).
+- **C. Package plus a short hash of the exact resolved version and integrity** (rustc's crate disambiguator). Always unique. Cost: symbols are not readable and change with every release; C headers must use these names or aliases.
+- **D. Module path inside the package:** file path segments as further nested namespaces (all options), escaped as in A.
+
+Recommendation: **B** with A's escape scheme and D for module paths: readable, matches cargo, and swappable shared libraries within a compatible range.
+
+### N11. How TS types map to C in exported signatures (D24, D25)
+
+- Scalars: the `tsnc:intrinsics` types (i8 to u64, f32, f64, `Ptr<T>`) map to C exactly; `number` to `double`; `boolean` to `bool`. Byte buffers: `Uint8Array` and `ArrayBuffer` to a libtsm `tsm_bytes` struct (pointer plus length) borrowed for the call.
+- Strings: **A.** an opaque `tsm_string*` with libtsm constructors, accessors (UTF-8, UTF-16 views) and release; **B.** a copied UTF-8 `char*` plus length. Recommendation: **A** (no copy; ropes and Latin-1 stay internal).
+- Objects whose TS type is an interface or class: **A.** a generated C struct copied by value (only when every field maps to C); **B.** an opaque handle with generated getters and setters; **C.** always napi_value. Recommendation: **A** when every field maps to C and the type is a plain data interface, **B** for classes, **C** for `any`, `unknown` and unions.
+- Ownership: values returned to C are owned by the caller and released with the generated `*_release`; arguments are borrowed for the call. Recommendation: this rule, stated in every generated header.
+
+### N12. Exceptions thrown into C callers (D10, D24)
+
+- **A. Every exported function takes a trailing status out-parameter** (napi style); the pending exception is read through libtsm. Plain C works.
+- **B. The C++ header wraps A and throws a C++ exception type;** C gets A.
+- **C. Abort the process on an uncaught exception crossing into C.**
+
+Recommendation: **B** (A for C, a throwing wrapper for C++).
+
+### N13. Runtime start and the event loop when the host is C (D22, D24)
+
+- **A. Explicit `tsm_runtime_init`, `tsm_run_loop` (until idle), `tsm_runtime_shutdown` (final collection and heap census).** The host decides when the loop runs.
+- **B. Lazy start on the first call, and each exported call runs the loop until idle before returning.** Cost: async work started by one call silently blocks the caller.
+
+Recommendation: **A**.
