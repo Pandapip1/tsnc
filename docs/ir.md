@@ -1901,7 +1901,21 @@ The source is a typed TypeScript module in `packages/intrinsics` (D98, section 1
 
 ---
 
-## 23. Questions for the user
+## 23. Answers to the section 23 questions (D109 to D114)
+
+| Question | Decision |
+|---|---|
+| Q15 refcount overflow | D109: excess in a side table keyed by the cell; decrements drain it first |
+| Q16 cycle collection during a full trace | D110: runs, sharing the trace's colours; the combined colour state is to be specified here |
+| Q17 suspended coroutine frames | D111: runtime adds frame-map slots to heap counts at suspend, subtracts at resume |
+| Q18 increment pacing | D112: work per byte from the live size at the last cycle end; each cycle ends before the heap doubles |
+| Q19 targets without guaranteed tail calls | D113: fix each backend in our LLVM fork, upstreamable; target order asked when the work starts |
+| Q20 x86-64 PIC cross-library tail calls | D114: fix in the LLVM fork; no GOT stub |
+
+The question texts follow for reference.
+
+### Questions as asked
+
 
 **Q15. Refcount overflow.** D88 leaves 36 bits for the count.
 - A: on overflow, the excess goes to a side table keyed by the cell; decrements drain it first. Cost: one more branch in the slow path.

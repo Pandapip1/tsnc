@@ -210,28 +210,17 @@ These answer docs/ir.md section 16 (Q1 to Q21) and N19 to N21. They are requirem
 - **D105 (binding).** llvm-bindings `dispose` uses Node-API pure finalizers.
 - **D106 (binding).** LLVM fatal errors: the binding checks LLVM's documented preconditions before each call that can hit one and throws a JS error instead; real internal failures still abort, with the message printed.
 
+## Decisions on N28, N29 and IR Q15 to Q20 (user, 2026-12-14)
+
+- **D107 (N28).** "When a package is built in static mode. Libraries are always built." A static library is built when the package is built in static mode (the static profile or flag). Every package produces a library either way (D101).
+- **D108 (N29).** Use the experimental build: the llvm-bindings fork is built with `NAPI_EXPERIMENTAL` and D105's pure (basic) finalizers. This is a permanent experimental-ABI build switch, chosen by the user knowing that; it is an explicit exception to principle 4 (no switches for experiments). Upstreaming of this part is unlikely.
+- **D109 (IR Q15).** Refcount overflow past 36 bits: the excess goes to a side table keyed by the cell; decrements drain it first.
+- **D110 (IR Q16).** Candidate cycle collection runs during a full trace, sharing the trace's colours (not the recommendation). The shared-colour state must be designed carefully: every combination of the two scopes' states is defined in docs/ir.md.
+- **D111 (IR Q17).** Suspended coroutine frames: the runtime adds the frame-map slots to the heap counts at each suspend and subtracts them at each resume.
+- **D112 (IR Q18).** Increment pacing: work per allocated byte derived from the live size at the last cycle end, so each cycle ends before the heap doubles.
+- **D113 (IR Q19).** Targets without guaranteed tail calls: each backend is fixed in our LLVM fork as upstreamable patches. The order of targets (32-bit ARM, RISC-V, others) goes to the user as a question when that work starts.
+- **D114 (IR Q20).** x86-64 PIC tail calls across shared libraries are fixed in the LLVM fork directly, upstreamable. No GOT stub.
+
 ## Open questions for the user
 
-### N28. How is a static library requested? (D22, D101)
-
-D22 says shared libraries are the default and static is on request; D101 removes the library-kind setting.
-
-- **A. A tsnc flag only** (`--crate-type=staticlib`, rustc-style); tsm builds static when the consumer asks (for example a static link of the final executable pulls static builds of its dependencies).
-- **B. Static only as part of a fully static executable link,** chosen by the executable's profile.
-- **C. No static libraries from tsm at all;** tsnc still supports `--crate-type=staticlib` directly.
-
-Recommendation: **B**, so "on request" means "the executable asks to be linked statically", with no per-package setting.
-
-### N29. D105's pure finalizers need an experimental Node-API build
-
-`node_api_basic_finalize` (finalizers that run during GC) is "Stability: 1 - Experimental" and is in no stable Node-API version (Node 26 supports up to 10). Node only runs a finalizer synchronously when the addon is built with `NAPI_EXPERIMENTAL`, which switches the whole addon to the experimental ABI: a permanent experimental build switch, against principle 4. Without it, Node defers finalizers to the event loop (measured).
-
-- **C1. Build the fork with `NAPI_EXPERIMENTAL` and use basic finalizers** (D105 as written). Freed during GC without an event-loop turn. Cost: relies on an ABI that may change between Node releases; upstream (built with NAPI_VERSION=8) is unlikely to accept it.
-- **B. `dispose()` frees at once, and every dependent wrapper checks its owner is alive and throws if not.** Deterministic, stable Node-API only. Cost: touches about 100 wrapper classes.
-- **A. Keep stable finalizers deferred to the event loop,** and yield between units of work. Cost: memory freed later under Node.
-
-Note: under tsnc's own Node-API implementation (the self-hosted compiler), finalizers run at refcount zero regardless; this choice matters for the Node bootstrap. Recommendation: **B** (the binding agent's too).
-
-### IR section 23 (Q15 to Q20)
-
-Six new questions from applying D85 to D99 are in docs/ir.md section 23 (main 80be672): refcount overflow past 36 bits, cycle collection during a full trace, heap counts for suspended coroutine frames, increment pacing, targets without guaranteed tail calls (32-bit ARM, RISC-V), and x86-64 PIC tail calls across shared libraries.
+None at the moment.

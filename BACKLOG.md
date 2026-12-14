@@ -2,6 +2,16 @@
 
 New work goes here the moment it appears. D-numbers are decisions and N-numbers open questions in DESIGN.md.
 
+## Top priority: a working compiler with the memory machinery (user, 2026-12-14)
+
+User: "definitely make sure the memory management machinery is there but let's also get a working compiler too."
+
+End to end: TS source -> HIR -> LIR -> LLVM IR -> object -> linked executable that runs. The memory machinery is there from the start: Perceus refcounting with liveness-based counts (D3), the cycle collector (D4, D89), and the `liveCells()` / `liveCellsAfterCollection()` intrinsics (D92) with the exit heap census (D84). Leak checks are part of "working"; no skipping RC to get output sooner. The incremental tracer (D90) and SMT (D78) come after the slice, but the slice's design must not block them.
+
+1. Smallest vertical slice that compiles and runs real programs, zero leaked cells checked in every test. Plan: lower LIR to LLVM through the llvm-bindings fork, plus a minimal runtime in TS on intrinsics (D8, D98).
+2. test262 and the Node test suite through the harness, pass rates tracked in STATUS.md.
+3. Widen coverage.
+
 ## Running
 
 - Workspace layout (D14), fork of TypeScript 6.0.3 (D1), tsm skeleton: package.json and package-lock v3 types, `tsm new`, `build`/`run`/`test` arguments (D15). Branch `workspace`.
