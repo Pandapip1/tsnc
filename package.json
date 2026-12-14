@@ -9,7 +9,9 @@
   ],
   "scripts": {
     "build": "tsc -b",
-    "test": "tsc -b && node --test \"packages/*/dist/test/*.test.js\""
+    "test": "tsc -b && node --test \"packages/*/dist/test/*.test.js\"",
+    "test:cross": "tsc -b && node --test packages/tsnc/dist/test/cross.js",
+    "test:apple": "tsc -b && node --test packages/tsnc/dist/test/apple.js"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
