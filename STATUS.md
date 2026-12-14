@@ -16,9 +16,10 @@ Setup 95%. Compiler 0%: IR code waits on the user's review of docs/ir.md (D35).
 - `main` b6abb14 (reviewed, PASS): npm workspaces, tsnc frontend, typed package.json and package-lock v3 library (13/13 tests).
 - `main` 5a190f4 (reviewed, PASS): harness: test262 runner, differential runner, compare, fixed-point check, Node stand-in; eval real; self-check 6/6 (test262 slice 65/65, corpus 8/8).
 
+- `main` 26025ee (reviewed, PASS): tsnc driver (rustc-style flags, rustc-schema JSON diagnostics with LSP ranges, docs/diagnostics.md; D33), `tsm` field with cargo-like profiles (D34), tsm new/build/run/test with npm discovery and flags (D41, D42); 31/31 tests. `tsm build` reaches tsnc, which reports that code generation is not implemented.
+
 ## In review or running
 
-- `tsm-cli`: tsnc driver (rustc-style flags, JSON diagnostics, D33), tsm new/build/run/test, profiles (D34, D41, D42); 29/29 tests; review FAILED on 6 items (tsconfig crash, hand-rolled arg parsing, partial npm workspace filter, signal exit, duplication); fixes running.
 - LLVM: fork Pandapip1/llvm-bindings, 12 branches merged into `ours`; ORC (D45) being added; build and tests on edamame (Mac disk below the 3 GB floor).
 
 ## Waiting on the user
