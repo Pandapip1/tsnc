@@ -13,13 +13,13 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 
 ## Next
 
-- Revise docs/ir.md to D47 to D71 (branch `ir-draft`); conflicts back to the user.
+- docs/ir.md: record D74 to D84; design the liveness-aware tracing collector (D76) and SMT integration (D78, D82) for user review.
+- IR code: HIR/LIR data structures, verifiers, text forms per docs/ir.md (branch `ir`).
 - tsm/tsnc: D69 (library entry, tsm test, target/<profile>, TS code to early-error table, scoped `tsm new`) and D70 (type errors as warnings, as tsc). Branch `tsm-n20`.
 - musl loader ignores symbol versions (verified: v1.2.6 / master 7813e911, ldso/dynlink.c binds the default version only): fork Pandapip1/musl, branch `symbol-versioning`, test in libc-test style (running).
 - Upstream the musl symbol-versioning patch (needs approval to send).
 - ELF symbol versioning per package version in tsnc's linking; link-time error for two versions in a static link (D68).
 - LLVM fork: CoroSplit frame maps (D29) with C-identifier section names on ELF (D62); starts after the IR revision.
-- IR code per the revised docs/ir.md; starts after the revision.
 - Prove `ptr addrspace(1)` -O2 quality and 64-bit address space on 32-bit targets (D63).
 
 - Harness: eval tests count normally, no xfail, real eval in the stand-in (D45); tsnc diagnostics decoder (D33) once tsnc's JSON format exists.
@@ -34,10 +34,10 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 1. IR data structures, verifiers and text forms per docs/ir.md.
 2. Value encoding (D30) and napi_value (D31) in the runtime core.
 3. Frontend to high-level IR, IR verifier and text form.
-4. High-level passes: type inference, speculation with stack-map deopt (D27, D28).
+4. High-level passes: type inference, speculation with cold deopt blocks into the generic twin (D75, D28), static invalidation sets (D55), SMT eval narrowing (D78, D82).
 5. Low-level IR: shapes and inline caches (D6), Perceus refcounts with borrow inference and escape analysis (D3), refcount balance checker (D2).
 6. LLVM lowering: zero-cost unwinding (D10, D38), coroutines with frame maps (D11, D29).
-7. Runtime core in TS on `tsnc:intrinsics` (D8): allocator, refcounts, ORC cycle collector (D4), exit heap census, shapes, strings with ropes (D12).
+7. Runtime core in TS on `tsnc:intrinsics` (D8): allocator, refcounts, ORC cycle collector (D4), liveness-aware tracing collector (D76, after user review), exit heap census and `liveCells()` (D84), shapes with weak inline caches (D79), strings with ropes (D12).
 8. Built-ins: ECMA-262 with Annex B, Temporal on the OS tz database (D32), Intl through system ICU via pkg-config, option on the command line and in the `tsm` field (D21).
 9. libuv event loop; Node subset: fs, path, process, timers, Buffer.
 10. Node-API host: our napi header with raw 64-bit napi_value (D31), addons always rebuilt from source to bitcode with LTO (D9).
@@ -55,3 +55,4 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 - CI for macOS arm64, Linux x86_64, Linux arm64, Windows x86_64.
 - Upstream each llvm-bindings fix (needs user approval to send).
 - Upstream the LLVM CoroSplit frame-map patch (needs user approval to send).
+- Addon bitcode analysis for native-call read sets (D80).
