@@ -12,14 +12,16 @@ D146 adds a static cell to the remembered set on the first store of a heap refer
 
 Part 1, how the barrier knows a cell is already in the set:
 - **A. Reuse the header's `buffered` bit** (3.2, bit 1): static cells are never ORC candidates, so for them the bit is free. Cost: one bit with two meanings, told apart by the `static` bit, against principle 14 (exact types, no ambiguous fields).
-- **B. A bitmap over the image's list of writable static cells,** one bit per cell, indexed by the cell's position in that list. Cost: the list must exist at run time (ST7 C) and the barrier computes the index from the cell's address within its image's static section.
+- **B1. A bitmap over the image's list of writable static cells,** with the barrier finding a cell's position by binary search over the list's sorted addresses (static cells differ in size, so the position is not arithmetic on the address). Cost: O(log n) on every store of a heap reference into a static cell; the list must exist at run time (ST7 C).
+- **B2. One bit per 8-byte word of each image's writable static section,** indexed by (address − section start) ÷ 8; the bit of a cell's first word is its membership. Cost: O(1), plus a range check to find which loaded image's section holds the address (few images); a bitmap of 1/64 of the section's size per image, which the root walk and the sweep scan for set bits, so they visit members in address order rather than the order added (docs/ir.md 24.3 changes to match). No list is needed, so ST7 A (drop the section) follows.
+- **B3. The index kept in the static cell's own 36-bit count field,** which D153 leaves unused. Cost: O(1), but a field with two meanings (a count on heap cells, an index on static cells), the same principle-14 problem as A.
 - **C. A hash set keyed by address.** Cost: a lookup on every store of a heap reference into a static cell.
 
 Part 2, whether a cell leaves the set:
 - **D. Never:** the set only grows, bounded by the number of writable static cells. Cost: every root walk and sweep scans every static cell that was ever written, including ones whose heap references are all gone.
 - **E. The sweep removes a cell** in which it finds no heap reference after clearing dead edges. Cost: bookkeeping in the sweep; a cell written again is added again.
 
-Recommendation: **B and E**. B keeps one meaning per bit (principle 14), and E keeps the walk proportional to what currently holds heap references.
+Recommendation: **B2 and E**. B2 is O(1) with one meaning per field (principle 14) and needs no list; E keeps the walk proportional to what currently holds heap references.
 
 ### ST7. D150's `tsnc_staticroots` section beside D146's remembered set
 
@@ -27,9 +29,9 @@ D150 (IG6 E) accepted a `tsnc_staticroots` section listing each image's writable
 
 - **A. Drop the section.** The remembered set alone finds every static cell with a heap reference. Cost: none in the slice; a later use (an image-wide check, a debugger) would add it back.
 - **B. Keep the section** for an image-wide check: at exit, a debug build verifies that every writable static cell holding a heap reference is in the remembered set. Cost: a section and a check whose only job is to test the barrier.
-- **C. Keep the section as ST6's index** (ST6 B, the remembered set as a bitmap over the section's list). Cost: depends on ST6 B.
+- **C. Keep the section as ST6's index** (the list ST6 B1 searches, or B3's indices refer to). Cost: a section whose only job is that index.
 
-Recommendation: **C** if ST6 is answered B, otherwise **A**.
+Recommendation: follows ST6. Under B2 (recommended there): **A**. Under B1: **C**. Under B3: **C** if the indices refer to the list, else **A**. Under ST6 A or C: **A**.
 
 ### RC1. What "handles both outcomes" requires (D143)
 
