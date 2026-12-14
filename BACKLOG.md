@@ -25,7 +25,7 @@ Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U
 - Regex early errors: the pass parses patterns with the host engine (V8 under bootstrap), so behaviour differs between bootstrap and self-host; must use tsnc's own pattern parser (CS13).
 - TS fork misparses to fix in Pandapip1/TypeScript `ours`: `let` + newline, `for (let in ...)`, top-level `await` before a template literal (13 tests); plus the 74 known rejections.
 - Questions outside codegen-plan's list: MAC1 minimum macOS version (rec. toolchain deployment target); NIX1 how the flake gets patched LLVM (A fork source, B patch file in tsnc (rec.), C plus binary cache on edamame later, D outside nix); NIX2 LLVM targets: all or tsnc's targets only (D113 adds 32-bit ARM and RISC-V later).
-- U1h `u1h-shim-link` 4671aa5: 2e4cd52: third-round fixes done (38/38, cross 4/4), in re-review. Merge waits on U1e, U1f, WIN1, WIN2. Questions coming: TGT1 (wasi, bare metal), XC1 (cross-linking), PG1 (unmapping an unmapped run).
+- U1h `u1h-shim-link` 9106aa9: review clean (fifth review's only finding fixed with the reviewer's wording; 38/38, cross 4/4 on edamame). Merge waits on U1e, U1f, WIN1, WIN2; `npm run test:apple` and Mac host tests wait on the Mac restriction lifting.
 - Replace link.ts triple parsing with LLVM's Triple once tsnc imports llvm-bindings.
 - Fix nixpkgs OpenBSD cross link (compiler_rt missing from the wrapper) in a fork, then link the OpenBSD page test.
 - Fix nixpkgs x86_64-cygwin newlib-cygwin build with gcc 16 in a fork, then cross-compile the shim for Cygwin.
