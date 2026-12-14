@@ -429,10 +429,25 @@ b2(%6: value): normal
       [],
     );
   });
-  test("L12 resume points out of order", () => {
+  test("L12 resume points out of order: reported once, at the module", () => {
     const sigs = "resumePoints [(func=fn0 resume=r1 live=[]), (func=fn0 resume=r0 live=[(v=%0 ty=value)])]";
     const text = header.replace("resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + fib + twin;
-    expectRule(verifyLirModule(parseLir(text).module, []), "L12", "resumeSigOrder");
+    const diags = verifyLirModule(parseLir(text).module, []).filter((d) => d.why === "resumeSigOrder");
+    assert.deepStrictEqual(diags, [{ rule: "L12", why: "resumeSigOrder", at: { k: "module", table: "resumePoints", index: 1 }, values: [] }]);
+    assert.deepStrictEqual(verifyLirCountedModule(parseLir(text).module, []).filter((d) => d.why === "resumeSigOrder").length, 1);
+  });
+  test("L12 resume table checked in a module with no functions", () => {
+    const sigs = "resumePoints [(func=fn0 resume=r1 live=[]), (func=fn0 resume=r0 live=[])]";
+    const m = parseLir(header.replace("resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs)).module;
+    assert.deepStrictEqual(m.funcs.length, 0);
+    assert.deepStrictEqual(verifyLirModule(m, []).map((d) => d.why), ["resumeSigOrder"]);
+    assert.deepStrictEqual(verifyLirModule(parseLir(header).module, []), []);
+  });
+  test("L12 one value given two types in the resume table: reported once, at the module", () => {
+    const sigs = "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)]), (func=fn0 resume=r1 live=[(v=%0 ty=raw)])]";
+    const text = header.replace("resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + fib + twin;
+    const diags = verifyLirModule(parseLir(text).module, []).filter((d) => d.rule === "L12");
+    assert.deepStrictEqual(diags, [{ rule: "L12", why: "resumeSigConflict", at: { k: "module", table: "resumePoints", index: 1 }, values: [0] }]);
   });
   test("L5 unboxRef with kinds that no kindTest proved", () => {
     const text = one(`b0(%0: value): normal
@@ -533,7 +548,7 @@ b2(): normal
   %4 = retain a=%2${sp}
   return v=%4`);
     const diags = counted(text);
-    assert.ok(!diags.some((d) => d.rule === "L13" && d.where.k === "inst" && d.where.index === 2));
+    assert.ok(!diags.some((d) => d.rule === "L13" && d.at.k === "func" && d.at.where.k === "inst" && d.at.where.index === 2));
     expectRule(diags, "L13", "retainInvalid");
   });
   test("L13 an intrinsic's reference result is neither owned nor borrowed", () => {

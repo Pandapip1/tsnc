@@ -52,7 +52,7 @@ export type LirWhy = {
   readonly L9: "suspendOutsideCoroutine";
   readonly L10: "ownedArgs" | "notGenericCallee" | "callerNotJsEntry";
   readonly L11: "notIntrinsicModule";
-  readonly L12: "twinCaller" | "twinParams" | "twinResume" | "twinUnusedSlot" | "resumeSigOrder";
+  readonly L12: "twinCaller" | "twinParams" | "twinResume" | "twinUnusedSlot";
   readonly L13: "consumedNotOwned" | "borrowInvalid" | "joinMismatch" | "leakAtExit" | "retainInvalid";
   readonly L14: "nanNotCanonical";
   readonly L15: "rcProducer";
@@ -60,12 +60,20 @@ export type LirWhy = {
 };
 export type LirRule = keyof LirWhy;
 
-export type LirDiagnostic = {
+export type LirFuncDiagnostic = {
   readonly [R in LirRule]: {
     readonly rule: R;
     readonly why: LirWhy[R];
-    readonly func: FuncId;
-    readonly where: Where;
+    readonly at: { readonly k: "func"; readonly func: FuncId; readonly where: Where };
     readonly values: readonly ValueId[];
   };
 }[LirRule];
+
+export type LirModuleDiagnostic = {
+  readonly rule: "L12";
+  readonly why: "resumeSigOrder" | "resumeSigConflict";
+  readonly at: { readonly k: "module"; readonly table: "resumePoints"; readonly index: number };
+  readonly values: readonly ValueId[];
+};
+
+export type LirDiagnostic = LirFuncDiagnostic | LirModuleDiagnostic;

@@ -1,4 +1,4 @@
-import type { LirDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
+import type { LirFuncDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
 import type { LFunc, LModule, LOp, LTerm, LType } from "./lir.js";
 import type { IntrinsicDef } from "./tables.js";
 import { calleeDecl, convOf, isRc, lSuccs, typeLOp } from "./lirTypes.js";
@@ -14,7 +14,7 @@ type Borrow =
 type Own = readonly ValueId[];
 type State = { readonly own: Own; readonly loads: readonly ValueId[] };
 type Edge = { readonly from: BlockId; readonly to: BlockId; readonly state: State };
-type Diag = LirDiagnostic;
+type Diag = LirFuncDiagnostic;
 
 const sorted = (xs: readonly ValueId[]): ValueId[] => [...xs].sort((a, b) => a - b);
 const remove = (own: Own, v: ValueId): Own | null => {
@@ -117,13 +117,13 @@ const borrowOfOp = (op: LOp): Borrow | null => {
   }
 };
 
-export const checkBalance = (module: LModule, func: LFunc, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] => {
+export const checkBalance = (module: LModule, func: LFunc, intrinsics: readonly IntrinsicDef[]): readonly LirFuncDiagnostic[] => {
   const blocks = func.graph.blocks;
   const n = blocks.length;
   const inRange = (b: BlockId): boolean => b >= 0 && b < n;
   const cfg = cfgOf(n, (b) => lSuccs(blocks[b]!.term).map((s) => s.to).filter(inRange));
   const diag = <R extends LirRule>(rule: R, why: LirWhy[R], where: Where, values: readonly ValueId[]): Diag =>
-    ({ rule, why, func: func.id, where, values }) as Diag;
+    ({ rule, why, at: { k: "func", func: func.id, where }, values }) as Diag;
 
   const types = new Map<ValueId, LType>(blocks.flatMap((blk) => blk.join.map((p) => [p.id, p.ty] as const)));
   for (const b of cfg.rpo)

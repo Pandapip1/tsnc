@@ -1,4 +1,4 @@
-import type { LirDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
+import type { LirDiagnostic, LirFuncDiagnostic, LirModuleDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
 import type { LBlock, LFunc, LModule, LOp, LTerm, LType, TagTest } from "./lir.js";
 import type { CellKind, IntrinsicDef } from "./tables.js";
 import { CELL_KINDS } from "./tables.js";
@@ -148,10 +148,10 @@ const twinUnion = (module: LModule, of: LFunc["id"]): readonly { readonly v: Val
   return slots.sort((a, b) => a.v - b.v);
 };
 
-export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] => {
-  const out: LirDiagnostic[] = [];
+export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly IntrinsicDef[]): readonly LirFuncDiagnostic[] => {
+  const out: LirFuncDiagnostic[] = [];
   const report = <R extends LirRule>(rule: R, why: LirWhy[R], where: Where, values: readonly ValueId[] = []): void => {
-    out.push({ rule, why, func: func.id, where, values } as LirDiagnostic);
+    out.push({ rule, why, at: { k: "func", func: func.id, where }, values } as LirFuncDiagnostic);
   };
   const blocks = func.graph.blocks;
   const n = blocks.length;
@@ -223,7 +223,8 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
     const union = twinUnion(module, of as LFunc["id"]);
     const idOp = args[0] === undefined ? undefined : defOpOf(args[0]);
     const sig = idOp?.op === "int" ? module.resumePoints.find((r) => r.func === of && BigInt(r.resume) === idOp.v) : undefined;
-    if (union === null || sig === undefined) {
+    if (union === null) return;
+    if (sig === undefined) {
       report("L12", "twinResume", where);
       return;
     }
@@ -399,19 +400,12 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
     const union = twinUnion(module, func.kind.of);
     const [first, ...rest] = func.sig.params;
     const ok =
-      union !== null &&
-      first !== undefined &&
+      union === null ||
+      (first !== undefined &&
       lEqual(first.ty, { k: "int", bits: 32 }) &&
       rest.length === union.length &&
-      rest.every((p, i) => lEqual(p.ty, union[i]!.ty) && (!isRc(p.ty) || p.conv === "owned"));
+      rest.every((p, i) => lEqual(p.ty, union[i]!.ty) && (!isRc(p.ty) || p.conv === "owned")));
     if (!ok) report("L12", "twinParams", { k: "func" });
-  }
-  {
-    const sorted = module.resumePoints.every((r, i) => {
-      const prev = module.resumePoints[i - 1];
-      return prev === undefined || prev.func < r.func || (prev.func === r.func && prev.resume < r.resume);
-    });
-    if (!sorted) report("L12", "resumeSigOrder", { k: "func" });
   }
 
   checkProvenTags(module, func, cfg, typeOf, report);
@@ -540,14 +534,33 @@ const checkStackAcrossSuspend = (func: LFunc, cfg: Cfg, typeOf: (v: ValueId) => 
   });
 };
 
-export const verifyLirModule = (module: LModule, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] =>
-  module.funcs.flatMap((f) => verifyLir(module, f, intrinsics));
+export const verifyResumeTable = (module: LModule): readonly LirModuleDiagnostic[] => {
+  const sigs = module.resumePoints;
+  const order: LirModuleDiagnostic[] = sigs.flatMap((r, i): LirModuleDiagnostic[] => {
+    const prev = sigs[i - 1];
+    const ok = prev === undefined || prev.func < r.func || (prev.func === r.func && prev.resume < r.resume);
+    return ok ? [] : [{ rule: "L12", why: "resumeSigOrder", at: { k: "module", table: "resumePoints", index: i }, values: [] }];
+  });
+  const conflicts: LirModuleDiagnostic[] = sigs.flatMap((r, i): LirModuleDiagnostic[] =>
+    r.live
+      .filter((l) => sigs.slice(0, i).some((q) => q.func === r.func && q.live.some((m) => m.v === l.v && !lEqual(m.ty, l.ty))))
+      .map((l) => ({ rule: "L12", why: "resumeSigConflict", at: { k: "module", table: "resumePoints", index: i }, values: [l.v] })),
+  );
+  return [...order, ...conflicts];
+};
 
-export const verifyLirCounted = (module: LModule, func: LFunc, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] => [
+export const verifyLirModule = (module: LModule, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] => [
+  ...verifyResumeTable(module),
+  ...module.funcs.flatMap((f) => verifyLir(module, f, intrinsics)),
+];
+
+export const verifyLirCounted = (module: LModule, func: LFunc, intrinsics: readonly IntrinsicDef[]): readonly LirFuncDiagnostic[] => [
   ...verifyLir(module, func, intrinsics),
   ...checkBalance(module, func, intrinsics),
 ];
 
-export const verifyLirCountedModule = (module: LModule, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] =>
-  module.funcs.flatMap((f) => verifyLirCounted(module, f, intrinsics));
+export const verifyLirCountedModule = (module: LModule, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] => [
+  ...verifyResumeTable(module),
+  ...module.funcs.flatMap((f) => verifyLirCounted(module, f, intrinsics)),
+];
 
