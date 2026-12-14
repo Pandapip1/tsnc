@@ -25,15 +25,18 @@ type GroupResult = {
   readonly builtins: Counts;
   readonly nodeApis: Counts;
   readonly untypedMembers: Counts;
+  readonly starts: string[];
   readonly races: RaceCounts;
 };
 
 type RaceCounts = {
   asyncFunctions: number;
   awaits: number;
-  asyncWrites: number;
-  allWrites: number;
   combinators: number;
+  writeTargets: number;
+  writeTargetsInAsync: number;
+  callSites: number;
+  implicitCallSites: number;
 };
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -47,27 +50,40 @@ const listTs = (dir: string): string[] =>
         .flatMap((name) => {
           const path = join(dir, name);
           if (statSync(path).isDirectory()) return name === "node_modules" || name === "dist" ? [] : listTs(path);
-          return /\.(c|m)?ts$/.test(name) && !name.endsWith(".d.ts") ? [path] : [];
+          return isTsSource(name) ? [path] : [];
         });
+
+const isTsSource = (path: string): boolean => /\.(c|m)?ts$/.test(path) && !path.endsWith(".d.ts");
+
+type OutputMap = { readonly outDir: string; readonly rootDir: string };
+
+const outputMaps: readonly OutputMap[] = readdirSync(join(repo, "packages"))
+  .sort()
+  .flatMap((name) => {
+    const config = join(repo, "packages", name, "tsconfig.json");
+    if (!existsSync(config)) return [];
+    const parsed = ts.getParsedCommandLineOfConfigFile(config, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} });
+    const { outDir, rootDir } = parsed?.options ?? {};
+    return outDir !== undefined && rootDir !== undefined ? [{ outDir: resolve(outDir), rootDir: resolve(rootDir) }] : [];
+  });
+
+const fromOutput = (path: string): string => {
+  const map = outputMaps.find((m) => path.startsWith(m.outDir + sep));
+  if (map === undefined) return path;
+  const source = join(map.rootDir, relative(map.outDir, path));
+  return source.replace(/\.(c|m)?js$/, (ext) => ext.replace("js", "ts"));
+};
 
 const packageEntries = (pkg: string): string[] => {
   const dir = join(repo, "packages", pkg);
   if (!existsSync(join(dir, "package.json"))) return [];
   const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { bin?: Record<string, string> };
-  const bins = Object.values(manifest.bin ?? {}).map((b) => sourceOf(join(dir, b)));
+  const bins = Object.values(manifest.bin ?? {}).map((b) => fromOutput(resolve(dir, b)));
   return bins.length > 0 ? bins : listTs(join(dir, "src"));
 };
 
-const sourceOf = (path: string): string => {
-  if (existsSync(path) && !path.includes(`${sep}dist${sep}`)) return path;
-  const mapped = path.replace(`${sep}dist${sep}`, sep).replace(/\.(c|m)?js$/, (ext) => ext.replace("js", "ts"));
-  if (existsSync(mapped)) return mapped;
-  const sameDir = path.replace(/\.(c|m)?js$/, (ext) => ext.replace("js", "ts"));
-  return existsSync(sameDir) ? sameDir : path;
-};
-
 const scriptKind = (path: string): ts.ScriptKind =>
-  /\.(c|m)?ts$/.test(path) ? ts.ScriptKind.TS : path.endsWith(".json") ? ts.ScriptKind.JSON : ts.ScriptKind.JS;
+  isTsSource(path) ? ts.ScriptKind.TS : path.endsWith(".json") ? ts.ScriptKind.JSON : ts.ScriptKind.JS;
 
 type Edge = { readonly spec: string | null; readonly kind: "import" | "require"; readonly where: string };
 
@@ -97,20 +113,35 @@ const edgesOf = (path: string): Edge[] => {
   return out;
 };
 
-const resolveEdge = (from: string, edge: Edge & { spec: string }): string | null => {
+const tsResolution: ts.CompilerOptions = {
+  module: ts.ModuleKind.NodeNext,
+  moduleResolution: ts.ModuleResolutionKind.NodeNext,
+  allowImportingTsExtensions: true,
+  resolveJsonModule: true,
+  allowJs: true,
+  noEmit: true,
+};
+
+const nodeResolve = (from: string, edge: Edge & { spec: string }): string | null => {
   try {
-    const found =
-      edge.kind === "require"
-        ? createRequire(from).resolve(edge.spec)
-        : fileURLToPath(import.meta.resolve(edge.spec, pathToFileURL(from).href));
-    return sourceOf(found);
+    return edge.kind === "require"
+      ? createRequire(from).resolve(edge.spec)
+      : fileURLToPath(import.meta.resolve(edge.spec, pathToFileURL(from).href));
   } catch {
-    if (edge.spec.startsWith(".")) {
-      const guess = sourceOf(resolve(dirname(from), edge.spec));
-      return existsSync(guess) ? guess : null;
-    }
     return null;
   }
+};
+
+const resolveEdge = (from: string, edge: Edge & { spec: string }): string | null => {
+  if (isTsSource(from)) {
+    const mode = edge.kind === "require" ? ts.ModuleKind.CommonJS : ts.ModuleKind.ESNext;
+    const found = ts.resolveModuleName(edge.spec, from, tsResolution, ts.sys, undefined, undefined, mode).resolvedModule;
+    if (found !== undefined && isTsSource(found.resolvedFileName) && found.isExternalLibraryImport !== true) return resolve(found.resolvedFileName);
+  }
+  const runtime = nodeResolve(from, edge);
+  if (runtime === null) return null;
+  const source = fromOutput(runtime);
+  return existsSync(source) ? source : null;
 };
 
 const walkGraph = (entries: readonly string[]): Graph => {
@@ -246,41 +277,74 @@ const topLevel = (node: ts.Node): boolean => {
 };
 
 
-const MUTATORS = new Set(["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "set", "add", "delete", "clear"]);
+
 const COMBINATORS = new Set(["all", "allSettled", "race", "any"]);
+const STARTERS = new Set(["Worker", "fork", "spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync"]);
 
 const enclosingFunction = (node: ts.Node): ts.Node => {
   for (let p = node.parent; p !== undefined; p = p.parent) if (functionLike(p)) return p;
   return node.getSourceFile();
 };
 
-const localBinding = (id: ts.Identifier, fn: ts.Node, checker: ts.TypeChecker): boolean => {
-  const decls = checker.getSymbolAtLocation(id)?.declarations ?? [];
-  return decls.length > 0 && decls.every((d) => d.getSourceFile() === fn.getSourceFile() && d.pos >= fn.pos && d.end <= fn.end && enclosingFunction(d) === fn && !ts.isParameter(d));
-};
-
-const unwrap = (e: ts.Expression): ts.Expression => (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) ? unwrap(e.expression) : e);
-
-const isWrite = (node: ts.Node): ts.Expression | null => {
-  if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
-    return node.left;
-  if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken))
-    return node.operand;
-  if (ts.isDeleteExpression(node)) return node.expression;
-  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && MUTATORS.has(node.expression.name.text)) return node.expression;
-  return null;
-};
-
-const sharedWrite = (target: ts.Expression, fn: ts.Node, checker: ts.TypeChecker): boolean => {
-  const t = unwrap(target);
-  return ts.isIdentifier(t) ? !localBinding(t, fn, checker) : true;
-};
-
 const insideAsync = (node: ts.Node): boolean => {
   const fn = enclosingFunction(node);
   return functionLike(fn) && hasModifier(fn, ts.SyntaxKind.AsyncKeyword);
 };
+
+const targetsIn = (target: ts.Node): number => {
+  if (ts.isParenthesizedExpression(target)) return targetsIn(target.expression);
+  if (ts.isObjectLiteralExpression(target))
+    return target.properties.reduce(
+      (n, p) =>
+        n +
+        (ts.isPropertyAssignment(p) ? targetsIn(p.initializer) : ts.isSpreadAssignment(p) ? targetsIn(p.expression) : 1),
+      0,
+    );
+  if (ts.isArrayLiteralExpression(target))
+    return target.elements.reduce((n, e) => n + (ts.isOmittedExpression(e) ? 0 : ts.isSpreadElement(e) ? targetsIn(e.expression) : targetsIn(e)), 0);
+  if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken) return targetsIn(target.left);
+  return 1;
+};
+
+const writeTargets = (node: ts.Node): number => {
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
+    return targetsIn(node.left);
+  if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken))
+    return 1;
+  if (ts.isDeleteExpression(node)) return 1;
+  if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && !ts.isVariableDeclarationList(node.initializer)) return targetsIn(node.initializer);
+  return 0;
+};
+
+const isCallSite = (node: ts.Node): boolean => ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node) || ts.isDecorator(node);
+
+const IMPLICIT_OPERATORS = new Set([
+  ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.SlashToken, ts.SyntaxKind.PercentToken,
+  ts.SyntaxKind.AsteriskAsteriskToken, ts.SyntaxKind.LessThanToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.LessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.AmpersandToken,
+  ts.SyntaxKind.BarToken, ts.SyntaxKind.CaretToken, ts.SyntaxKind.LessThanLessThanToken, ts.SyntaxKind.GreaterThanGreaterThanToken,
+  ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken, ts.SyntaxKind.InKeyword, ts.SyntaxKind.InstanceOfKeyword,
+  ts.SyntaxKind.PlusEqualsToken, ts.SyntaxKind.MinusEqualsToken, ts.SyntaxKind.AsteriskEqualsToken, ts.SyntaxKind.SlashEqualsToken,
+  ts.SyntaxKind.PercentEqualsToken, ts.SyntaxKind.AsteriskAsteriskEqualsToken, ts.SyntaxKind.AmpersandEqualsToken, ts.SyntaxKind.BarEqualsToken,
+  ts.SyntaxKind.CaretEqualsToken, ts.SyntaxKind.LessThanLessThanEqualsToken, ts.SyntaxKind.GreaterThanGreaterThanEqualsToken,
+  ts.SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
+]);
+
+const isImplicitCallSite = (node: ts.Node): boolean =>
+  ts.isPropertyAccessExpression(node) ||
+  ts.isElementAccessExpression(node) ||
+  (ts.isBinaryExpression(node) && IMPLICIT_OPERATORS.has(node.operatorToken.kind)) ||
+  ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && node.operator !== ts.SyntaxKind.ExclamationToken) ||
+  ts.isTemplateExpression(node) ||
+  ts.isSpreadElement(node) ||
+  ts.isSpreadAssignment(node) ||
+  ts.isForOfStatement(node) ||
+  ts.isForInStatement(node) ||
+  ts.isObjectBindingPattern(node) ||
+  ts.isArrayBindingPattern(node) ||
+  ts.isYieldExpression(node) ||
+  ts.isAwaitExpression(node);
 
 const builtinKey = (name: string): string =>
   name
@@ -291,6 +355,7 @@ const builtinKey = (name: string): string =>
     .replace(/^([A-Z][A-Za-z0-9]*)Constructor\b/, "$1")
     .replace(/^RegExpExecArray\b|^RegExpMatchArray\b/, "RegExp")
     .replace(/^IteratorObject\b|^ArrayIterator\b|^MapIterator\b|^SetIterator\b|^StringIterator\b/, "Iterator");
+
 
 const qualified = (checker: ts.TypeChecker, symbol: ts.Symbol): string =>
   checker.getFullyQualifiedName(symbol).replace(/^"[^"]*[\\/]node_modules[\\/]@types[\\/]node[\\/]/, '"').replace(/\.d"/, '"');
@@ -325,6 +390,7 @@ const declaredMembers = (program: ts.Program, nodeTypes: string): Map<string, Se
   return out;
 };
 
+
 const emptyResult = (name: GroupName): GroupResult => ({
   name,
   files: 0,
@@ -334,7 +400,8 @@ const emptyResult = (name: GroupName): GroupResult => ({
   builtins: new Map(),
   nodeApis: new Map(),
   untypedMembers: new Map(),
-  races: { asyncFunctions: 0, awaits: 0, asyncWrites: 0, allWrites: 0, combinators: 0 },
+  starts: [],
+  races: { asyncFunctions: 0, awaits: 0, combinators: 0, writeTargets: 0, writeTargetsInAsync: 0, callSites: 0, implicitCallSites: 0 },
 });
 
 const analyse = (files: readonly string[], names: readonly GroupName[]): { results: GroupResult[]; members: Map<string, Set<string>> } => {
@@ -359,22 +426,41 @@ const analyse = (files: readonly string[], names: readonly GroupName[]): { resul
   });
   const checker = program.getTypeChecker();
   const nodeTypes = `${sep}@types${sep}node${sep}`;
+  const inLib = (d: ts.Declaration): boolean => program.isSourceFileDefaultLibrary(d.getSourceFile());
+  const inNode = (d: ts.Declaration): boolean => resolve(d.getSourceFile().fileName).includes(nodeTypes);
   const inScope = new Set(files.map((f) => resolve(f)));
   for (const sf of program.getSourceFiles()) {
     const path = resolve(sf.fileName);
     if (!inScope.has(path)) continue;
     const r = results.get(groupOf(path))!;
     (r as { files: number }).files++;
-    const classify = (node: ts.Node): boolean => {
-      const symbol0 = checker.getSymbolAtLocation(node);
+    const record = (symbol0: ts.Symbol | undefined): boolean => {
       if (symbol0 === undefined) return false;
       const symbol = symbol0.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol0) : symbol0;
       const decls = symbol.declarations ?? [];
       if (decls.length === 0) return false;
-      const file = decls[0]!.getSourceFile();
-      if (program.isSourceFileDefaultLibrary(file)) bump(r.builtins, builtinKey(qualified(checker, symbol)));
-      else if (resolve(file.fileName).includes(nodeTypes)) bump(r.nodeApis, qualified(checker, symbol));
+      if (decls.some(inLib)) bump(r.builtins, builtinKey(qualified(checker, symbol)));
+      if (decls.some(inNode)) bump(r.nodeApis, qualified(checker, symbol));
       return true;
+    };
+    const classify = (node: ts.Node): boolean => record(checker.getSymbolAtLocation(node));
+    const isUntyped = (t: ts.Type): boolean => (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0;
+    const computed = (receiver: ts.Type, keyType: ts.Type | null): void => {
+      if (keyType !== null && (keyType.flags & ts.TypeFlags.NumberLike) !== 0) return;
+      if (isUntyped(receiver)) {
+        bump(r.untypedMembers, "[computed]");
+        return;
+      }
+      const symbol = checker.getApparentType(receiver).getSymbol();
+      const owner = symbol !== undefined && (symbol.declarations ?? []).some(inLib) ? builtinKey(symbol.name) : "Object";
+      bump(r.builtins, `${owner}[computed]`);
+    };
+    const member = (receiver: ts.Type, name: string): void => {
+      if (isUntyped(receiver)) {
+        bump(r.untypedMembers, name);
+        return;
+      }
+      record(checker.getPropertyOfType(checker.getApparentType(receiver), name));
     };
     const visit = (node: ts.Node, inType: boolean): void => {
       const typeHere = inType || isTypeContext(node);
@@ -383,19 +469,47 @@ const analyse = (files: readonly string[], names: readonly GroupName[]): { resul
         features(node, r.features);
         if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) && !ts.isDeclarationStatement(node.parent))
           classify(node);
-        if (ts.isPropertyAccessExpression(node) && !classify(node.name)) bump(r.untypedMembers, node.name.text);
-        if (ts.isElementAccessExpression(node) && ts.isStringLiteral(node.argumentExpression) && !classify(node.argumentExpression))
-          bump(r.untypedMembers, node.argumentExpression.text);
+        if (ts.isPropertyAccessExpression(node) && !classify(node.name)) member(checker.getTypeAtLocation(node.expression), node.name.text);
+        if (ts.isElementAccessExpression(node)) {
+          const key = node.argumentExpression;
+          if (ts.isStringLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key)) member(checker.getTypeAtLocation(node.expression), key.text);
+          else if (!ts.isNumericLiteral(key)) computed(checker.getTypeAtLocation(node.expression), checker.getTypeAtLocation(key));
+        }
+        if (ts.isObjectBindingPattern(node)) {
+          const source = checker.getTypeAtLocation(node);
+          node.elements.forEach((e) => {
+            const name = e.propertyName ?? (ts.isIdentifier(e.name) ? e.name : null);
+            if (e.dotDotDotToken !== undefined) computed(source, null);
+            else if (name !== null && ts.isComputedPropertyName(name)) computed(source, checker.getTypeAtLocation(name.expression));
+            else if (name !== null && (ts.isIdentifier(name) || ts.isStringLiteral(name))) member(source, name.text);
+          });
+        }
+        if (ts.isObjectLiteralExpression(node) && ts.isBinaryExpression(node.parent) && node.parent.left === node &&
+            node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+          const source = checker.getTypeAtLocation(node.parent.right);
+          node.properties.forEach((p) => {
+            if (ts.isSpreadAssignment(p)) computed(source, null);
+            else if (p.name !== undefined && ts.isComputedPropertyName(p.name)) computed(source, checker.getTypeAtLocation(p.name.expression));
+            else if (p.name !== undefined && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))) member(source, p.name.text);
+          });
+        }
         if (functionLike(node) && hasModifier(node, ts.SyntaxKind.AsyncKeyword)) r.races.asyncFunctions++;
         if (ts.isAwaitExpression(node)) r.races.awaits++;
-        const target = isWrite(node);
-        if (target !== null && sharedWrite(target, enclosingFunction(node), checker)) {
-          r.races.allWrites++;
-          if (insideAsync(node)) r.races.asyncWrites++;
-        }
+        const w = writeTargets(node);
+        r.races.writeTargets += w;
+        if (insideAsync(node)) r.races.writeTargetsInAsync += w;
+        if (isCallSite(node)) r.races.callSites++;
+        if (isImplicitCallSite(node)) r.races.implicitCallSites++;
         if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) &&
             node.expression.expression.text === "Promise" && COMBINATORS.has(node.expression.name.text))
           r.races.combinators++;
+        if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+          const callee = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
+          const symbol0 = checker.getSymbolAtLocation(callee);
+          const symbol = symbol0 !== undefined && symbol0.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol0) : symbol0;
+          if (symbol !== undefined && STARTERS.has(symbol.name) && (symbol.declarations ?? []).some(inNode))
+            r.starts.push(`${symbol.name} at ${relative(repo, path)}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}`);
+        }
       }
       ts.forEachChild(node, (child) => visit(child, typeHere));
     };
@@ -406,8 +520,8 @@ const analyse = (files: readonly string[], names: readonly GroupName[]): { resul
 
 const cell = (s: string): string => s.replace(/\|/g, "\\|");
 
-const table = (title: string, results: readonly GroupResult[], pick: (r: GroupResult) => Counts, keep: (k: string) => boolean = () => true): string[] => {
-  const keys = [...new Set(results.flatMap((r) => [...pick(r).keys()]))].filter(keep).sort();
+const table = (title: string, results: readonly GroupResult[], pick: (r: GroupResult) => Counts): string[] => {
+  const keys = [...new Set(results.flatMap((r) => [...pick(r).keys()]))].sort();
   if (keys.length === 0) return [`## ${title}`, "", "None.", ""];
   return [
     `## ${title}`,
@@ -426,31 +540,33 @@ const render = (self: readonly GroupResult[], harness: GroupResult, graph: Graph
     self.forEach((r) => pick(r).forEach((v, k) => bump(m, k, v)));
     return m;
   };
-  const typed = sum((r) => r.builtins);
   const byObject = new Map<string, { uses: number; members: Set<string> }>();
-  typed.forEach((v, k) => {
-    const [object, ...rest] = k.split(".");
-    const entry = byObject.get(object!) ?? { uses: 0, members: new Set<string>() };
+  sum((r) => r.builtins).forEach((v, k) => {
+    const dot = k.search(/[.[]/);
+    const object = dot < 0 ? k : k.slice(0, dot);
+    const rest = dot < 0 ? "" : k.slice(k[dot] === "." ? dot + 1 : dot);
+    const entry = byObject.get(object) ?? { uses: 0, members: new Set<string>() };
     entry.uses += v;
-    if (rest.length > 0) entry.members.add(rest.join("."));
-    byObject.set(object!, entry);
+    if (rest !== "") entry.members.add(rest);
+    byObject.set(object, entry);
   });
   const objects = [...byObject.entries()].sort((a, b) => b[1].uses - a[1].uses || (a[0] < b[0] ? -1 : 1));
   const untyped = sum((r) => r.untypedMembers);
   const possible = [...untyped.entries()]
-    .filter(([k]) => members.has(k))
+    .filter(([k]) => k === "[computed]" || members.has(k))
     .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-    .map(([k, v]) => `| ${cell(k)} | ${v} | ${cell([...members.get(k)!].sort().join(", "))} |`);
+    .map(([k, v]) => `| ${cell(k)} | ${v} | ${k === "[computed]" ? "any member of any built-in or Node API" : cell([...members.get(k)!].sort().join(", "))} |`);
   const coroutines = ["generator function", "async function", "async generator function", "yield", "await", "for await"].filter((f) =>
     self.some((r) => (r.features.get(f) ?? 0) > 0),
   );
   const list = (xs: readonly string[]): string[] => (xs.length === 0 ? ["None."] : xs.map((x) => `- ${cell(x)}`));
+  const total = (r: GroupResult): number => r.races.writeTargets + r.races.callSites + r.races.implicitCallSites;
   return [
     "# Language census",
     "",
-    "Generated by `npm run census` (`node --stack-size=30000 --experimental-import-meta-resolve tools/lang-census/census.ts`). `npm run census:check` regenerates it and fails if this file differs. Do not edit by hand.",
+    "Generated by `npm run census`. `npm run census:check` regenerates it and fails if this file differs. Both need the workspace built first (`npm run build`), because workspace packages resolve through their `dist` exports. Do not edit by hand.",
     "",
-    "What tsnc's self-host set uses (D115). The set is every file reached from the real entry points (the `bin` of packages/tsnc and packages/tsm, and every source file of packages/intrinsics and packages/runtime when they exist) by following static `import`/`export`, `require(\"...\")` and `import(\"...\")` with Node's own resolution. Counts are occurrences; packages that ship both CommonJS and ESM copies count only the copy that resolution reaches.",
+    "What tsnc's self-host set uses (D115). The set is every file reached from the real entry points (the `bin` of packages/tsnc and packages/tsm, and every source file of packages/intrinsics and packages/runtime when they exist) by following static `import`/`export`, `require(\"...\")` and `import(\"...\")`: TypeScript sources are resolved with TypeScript's own resolver, everything else with Node's, and a resolved file inside a workspace package's `outDir` maps to its `rootDir` source as that package's tsconfig declares. A specifier that does not resolve is listed, never guessed. Counts are occurrences.",
     "",
     "| group | files |",
     "| --- | ---: |",
@@ -468,27 +584,32 @@ const render = (self: readonly GroupResult[], harness: GroupResult, graph: Graph
     "",
     ...list(graph.addons),
     "",
-    "Dynamic `require`/`import` with a computed specifier (the graph cannot follow them):",
+    "Dynamic `require`/`import` with a computed specifier. The graph cannot follow them; each may load any module:",
     "",
     ...list(graph.dynamicSites),
     "",
-    "Specifiers that did not resolve (optional dependencies inside `try`, platform-only modules):",
+    "Specifiers that did not resolve:",
     "",
     ...list(graph.unresolved),
     "",
+    "Calls that start code from a path (`new Worker`, `child_process.fork`, `spawn`, `exec`, `execFile` and their sync forms). The census does not follow them; each may run any file, so each is an unknown part of the self-host set:",
+    "",
+    ...list(self.flatMap((r) => r.starts).sort()),
+    "",
     `Harness graph (not in the self-host set): ${harnessGraph.files.length} files, ${harnessGraph.dynamicSites.length} dynamic sites, ${harnessGraph.unresolved.length} unresolved.`,
     "",
-    "## Writes that concurrent activities could race on (D133)",
+    "## Write sites that concurrent activities could race on (D133)",
     "",
-    "`all writes` is an upper bound: every assignment, increment, `delete` and mutating call (`push`, `set`, ...) whose target is not a local binding of its own function, in every function and at top level, since any function may run as a callback, a promise reaction or a timer. Property and element writes always count, whatever object they reach. `writes in async functions` is the part of that bound that sits directly inside an async function; it is not a bound on anything.",
+    "An upper bound on the places that can write shared state, without points-to: every syntactic write target (each target of a destructuring assignment separately, `for-in`/`for-of` targets that are not declarations, increments, `delete`), every call site (`call`, `new`, tagged template, decorator; a call may write anything it can reach, which covers `Object.assign`, `defineProperty`, `Reflect.set`, `Date` setters, `RegExp.exec` updating `lastIndex`, `EventEmitter.on`, `push.apply` and every other built-in), and every site that may run code implicitly (property and element reads, which may run getters or Proxy traps; operators that may call `valueOf` or `toString`; template literals, spread, destructuring, `for-of`, `for-in`, `yield`, `await`). Local bindings are included, so this over-counts. `write targets in async functions` is the part of the first column directly inside an async function body; it is not a bound on anything.",
     "",
-    "| group | async functions | awaits | Promise combinators | writes in async functions | all writes |",
-    "| --- | ---: | ---: | ---: | ---: | ---: |",
-    ...all.map((r) => `| ${r.name} | ${r.races.asyncFunctions} | ${r.races.awaits} | ${r.races.combinators} | ${r.races.asyncWrites} | ${r.races.allWrites} |`),
+    "| group | async functions | awaits | Promise combinators | write targets | write targets in async functions | call sites | implicit-call sites | upper bound |",
+    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ...all.map((r) =>
+      `| ${r.name} | ${r.races.asyncFunctions} | ${r.races.awaits} | ${r.races.combinators} | ${r.races.writeTargets} | ${r.races.writeTargetsInAsync} | ${r.races.callSites} | ${r.races.implicitCallSites} | ${total(r)} |`),
     "",
     "## Built-ins by object (self-host set)",
     "",
-    "Uses resolved by the type checker, grouped by object; this is U12's list.",
+    "This is U12's list. Uses resolved by the type checker, grouped by object, with every declaration of a symbol considered. Rows without members are global functions and values used directly (`parseInt`, `Boolean`). A member `[computed]` means a computed key on a value of that type: any member of that object may be reached.",
     "",
     "| object | uses | members |",
     "| --- | ---: | --- |",
@@ -496,7 +617,7 @@ const render = (self: readonly GroupResult[], harness: GroupResult, graph: Graph
     "",
     "## Possible built-ins on untyped receivers (self-host set)",
     "",
-    "Members read on values the checker cannot type (`any` in JavaScript files) whose name is a member of some ECMAScript built-in or Node API. This over-reports: each row lists every built-in that has a member of that name, and all of them count as possibly used.",
+    "Members read on values the checker cannot type (`any` in JavaScript files), including destructuring from them, whose name is a member of some ECMAScript built-in or Node API. Each row counts every built-in that has a member of that name as possibly used. `[computed]` counts computed keys on untyped values, each of which may reach any member of anything.",
     "",
     "| member | uses | built-ins with this member |",
     "| --- | ---: | --- |",
@@ -510,14 +631,26 @@ const render = (self: readonly GroupResult[], harness: GroupResult, graph: Graph
   ].join("\n");
 };
 
+const mergeInto = (acc: GroupResult, r: GroupResult): GroupResult => {
+  const merge = (a: Counts, b: Counts): void => b.forEach((v, k) => bump(a, k, v));
+  merge(acc.syntax, r.syntax);
+  merge(acc.erased, r.erased);
+  merge(acc.features, r.features);
+  merge(acc.builtins, r.builtins);
+  merge(acc.nodeApis, r.nodeApis);
+  merge(acc.untypedMembers, r.untypedMembers);
+  acc.starts.push(...r.starts);
+  (acc as { files: number }).files += r.files;
+  (Object.keys(acc.races) as (keyof RaceCounts)[]).forEach((k) => {
+    acc.races[k] += r.races[k];
+  });
+  return acc;
+};
+
 const main = (): void => {
   const selfEntries = [...packageEntries("tsnc"), ...packageEntries("tsm"), ...packageEntries("intrinsics"), ...packageEntries("runtime")];
   const graph = walkGraph(selfEntries);
-  const harnessEntries = readdirSync(join(repo, "harness"))
-    .filter((n) => n.endsWith(".ts"))
-    .sort()
-    .map((n) => join(repo, "harness", n))
-    .concat(listTs(join(repo, "harness")).filter((p) => !p.includes(`${sep}suite${sep}`) && !p.includes(`${sep}seed${sep}`)));
+  const harnessEntries = listTs(join(repo, "harness")).filter((p) => !p.includes(`${sep}suite${sep}`) && !p.includes(`${sep}seed${sep}`));
   const harnessGraph = walkGraph(harnessEntries);
   const selfNames: GroupName[] = ["compiler", "intrinsics", "runtime", "tsm", "typescript", "npm dependencies"];
   const { results, members } = analyse(graph.files, selfNames);
@@ -534,23 +667,6 @@ const main = (): void => {
   }
   writeFileSync(censusPath, text);
   process.stdout.write(`wrote ${relative(repo, censusPath)}\n`);
-};
-
-const mergeInto = (acc: GroupResult, r: GroupResult): GroupResult => {
-  const merge = (a: Counts, b: Counts): void => b.forEach((v, k) => bump(a, k, v));
-  merge(acc.syntax, r.syntax);
-  merge(acc.erased, r.erased);
-  merge(acc.features, r.features);
-  merge(acc.builtins, r.builtins);
-  merge(acc.nodeApis, r.nodeApis);
-  merge(acc.untypedMembers, r.untypedMembers);
-  (acc as { files: number }).files += r.files;
-  acc.races.asyncFunctions += r.races.asyncFunctions;
-  acc.races.awaits += r.races.awaits;
-  acc.races.asyncWrites += r.races.asyncWrites;
-  acc.races.allWrites += r.races.allWrites;
-  acc.races.combinators += r.races.combinators;
-  return acc;
 };
 
 main();
