@@ -155,7 +155,7 @@ Two versions of one package must coexist in one process, so the version must be 
 
 - **A. Package as an outer namespace, version as an inner one:** `pkg::v1_2_3::module::fn` mangled as nested names (`_ZN3pkg6v1_2_37module2fnE...`). Readable in demanglers. Cost: npm names contain `@`, `/`, `.` and `-`, so they need an escape scheme inside identifiers (for example `_` followed by hex); exact version strings with prerelease and build tags get long.
 - **B. Package plus a semver-compatibility bucket:** `v1` for `1.x.y`, `v0_3` for `0.3.x` (cargo's rule). Symbols stay stable across compatible updates, so a shared library can be swapped for a compatible version. Cost: two copies in the same bucket cannot coexist, so tsm must unify them (as cargo does).
-- **C. Package plus a short hash of the exact resolved version and integrity** (rustc's crate disambiguator). Always unique. Cost: symbols are not readable and change with every release; C headers must use these names or aliases.
+- **C. Package plus a short hash of the exact resolved version and integrity** (rustc's crate disambiguator). Always unique. Cost: symbols are not readable and change with every release; C++ headers must use these names or aliases.
 - **D. Module path inside the package:** file path segments as further nested namespaces (all options), escaped as in A.
 
 Recommendation: **B** with A's escape scheme and D for module paths: readable, matches cargo, and swappable shared libraries within a compatible range.
