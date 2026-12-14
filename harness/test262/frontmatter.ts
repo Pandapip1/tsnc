@@ -89,7 +89,6 @@ export type ModesResult =
 
 export const modesOf = (flags: ReadonlySet<Flag>): ModesResult => {
   const chosen = (['onlyStrict', 'noStrict', 'module', 'raw'] as const).filter((flag) => flags.has(flag));
-  if (chosen.length === 2 && flags.has('module') && flags.has('raw')) return { tag: 'ok', modes: ['module'] };
   if (chosen.length > 1) return { tag: 'invalid', message: `conflicting flags ${chosen.join(', ')}` };
   const [only] = chosen;
   if (only === undefined) return { tag: 'ok', modes: ['sloppy', 'strict'] };

@@ -1,3 +1,3 @@
 [submodule "harness/test262/suite"]
 	path = harness/test262/suite
-	url = https://github.com/tc39/test262
+	url = https://github.com/Pandapip1/test262
