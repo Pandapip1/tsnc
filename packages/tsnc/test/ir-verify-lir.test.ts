@@ -641,4 +641,16 @@ b3(): normal
     expectRule(verifyLirModule(m, [def({ k: "ref", kinds: ["box"] })]), "L4", "rcResult");
     assert.ok(!verifyLirModule(m, [def({ k: "machine", m: "i64" })]).some((d) => d.why === "rcResult"));
   });
+  test("L11 a conv to or from raw is raw arithmetic, allowed only in intrinsic-using modules (D162)", () => {
+    const toRaw = one(`b0(%0: value): normal\n  %1 = int bits=64 v=16${sp}\n  %2 = conv o=bitcast a=%1 to=raw${sp}\n  %3 = retain a=%0${sp}\n  return v=%3`);
+    const fromRaw = one(`b0(%0: value): normal\n  %1 = loadShape a=%0${sp}\n  %2 = conv o=bitcast a=%1 to=int(bits=64)${sp}\n  %3 = retain a=%0${sp}\n  return v=%3`);
+    const intToInt = one(`b0(%0: value): normal\n  %1 = int bits=32 v=16${sp}\n  %2 = conv o=zext a=%1 to=int(bits=64)${sp}\n  %3 = retain a=%0${sp}\n  return v=%3`);
+    expectRule(pre(toRaw), "L11", "notIntrinsicModule");
+    expectRule(pre(fromRaw), "L11", "notIntrinsicModule");
+    assert.deepStrictEqual(pre(intToInt), []);
+    const intrinsicModule = (text: string) =>
+      verifyLirModule(parseLir(lir(text).replace("importsIntrinsics=false", "importsIntrinsics=true")).module, []);
+    assert.deepStrictEqual(intrinsicModule(toRaw), []);
+    assert.deepStrictEqual(intrinsicModule(fromRaw), []);
+  });
 });
