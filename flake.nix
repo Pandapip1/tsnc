@@ -13,7 +13,6 @@
           packages = [
             pkgs.nodejs_latest
             pkgs.libuv
-            pkgs.git
           ];
         };
       });
