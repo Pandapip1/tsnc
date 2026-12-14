@@ -156,3 +156,13 @@ Recommendation: none yet; this is a direct consequence of D36 and you asked to s
 - **Early errors from the TS checker in test262 negative tests** (for example duplicate `let`): which TS diagnostic codes map to which JS early-error type. Recommendation: one table keyed by TS code, grown as test262 shows the need.
 - **tsnc version in new projects:** a `file:` path to this repo for now; a caret range once tsnc is published. Recommendation: that.
 - **`tsm new @scope/name`:** currently rejected, which rejects a valid npm name. Options: directory `name` with the full name in package.json; directory `scope/name`; or `--name` separate from the directory. Recommendation: directory `name`.
+
+### N21. Do TypeScript type errors stop compilation?
+
+Types are hints and a program never behaves differently from JS because of its types (decision "Types"), yet the tsnc driver currently treats checker errors as fatal.
+
+- **A. Checker errors are warnings; only syntax errors and JS early errors (the N20 table) are fatal.** Matches JS semantics and tsc's default (`noEmitOnError` is off: tsc still emits JS with type errors).
+- **B. Checker errors are fatal, like a strict build.** Cost: valid JS that TS rejects cannot be compiled, against full JS semantics.
+- **C. A by default, B through a profile setting.**
+
+Recommendation: **A**; C only if you want strict builds, and then as a profile setting (D34), not a separate mode.
