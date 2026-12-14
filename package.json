@@ -4,7 +4,8 @@
   "type": "module",
   "workspaces": [
     "packages/tsm",
-    "packages/tsnc"
+    "packages/tsnc",
+    "harness"
   ],
   "scripts": {
     "build": "tsc -b",

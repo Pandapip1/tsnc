@@ -2,6 +2,7 @@
   "files": [],
   "references": [
     { "path": "packages/tsnc" },
-    { "path": "packages/tsm" }
+    { "path": "packages/tsm" },
+    { "path": "harness" }
   ]
 }

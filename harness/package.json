@@ -1,0 +1,13 @@
+{
+  "name": "tsnc-harness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Correctness harnesses for tsnc: test262, differential testing against Node, fixed-point check",
+  "scripts": {
+    "self-check": "node self-check.ts"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
+  }
+}
