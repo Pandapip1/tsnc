@@ -12,6 +12,11 @@ End to end: TS source -> HIR -> LIR -> LLVM IR -> object -> linked executable th
 2. test262 and the Node test suite through the harness, pass rates tracked in STATUS.md.
 3. Widen coverage.
 
+Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U1a to U8; docs/questions-pending.md CS1 to CS12, IG1 to IG5, EE1), waiting on the user.
+
+- D110: specify the combined colour state of cycle collection during a full trace in docs/ir.md (every combination of the two scopes' states). Not needed by the slice (trace runs to completion there) but needed before the incremental tracer (D90).
+- LLVM frame-map finish (clang-format, suites, signed commit, `coro-frame-maps-main`, `ours`): the agent id given for it had no LLVM context; needs its real owner.
+
 ## Running
 
 - Workspace layout (D14), fork of TypeScript 6.0.3 (D1), tsm skeleton: package.json and package-lock v3 types, `tsm new`, `build`/`run`/`test` arguments (D15). Branch `workspace`.

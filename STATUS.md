@@ -14,8 +14,7 @@ Not running yet: no compiled output.
 
 ## Waiting on the user
 
-- Codegen slice shape questions (coming).
-- IR doc gaps (5) and the early-error diagnostic-overlap question (coming).
+- 18 questions on branch `codegen-plan` docs/questions-pending.md: codegen slice CS1 to CS12, IR doc gaps IG1 to IG5, early-error overlap EE1.
 
 ## Landed on main (all reviewed)
 
@@ -28,7 +27,7 @@ Not running yet: no compiled output.
 ## Running
 
 - IR code (branch `ir`): rebase onto main, apply sections 21 to 23, review, merge.
-- LLVM fork coroutine frame maps (D29, D62) on edamame: clang-format, full suites, signed commit, `coro-frame-maps-main`, `ours`.
+- LLVM fork coroutine frame maps (D29, D62): not running; the resumed agent id had no LLVM context. Needs its owner.
 - Early-error pass (D100, branch `early-errors`): restoring Node, then continuing.
 - llvm-bindings fork: tests per branch and the Linux proof; experimental Node-API build per D108.
 - tsm-n20 (D69, D70): waits on the llvm-bindings `Triple` wrapper.
