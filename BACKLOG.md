@@ -65,3 +65,4 @@ New work goes here the moment it appears. D-numbers are decisions and N-numbers 
 - Upstream each llvm-bindings fix (needs user approval to send).
 - Upstream the LLVM CoroSplit frame-map patch (needs user approval to send).
 - Addon bitcode analysis for native-call read sets (D80).
+- Done: GNU ld default-version fix, Pandapip1/binutils-gdb `fix-default-version-ref` 1ead46a58f2, `ours` 0693b5bafd9; `make check-ld` 12 to 11 failures, only the new vers33c test changed. Upstream the ld fix (sourceware bugzilla report plus patch; needs approval to send).

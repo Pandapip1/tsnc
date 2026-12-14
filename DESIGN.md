@@ -185,48 +185,39 @@ These answer docs/ir.md section 16 (Q1 to Q21) and N19 to N21. They are requirem
 
 - **N27 settled by the user's rules (2026-12-14).** Every AI-written commit carries `Assisted-by:` (or `Generated-by:` for wholly generated content), upstream-ready branches included; never `Co-authored-by`.
 
+## Decisions on docs/ir.md sections 21 and 22, N22 to N26 and the binding (user, 2026-12-14)
+
+- **D85 (IR Q1).** One generic twin per function, switching on a resume id.
+- **D86 (IR Q2).** Speculation inside generator and async bodies; the resume entry takes over the generator object and frees the old frame.
+- **D87 (IR Q3).** Static caller summaries per collection site find the frames below a collection point.
+- **D88 (IR Q4).** A 24-bit allocation-site id packed into the refcount word, leaving a 36-bit count.
+- **D89 (IR Q5).** One collection algorithm at two scopes: cycle collection and full trace.
+- **D90 (IR Q6).** Incremental collection with a store barrier, not stop-the-world.
+- **D91 (IR Q7).** BDDs for the liveness tables.
+- **D92 (IR Q8).** Two test intrinsics: `liveCells()` and `liveCellsAfterCollection()`.
+- **D93 (IR Q9).** String and regex theories are added to LLVM's SMT interface in our LLVM fork and exposed through the bindings.
+- **D94 (IR Q10).** Solver budget = a constant times the query size.
+- **D95 (IR Q11).** Solver results cached in memory and on disk in `target/<profile>/`, keyed by query hash, z3 version and budget.
+- **D96 (IR Q12).** No z3 in libtsm; evals nested in eval'd code count as unbounded.
+- **D97 (IR Q13).** Proper tail calls use LLVM `tailcc` now. If a target cannot do it, that comes back to the user as a question; no fallback.
+- **D98 (IR Q14).** The intrinsics table's source is a typed TypeScript module in `packages/intrinsics`.
+- **D99 (IR section 21).** All 13 proposed additions accepted as written, with the tail-call rule changed to match D97.
+- **D100 (N22).** tsnc has its own early-error pass written against the spec; the TS-code table keeps only unambiguous codes.
+- **D101 (N23).** "All packages are libraries. Any defined executables are built as executables." Each package builds as a library (shared by default, D22) and its defined executables (`bin`) build as executables. There is no library-kind setting.
+- **D102 (N24).** `tsm test` takes `--release` and `--profile`, dev by default.
+- **D103 (N25).** The musl fork keeps "symbol not found" in the main patch and adds the load-time verneed check as a second, follow-up commit.
+- **D104 (N26).** COFF frame-map section `.crfmap`; the suspend-id bundle stays optional (`UINT32_MAX` means none); interior pointers are forbidden in tracked address spaces, checked by the LIR verifier; addresses zero-extended to 64 bits on 32-bit targets, writable ELF section, no-dead-strip Mach-O section; one frame-map section per function, with `SHF_LINK_ORDER` on ELF.
+- **D105 (binding).** llvm-bindings `dispose` uses Node-API pure finalizers.
+- **D106 (binding).** LLVM fatal errors: the binding checks LLVM's documented preconditions before each call that can hit one and throws a JS error instead; real internal failures still abort, with the message printed.
+
 ## Open questions for the user
 
-### N22. TS codes that cover both JS early errors and legal JS (D69)
+### N28. How is a static library requested? (D22, D101)
 
-TS1117 (duplicate object-literal properties: only a duplicate `__proto__` is a JS early error) and TS2300 (duplicate identifiers: an early error only for some declaration kinds) cannot be mapped by a table keyed only by TS code.
+D22 says shared libraries are the default and static is on request; D101 removes the library-kind setting.
 
-- **A. Key the table by TS code plus a syntactic context check** (for example "the property name is `__proto__`, not computed, not shorthand").
-- **B. tsnc runs its own early-error pass over the AST** for these cases, independent of TS's checker codes.
-- **C. Leave them as warnings** (programs JS rejects would compile).
+- **A. A tsnc flag only** (`--crate-type=staticlib`, rustc-style); tsm builds static when the consumer asks (for example a static link of the final executable pulls static builds of its dependencies).
+- **B. Static only as part of a fully static executable link,** chosen by the executable's profile.
+- **C. No static libraries from tsm at all;** tsnc still supports `--crate-type=staticlib` directly.
 
-Recommendation: **B** for the cases TS codes can't express, so the early-error rules live in one place written against the spec; the code table stays for the unambiguous codes.
-
-### N23. Shared or static library: profile setting or package setting (D22, D69)
-
-tsnc currently picks static per profile (`library: "static"`) or with `--static`. Cargo puts the library kind in `[lib] crate-type`, per package.
-
-- **A. A `tsm.lib` field per package** (`{ "kind": "shared" | "static" }`), like cargo's `[lib]`.
-- **B. Per profile** (current).
-- **C. Both, package default overridable per profile.**
-
-Recommendation: **A**.
-
-### N24. Should `tsm test` accept `--release` and `--profile`?
-
-D69 says tests build in the dev profile. `cargo test --release` exists. Recommendation: yes, dev by default.
-
-### N25. musl: a required symbol version that no loaded library defines (D68)
-
-Our musl fork (Pandapip1/musl `ours`, 85c1e34) now binds imports by version. When a required version is defined nowhere, it fails as "symbol not found"; glibc fails at load time with "version `V' not found".
-
-- **A. Keep "symbol not found"** (minimal, easiest to upstream).
-- **B. Check each library's verneed at load time** for clearer errors; more code.
-
-Recommendation: **A**, offering B upstream if asked.
-
-### N26. Coroutine frame maps: COFF section name, suspend ids, spec details (D29, D62)
-
-The LLVM fork patch (Pandapip1/llvm-project `coro-frame-maps` 6ac8392, written but not yet built) raises:
-
-- **COFF name:** link.exe truncates PE section names to 8 characters, so `.llvm_coroframemaps` loses its name in a linked image. **A.** keep it; **B.** an 8-character name such as `.crfmap`; **C.** grouped `.crfmap$a`/`$z` sections. Recommendation: **B**.
-- **Suspend ids:** suspends without the `coro-suspend-id` bundle get id `UINT32_MAX` (so -1 is reserved). **A.** keep the bundle optional; **B.** require it on every suspend of a coroutine marked `coro-frame-map`. Recommendation: **A**.
-- **Spec details chosen in the patch:** addresses zero-extended to 64 bits on 32-bit targets; the ELF section is writable so PIE needs no text relocations; the Mach-O section is no-dead-strip. Accept, or change.
-- **Interior pointers** in tracked address spaces are recorded as plain slots. **A.** forbid interior pointers in tracked address spaces (the IR never creates them across suspends); **B.** record a base plus offset. Recommendation: **A**, checked by the LIR verifier.
-- **`--gc-sections`:** one frame-map section per object keeps every resume function alive. **A.** accept; **B.** one section per function with `SHF_LINK_ORDER` (ELF) so unused maps are dropped. Recommendation: **B**.
-
+Recommendation: **B**, so "on request" means "the executable asks to be linked statically", with no per-package setting.
