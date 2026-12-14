@@ -18,6 +18,8 @@ Not running yet: no compiled output.
 
 ## Landed on main (all reviewed)
 
+- IR code: HIR/LIR data structures, verifiers, text forms, isEmpty (D158); H18/H19 tracked gap (D137). Merge 88a8c58.
+
 - Codegen slice plan (docs/codegen-slice.md, U1 to U18 ending in self-hosting), lang-census with census:check in `npm test`, docs/ir.md section 24 (static realm, D120), pre-commit hook (opt-in).
 
 - Docs: DESIGN.md D1 to D133; docs/ir.md (sections 1 to 23); docs/diagnostics.md.
@@ -29,7 +31,6 @@ Not running yet: no compiled output.
 
 ## Running
 
-- IR code (branch `ir` e557427): review PASS; merge waits on user questions IG10 and MERGE1.
 - Early-error pass (D100, branch `early-errors`): restoring Node, then continuing.
 - llvm-bindings fork `ours` c29bf17 (D108 experimental build): every branch green alone, Linux x86_64 proof 24/24 (llvm-proof f218289); macOS proof 21/24 (MAC1 question); dispose-loop growth traced to node-addon-api, fix in a fork running.
 - tsm-n20 (D69, D70): waits on the llvm-bindings `Triple` wrapper.
