@@ -116,9 +116,11 @@ These answer N1 to N18 (git history has the options). They are requirements.
 ## Decision on eval (user, 2026-12-14)
 
 - **D45. eval and `new Function` are implemented.** libtsm always carries the tsnc compiler and LLVM, and JIT-compiles eval'd code through LLVM ORC. Every program can eval; there is no option to turn it off. test262 eval tests count normally: no xfail, no uncatchable error. This supersedes "eval need not be implemented", the eval clause of D16, and D40 (N14).
-  - For the IR review (docs/ir.md), not decided yet: direct eval can see the caller's local variables, so functions that contain direct eval (detectable statically) need their variables in a real environment object; the LLVM stack maps chosen for deopt (D27) already recover locals and may help here.
   - Size and startup cost of carrying the compiler and LLVM in libtsm: to be measured and written here once there is something to measure.
   - Consequences: the llvm-bindings fork needs ORC JIT (it has none today); the runtime needs the frontend (TypeScript 6.0.3 parser) compiled into libtsm; `$262.evalScript` uses the same path.
+
+- **D46. Direct eval reaches locals through contracts.** At every potential direct-eval call site, the compiler generates a contract listing which locals are available at that point. The JIT compiles the eval'd code against that contract. The locals in a contract must be reachable and writable by the eval'd code, which constrains what the optimiser may do with them at those sites.
+  - For the IR review (docs/ir.md), not decided yet: how a contract is represented; where each local lives (slot, register recovered via stack map, or environment object); how writes flow back.
 
 ## Package-name mangling with other loaders and with static linking (D36)
 
