@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { earlyErrors, type Negative } from "./negative-codes.js";
+import { negativeCodes, type Negative } from "./negative-codes.js";
 import type { DiagnosticPhase, EarlyDiagnostic, FrontendDiagnostic, PhasedDiagnostic } from "./frontend.js";
 
 export type { Negative };
@@ -143,7 +143,7 @@ const isInDynamicImport = (file: ts.SourceFile, position: number): boolean => {
 
 const negativeOf = (phase: DiagnosticPhase, diagnostic: ts.Diagnostic): Negative | null => {
   if (phase === "syntactic") return { phase: "parse", type: "SyntaxError" };
-  const negative = earlyErrors.get(diagnostic.code) ?? null;
+  const negative = negativeCodes.get(diagnostic.code) ?? null;
   const dynamic =
     negative?.phase === "resolution" &&
     diagnostic.file !== undefined &&
@@ -170,7 +170,9 @@ const levelFor = (
 export const renderHuman = (diagnostic: Omit<Diagnostic, "rendered">): string => {
   const header = `${diagnostic.level}${diagnostic.code === null ? "" : `[${diagnostic.code.code}]`}: ${diagnostic.message}`;
   const primary = diagnostic.spans.find((span) => span.is_primary);
-  const notes = diagnostic.children.map((child) => `  = ${child.level}: ${child.message}`);
+  const notes = diagnostic.children.map(
+    (child) => `  = ${child.level}${child.code === null ? "" : `[${child.code.code}]`}: ${child.message}`,
+  );
   if (primary === undefined) return [header, ...notes].join("\n") + "\n";
   const lineNumber = String(primary.line_start);
   const gutter = " ".repeat(lineNumber.length);
@@ -246,23 +248,30 @@ export const summaryDiagnostic = (errors: number, warnings: number): Diagnostic 
   return warnings > 0 ? plain("warning", `${plural(warnings, "warning")} emitted`) : null;
 };
 
-export const fromEarlyError = ({ file, error }: EarlyDiagnostic): Diagnostic => {
+export const fromEarlyError = ({ file, error, typescript }: EarlyDiagnostic): Diagnostic => {
+  const clauseNote: Child = {
+    message: `ECMA-262 ${error.clause.title}: https://tc39.es/ecma262/#${error.clause.id}`,
+    code: null,
+    level: "note",
+    spans: [],
+    children: [],
+    rendered: null,
+  };
+  const typescriptNotes: readonly Child[] = typescript.map((diagnostic) => ({
+    message: messageParts(diagnostic.messageText).head,
+    code: codeOf(diagnostic),
+    level: "note",
+    spans: spansOf(diagnostic.file, diagnostic.start, diagnostic.length, false),
+    children: [],
+    rendered: null,
+  }));
   const partial = {
     $message_type: "diagnostic",
     message: error.message,
     code: null,
     level: "error",
     spans: [spanOf(file, error.start, error.end - error.start, true)],
-    children: [
-      {
-        message: `ECMA-262 ${error.clause.title}: https://tc39.es/ecma262/#${error.clause.id}`,
-        code: null,
-        level: "note",
-        spans: [],
-        children: [],
-        rendered: null,
-      },
-    ],
+    children: [clauseNote, ...typescriptNotes],
     negative: { phase: "parse", type: "SyntaxError" },
   } as const;
   return { ...partial, rendered: renderHuman(partial) };

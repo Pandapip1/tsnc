@@ -30,6 +30,7 @@ export type Context = {
   readonly breakable: boolean;
   readonly continuable: boolean;
   readonly privateNames: ReadonlySet<string>;
+  readonly enclosing: Clause;
 };
 
 export const clause = (id: string, title: string): Clause => ({ id, title });

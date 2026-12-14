@@ -318,7 +318,7 @@ const deleteErrors = (node: ts.DeleteExpression, ctx: Context): readonly EarlyEr
 
 const superErrors = (node: ts.Node, ctx: Context): readonly EarlyError[] => {
   const parent = node.parent;
-  const owner = ctx.goal === "module" ? modules : scripts;
+  const owner = ctx.enclosing;
   if (ts.isCallExpression(parent) && parent.expression === node) {
     return ctx.superCall ? [] : [error(owner, ctx.file, parent, "'super()' is only allowed in the constructor of a derived class")];
   }
@@ -335,7 +335,7 @@ const superErrors = (node: ts.Node, ctx: Context): readonly EarlyError[] => {
 const metaPropertyErrors = (node: ts.MetaProperty, ctx: Context): readonly EarlyError[] => {
   if (node.keywordToken === ts.SyntaxKind.NewKeyword) {
     if (node.name.text !== "target") return [error(metaProperties, ctx.file, node, `'new.${node.name.text}' is not a meta property`)];
-    return ctx.newTarget ? [] : [error(ctx.goal === "module" ? modules : scripts, ctx.file, node, "'new.target' is only allowed in functions")];
+    return ctx.newTarget ? [] : [error(ctx.enclosing, ctx.file, node, "'new.target' is only allowed in functions")];
   }
   if (node.name.text !== "meta") return [error(metaProperties, ctx.file, node, `'import.${node.name.text}' is not a meta property`)];
   return ctx.goal === "module" ? [] : [error(leftHandSide, ctx.file, node, "'import.meta' is only allowed in module code")];

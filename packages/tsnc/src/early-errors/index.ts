@@ -5,7 +5,13 @@ import { checkLexical } from "./lexical.js";
 import { checkSourceFile, placementErrors } from "./modules.js";
 import { bodyContainsUseStrict, containsUseStrict, declaredPrivateNames, isAsync, isStatic, isTypeScriptOnly, jsParameters } from "./semantics.js";
 import { checkStatement, isLoopLabel } from "./statements.js";
-import type { Context, EarlyError, Goal } from "./types.js";
+import { clause, type Context, type EarlyError, type Goal } from "./types.js";
+
+const scripts = clause("sec-scripts-static-semantics-early-errors", "Scripts: Early Errors");
+const modules = clause("sec-module-semantics-static-semantics-early-errors", "Module Semantics: Early Errors");
+const functionDefinitions = clause("sec-function-definitions-static-semantics-early-errors", "Function Definitions: Early Errors");
+const objectInitializer = clause("sec-object-initializer-static-semantics-early-errors", "Object Initializer: Early Errors");
+const classDefinitions = clause("sec-class-definitions-static-semantics-early-errors", "Class Definitions: Early Errors");
 
 export type { Clause, EarlyError } from "./types.js";
 
@@ -42,6 +48,9 @@ const functionScope = {
   continuable: false,
 } as const;
 
+const enclosingOf = (node: FunctionNode, method: boolean): typeof functionDefinitions =>
+  !method ? functionDefinitions : ts.isObjectLiteralExpression(node.parent) ? objectInitializer : classDefinitions;
+
 const visitFunction = (node: FunctionNode, outer: Context, method: boolean, derivedConstructor: boolean): readonly EarlyError[] => {
   const body = node.body;
   if (body === undefined) return [];
@@ -60,6 +69,7 @@ const visitFunction = (node: FunctionNode, outer: Context, method: boolean, deri
         superCall: derivedConstructor,
         newTarget: true,
         arguments: true,
+        enclosing: enclosingOf(node, method),
       };
   const parameters: Context = ts.isArrowFunction(node)
     ? { ...inner, yield: outer.yield, await: async || outer.await, parameters: true }
@@ -91,6 +101,7 @@ const visitClass = (node: ts.ClassLikeDeclaration, outer: Context): readonly Ear
     superCall: false,
     newTarget: true,
     arguments: false,
+    enclosing: classDefinitions,
   } as const;
   const members = node.members.filter((member) => !isTypeScriptOnly(member)).flatMap((member): readonly EarlyError[] => {
     const name = member.name === undefined ? [] : visit(member.name, inner);
@@ -171,6 +182,7 @@ export const earlyErrors = (file: ts.SourceFile, options: ts.CompilerOptions): r
     breakable: false,
     continuable: false,
     privateNames: new Set(),
+    enclosing: goal === "module" ? modules : scripts,
   };
   const errors = [...checkSourceFile(file, ctx), ...file.statements.flatMap((statement) => visit(statement, ctx))];
   return firstPerSpan([...errors].sort((a, b) => a.start - b.start || a.end - b.end));

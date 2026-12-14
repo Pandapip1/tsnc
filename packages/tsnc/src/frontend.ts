@@ -1,5 +1,6 @@
 import ts from "typescript";
 import { earlyErrors, type EarlyError } from "./early-errors/index.js";
+import { ownedByEarlyErrors } from "./negative-codes.js";
 
 export type DiagnosticPhase = "config" | "syntactic" | "options" | "global" | "semantic" | "declaration";
 
@@ -12,6 +13,7 @@ export type EarlyDiagnostic = {
   readonly phase: "early";
   readonly file: ts.SourceFile;
   readonly error: EarlyError;
+  readonly typescript: readonly ts.Diagnostic[];
 };
 
 export type FrontendDiagnostic = PhasedDiagnostic | EarlyDiagnostic;
@@ -34,6 +36,39 @@ export type FrontendInput = {
   readonly host: ts.CompilerHost | null;
 };
 
+const sameSpan = (file: ts.SourceFile, error: EarlyError, diagnostic: ts.Diagnostic): boolean =>
+  diagnostic.file === file && diagnostic.start === error.start && (diagnostic.length ?? 0) === error.end - error.start;
+
+const owner = (spec: readonly { readonly file: ts.SourceFile; readonly error: EarlyError }[], diagnostic: ts.Diagnostic): number =>
+  ownedByEarlyErrors(diagnostic.code) ? spec.findIndex(({ file, error }) => sameSpan(file, error, diagnostic)) : -1;
+
+export const nestUnderEarlyErrors = (
+  spec: readonly { readonly file: ts.SourceFile; readonly error: EarlyError }[],
+  typescript: readonly PhasedDiagnostic[],
+): readonly FrontendDiagnostic[] => {
+  const owners = typescript.map(({ diagnostic }) => owner(spec, diagnostic));
+  const nested: readonly EarlyDiagnostic[] = spec.map(({ file, error }, index) => ({
+    phase: "early",
+    file,
+    error,
+    typescript: typescript.filter((_, at) => owners[at] === index).map(({ diagnostic }) => diagnostic),
+  }));
+  return [...nested, ...typescript.filter((_, at) => owners[at] === -1)];
+};
+
+const checkedDiagnostics = (program: ts.Program, options: ts.CompilerOptions): readonly FrontendDiagnostic[] => {
+  const spec = program
+    .getSourceFiles()
+    .filter((file) => !file.isDeclarationFile)
+    .flatMap((file) => earlyErrors(file, options).map((error) => ({ file, error })));
+  return nestUnderEarlyErrors(spec, [
+    ...phased("options", program.getOptionsDiagnostics()),
+    ...phased("global", program.getGlobalDiagnostics()),
+    ...phased("semantic", program.getSemanticDiagnostics()),
+    ...phased("declaration", options.declaration === true ? program.getDeclarationDiagnostics() : []),
+  ]);
+};
+
 export const createFrontend = (input: FrontendInput): FrontendResult => {
   const program = ts.createProgram({
     rootNames: input.rootNames,
@@ -41,23 +76,11 @@ export const createFrontend = (input: FrontendInput): FrontendResult => {
     configFileParsingDiagnostics: input.configDiagnostics,
     ...(input.host === null ? {} : { host: input.host }),
   });
-  const early = [
+  const parsing = [
     ...phased("config", program.getConfigFileParsingDiagnostics()),
     ...phased("syntactic", program.getSyntacticDiagnostics()),
   ];
-  const checked = program.getSourceFiles().filter((file) => !file.isDeclarationFile);
-  const spec: readonly EarlyDiagnostic[] =
-    early.length > 0 ? [] : checked.flatMap((file) => earlyErrors(file, input.options).map((error) => ({ phase: "early", file, error }) as const));
-  const diagnostics: readonly FrontendDiagnostic[] =
-    early.length > 0
-      ? early
-      : [
-          ...spec,
-          ...phased("options", program.getOptionsDiagnostics()),
-          ...phased("global", program.getGlobalDiagnostics()),
-          ...phased("semantic", program.getSemanticDiagnostics()),
-          ...phased("declaration", input.options.declaration === true ? program.getDeclarationDiagnostics() : []),
-        ];
+  const diagnostics = parsing.length > 0 ? parsing : checkedDiagnostics(program, input.options);
   return diagnostics.length > 0
     ? { kind: "diagnostics", diagnostics }
     : { kind: "program", program, checker: program.getTypeChecker() };

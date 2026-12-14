@@ -6,7 +6,7 @@ export type Negative = {
 const parse: Negative = { phase: "parse", type: "SyntaxError" };
 const resolution: Negative = { phase: "resolution", type: "SyntaxError" };
 
-export const earlyErrors: ReadonlyMap<number, Negative> = new Map<number, Negative>([
+export const negativeCodes: ReadonlyMap<number, Negative> = new Map<number, Negative>([
   [1013, parse],
   [1014, parse],
   [1048, parse],
@@ -82,3 +82,8 @@ export const earlyErrors: ReadonlyMap<number, Negative> = new Map<number, Negati
   [18012, parse],
   [18016, parse],
 ]);
+
+export const ambiguousCodes: ReadonlySet<number> = new Set([1117, 2300, 2393, 2451]);
+
+export const ownedByEarlyErrors = (code: number): boolean =>
+  ambiguousCodes.has(code) || negativeCodes.get(code)?.phase === "parse";

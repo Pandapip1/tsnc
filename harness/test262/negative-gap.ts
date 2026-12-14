@@ -4,6 +4,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import ts from 'typescript';
 import { fromFrontend } from '../../packages/tsnc/dist/src/diagnostic.js';
+import { ambiguousCodes as ambiguousCodeNumbers, negativeCodes } from '../../packages/tsnc/dist/src/negative-codes.js';
 import { createFrontend } from '../../packages/tsnc/dist/src/frontend.js';
 import { modesOf, parseFrontmatter } from './frontmatter.ts';
 
@@ -24,12 +25,15 @@ type Ambiguous = { readonly test: string; readonly variant: Variant; readonly co
 
 type FalsePositive = { readonly test: string; readonly variant: Variant; readonly fatalCodes: readonly string[] };
 
+type Unowned = { readonly test: string; readonly variant: Variant; readonly codes: readonly string[] };
+
 type GapRecord = {
   readonly tests: number;
   readonly variants: number;
   readonly rejected: number;
   readonly gaps: readonly Gap[];
   readonly invalidMetadata: readonly InvalidMetadata[];
+  readonly unownedTableCodes: readonly Unowned[];
   readonly positives: {
     readonly directories: readonly string[];
     readonly variants: number;
@@ -38,7 +42,7 @@ type GapRecord = {
   };
 };
 
-const ambiguousCodes: readonly string[] = ["TS1117", "TS2300", "TS2393", "TS2451"];
+const ambiguousCodes: readonly string[] = [...ambiguousCodeNumbers].map((code) => `TS${code}`);
 
 const positiveDirectories: readonly string[] = [
   "language/literals/regexp",
@@ -136,11 +140,18 @@ const hostFor = (virtualPath: string, text: string, options: ts.CompilerOptions)
   };
 };
 
+type Outcome = {
+  readonly rejected: boolean;
+  readonly codes: readonly string[];
+  readonly fatalCodes: readonly string[];
+  readonly unowned: readonly string[];
+};
+
 const codesFor = async (
   test: NegativeTest,
   variant: Variant,
   read: (path: string) => Promise<string>,
-): Promise<{ readonly rejected: boolean; readonly codes: readonly string[]; readonly fatalCodes: readonly string[] }> => {
+): Promise<Outcome> => {
   const source = await read(test.path);
   const text = variant === "strict" ? `"use strict";\n${source}` : source;
   const virtualPath = join(dirname(test.path), `${basename(test.path, ".js")}.tsnc-negative.ts`);
@@ -151,12 +162,19 @@ const codesFor = async (
     configDiagnostics: [],
     host: hostFor(virtualPath, text, options),
   });
-  if (result.kind === "program") return { rejected: false, codes: [], fatalCodes: [] };
-  const diagnostics = result.diagnostics.map((phased) => fromFrontend(phased, { noEmitOnError: false }));
-  const codesOf = (list: typeof diagnostics): readonly string[] =>
-    [...new Set(list.flatMap((diagnostic) => (diagnostic.code === null ? [] : [diagnostic.code.code])))].sort();
-  const fatal = diagnostics.filter((diagnostic) => diagnostic.level === "error");
-  return { rejected: fatal.length > 0, codes: codesOf(diagnostics), fatalCodes: codesOf(fatal) };
+  if (result.kind === "program") return { rejected: false, codes: [], fatalCodes: [], unowned: [] };
+  const named = result.diagnostics.map((phased) => ({
+    diagnostic: fromFrontend(phased, { noEmitOnError: false }),
+    name: phased.phase === "early" ? `ES:${phased.error.clause.id}` : `TS${phased.diagnostic.code}`,
+  }));
+  const codesOf = (list: typeof named): readonly string[] => [...new Set(list.map((entry) => entry.name))].sort();
+  const fatal = named.filter((entry) => entry.diagnostic.level === "error");
+  const unowned = result.diagnostics.flatMap((phased) =>
+    phased.phase !== "early" && phased.phase !== "syntactic" && phased.phase !== "config" && negativeCodes.get(phased.diagnostic.code)?.phase === "parse"
+      ? [`TS${phased.diagnostic.code}`]
+      : [],
+  );
+  return { rejected: fatal.length > 0, codes: codesOf(named), fatalCodes: codesOf(fatal), unowned: [...new Set(unowned)].sort() };
 };
 
 const control: NegativeTest = { path: join(tmpdir(), "negative-gap-control.js"), phase: "parse", variants: ["sloppy"] };
@@ -168,12 +186,14 @@ const run = async (suite: string): Promise<GapRecord> => {
   const read = (path: string): Promise<string> => readFile(path, "utf8");
   const tests = await testsIn(join(suite, "test"), true);
   const gaps: Gap[] = [];
+  const unownedTableCodes: Unowned[] = [];
   let variants = 0;
   for (const test of tests) {
     for (const variant of test.variants) {
       variants += 1;
       const outcome = await codesFor(test, variant, read);
       if (!outcome.rejected) gaps.push({ test: relative(suite, test.path), variant, codes: outcome.codes });
+      if (outcome.unowned.length > 0) unownedTableCodes.push({ test: relative(suite, test.path), variant, codes: outcome.unowned });
     }
   }
   const falsePositives: FalsePositive[] = [];
@@ -184,6 +204,7 @@ const run = async (suite: string): Promise<GapRecord> => {
       for (const variant of test.variants) {
         positiveVariants += 1;
         const outcome = await codesFor(test, variant, read);
+        if (outcome.unowned.length > 0) unownedTableCodes.push({ test: relative(suite, test.path), variant, codes: outcome.unowned });
         if (outcome.rejected) {
           falsePositives.push({ test: relative(suite, test.path), variant, fatalCodes: outcome.fatalCodes });
         }
@@ -197,6 +218,7 @@ const run = async (suite: string): Promise<GapRecord> => {
     variants,
     rejected: variants - gaps.length,
     gaps,
+    unownedTableCodes,
     invalidMetadata: [...new Map(invalidMetadata.map((entry) => [entry.test, entry])).values()].sort((a, b) => a.test.localeCompare(b.test)),
     positives: { directories: positiveDirectories, variants: positiveVariants, falsePositives, ambiguousCodes: ambiguous },
   };
@@ -210,6 +232,11 @@ const suite = resolve(values.suite ?? join(import.meta.dirname, "suite"));
 const recordPath = resolve(values.record ?? join(import.meta.dirname, "negative-gap.json"));
 
 const current = await run(suite);
+
+if (current.unownedTableCodes.length > 0) {
+  process.stderr.write(`negative-gap: ${current.unownedTableCodes.length} variants report a table code with no tsnc early error at its span (D132)\n`);
+  process.exitCode = 1;
+}
 
 const text = `${JSON.stringify(current, null, 2)}\n`;
 if (values.update === true) {
