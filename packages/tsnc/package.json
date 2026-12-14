@@ -7,7 +7,8 @@
   "exports": {
     "./package.json": "./package.json",
     "./frontend": "./dist/src/frontend.js",
-    "./result": "./dist/src/result.js"
+    "./result": "./dist/src/result.js",
+    "./ir": "./dist/src/ir/index.js"
   },
   "dependencies": {
     "typescript": "6.0.3"

@@ -362,6 +362,7 @@ type HOp =
   | { op: "iterClose"; rec: ValueId }                                // normal completion close
   | { op: "iterCloseOnThrow"; rec: ValueId }                         // throw completion close: errors from return() are ignored
   | { op: "forInStart"; obj: ValueId } | { op: "forInNext"; it: ValueId }      // forInNext → value or empty
+  | { op: "isEmpty"; v: ValueId }                                    // D158: true when v is `empty`; the only test for it
   // modules
   | { op: "dynamicImport"; spec: ValueId; options: ValueId | null }
   // speculated operations (HIRₛ only; section 4.6)
@@ -445,6 +446,7 @@ Effects and results:
 | getIterator, iterNext, iterClose, iterCloseOnThrow | iterRecord / object / none | x | x | x | * | * | |
 | iterResultDone, iterResultValue | boolean / value | x | x | x | * | * | |
 | forInStart, forInNext | forInIter / value-or-empty | x | x | x | * | * | |
+| isEmpty | boolean | | | | | | |
 | dynamicImport | promise | | | x | * | * | |
 | guardKind, guardShape | the operand with the refined type | | | | o | | x |
 | guardAssumption | none | | | | o | | x |
@@ -584,7 +586,7 @@ The verifier is a pure function `verifyHir(module, func) → Diagnostic[]`. Each
 | H14 | Every binding with home `ssa` has no `boxNew`/`envStore` for it, and no binding named by a contract has home `ssa` or `captured`. |
 | H15 | The function is closed: every `closure` names an existing function whose capture count equals `captures.length`. |
 | H16 | No block is unreachable from the entry (unreachable blocks are deleted by the pass that made them, not by a later cleanup). |
-| H17 | No operand of a JS op (generic or speculated) has `empty` in its type; only `checkInit`, `forInNext`'s consumers, `boxStore`/`envStore`/`boxNew`, phis and frame states may carry it. |
+| H17 | No operand of a JS op (generic or speculated) has `empty` in its type; only `checkInit`, `isEmpty`, `forInNext`'s consumers, `boxStore`/`envStore`/`boxNew`, phis and frame states may carry it. The `empty` constant never reaches a JS op: a test for `empty` is `isEmpty` (D158). |
 | H18 | (D55) For every instruction with `assumes` containing `a`: on every path to it, a `guardAssumption a` comes after the function entry (when `a` can be broken before the entry) and after the last instruction that can break `a` (its invalidation set, section 11.4); no `guardAssumption a` exists where neither holds. |
 | H19 | (D71) Every `kill` target is outside the future-read set right after the `kill` (section 16); the verifier recomputes that set independently of the pass that placed the kill. |
 
@@ -949,7 +951,7 @@ A pure pass over each source file computes, for every binding: its kind, whether
 | destructuring | `getProp`/iterator steps per ECMA-262 (array patterns use `getIterator`/`iterNext` and close the iterator on abrupt completion through a handler block that calls `iterCloseOnThrow`) |
 | `for (const x of it)` | `getIterator`; loop: `iterNext`, `iterResultDone` branch, `iterResultValue`; `break`/`return` exits call `iterClose`; a handler block calls `iterCloseOnThrow` and rethrows |
 | `for await (... of ...)` | same with `getIterator { async: true }` and an `await` after each `iterNext` and on close |
-| `for (k in o)` | `forInStart`, loop on `forInNext` until `empty` |
+| `for (k in o)` | `forInStart`, loop on `forInNext` until `isEmpty` of its result (D158) |
 | `switch` | strict-equality `binary ===` chain of branches in case order (`switch` terminator only when all cases are constants) |
 | labelled `break`/`continue` | jumps |
 | `try { } catch (e) { }` | try-body blocks have `handler` = catch entry; catch entry's param is `e` |
