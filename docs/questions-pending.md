@@ -574,7 +574,7 @@ Recommendation: **B**, so both Windows targets share one C runtime.
 
 ### TGT1. wasi and bare-metal targets
 
-From U1h (`u1h-shim-link` 53c730f). The shim maps pages on Linux, the BSDs, illumos, Apple OSes, Windows and Cygwin. wasi and bare metal have no page mapping.
+From U1h (`u1h-shim-link` 53c730f). The shim has page mapping for Linux, macOS, FreeBSD, NetBSD, OpenBSD and Windows (run or compiled as recorded in docs/shim.md); other Apple OSes, DragonFly, illumos and Cygwin are in progress or not yet built. wasi and bare metal have no page mapping.
 
 - **A. Extend D126's not-yet-implemented exception to targets:** the link step fails with "not yet implemented: page mapping for <triple>" until implemented. Cost: the exception grows.
 - **B. Implement now:** wasi via `memory.grow` (cannot unmap, so a free list under `tsm_pages_unmap`); bare metal via a linker-provided heap region and the same free list. Cost: a second allocator under the runtime's, and libuv has no bare-metal port.
