@@ -1,5 +1,5 @@
 {
-  description = "tscc and tsm development environment";
+  description = "tsnc and tsm development environment";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
