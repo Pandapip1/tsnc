@@ -21,6 +21,7 @@ Questions in docs/questions-pending.md, each with options and a recommendation:
 - GL1a, GL1b, GL1c how the TypeScript fork learns a file's goal.
 - CV7 Windows under the condvar interface; CV8 libc calls that block.
 - WA1 wasm32 against D63 and D97.
+- EM1 stage output names; EG1 when e2e joins the merge gate; RC5 the rcword's type in D204.
 - AB1 allocation-site ids; AB2 allocation rows; AB3 barrier rows; AB4 shape cell layout and CellKind numbering; AB5 count-overflow rows.
 
 ## U1 parts (docs/codegen-slice.md)
@@ -32,10 +33,10 @@ Questions in docs/questions-pending.md, each with options and a recommendation:
 | U1c HIR₀ to LIR-pre | on main in part; follow-ups running | MS1 part 3 |
 | U1d Perceus | running | nothing |
 | U1e LLVM emission | running | WA1 (wasm32 only), AB1 to AB5 (allocation, barrier, shapes) |
-| U1f runtime core | running | RS1, RW2, FA1, NB1, AB2 to AB5 |
+| U1f runtime core | running; D204 commit e54514d passed 301/301, in review | RS1, RW2, FA1, NB1, AB2 to AB5 |
 | U1g collector | ready | RW2, FA1 |
 | U1h shim and link | running | CV7 (Windows), CV8 |
-| U1i e2e runner | running | nothing |
+| U1i e2e runner | built: 6 programs, 0/6 natively, 6/6 under Node | nothing |
 
 ## Landed on main (all reviewed)
 
