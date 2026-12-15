@@ -1115,7 +1115,7 @@ A pure function per HIR function. Each HIR op becomes a fixed LIR sequence; the 
 
 Generic ops (`binary`, `getProp`, `call`, `toNumber`, `dyn*`, `getIterator`, ...) become an `invoke` of a runtime function with the same name (`rt_add`, `rt_getProp`, ...), arguments borrowed, result owned. Runtime functions are TS code in `packages/runtime` compiled by tsnc (D8). Generic `getProp`/`setProp`/`call` sites with an IC record lower to the inline IC sequence of section 6.2 with the runtime call on the miss path.
 
-Fields that are not values are passed in field order: a property name, and the name of `globalLoad`/`globalStore`, as the `staticCell` of its `string` cell; an index key as an int32 `valueConst`; a boolean (`strict`, `typeofContext`) as an `int 1`. `call` passes the D61 generic register convention: callee, `this`, `argc`, `a₀`…`a₃` (undefined when absent) and `rest`.
+Fields that are not values are passed in field order: a property name, and the name of `globalLoad`/`globalStore`, as the `staticCell` of its `string` cell; an index key as the `valueConst` of that number (section 3.1: int32 below 2³¹, a double from there up); a boolean (`strict`, `typeofContext`) as an `int 1`. `call` passes the D61 generic register convention: callee, `this`, `argc`, `a₀`…`a₃` (undefined when absent) and `rest`.
 
 The call is an `invoke` exactly when the runtime function's declaration says it may throw or run JS, and `callRuntimeNT` otherwise (section 21.3). The `invoke`'s normal block takes the result as its first parameter (section 21.8). For `unary` and `binary` the operator picks the function:
 

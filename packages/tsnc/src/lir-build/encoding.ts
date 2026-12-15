@@ -15,9 +15,12 @@ const doubleOf = (bits: bigint): number => {
 
 const isInt32 = (d: number): boolean => Number.isInteger(d) && d >= -0x8000_0000 && d <= 0x7fff_ffff && !Object.is(d, -0);
 
-export const numberBits = (bits: bigint): bigint => {
-  const d = doubleOf(bits);
-  return isInt32(d) ? NUMBER_TAG | BigInt.asUintN(32, BigInt(d)) : bits + DOUBLE_OFFSET;
+const bitsOf = (d: number): bigint => {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, d);
+  return view.getBigUint64(0);
 };
 
-export const int32Bits = (i: number): bigint => NUMBER_TAG | BigInt.asUintN(32, BigInt(i));
+export const numberValueBits = (d: number): bigint => (isInt32(d) ? NUMBER_TAG | BigInt.asUintN(32, BigInt(d)) : bitsOf(d) + DOUBLE_OFFSET);
+
+export const numberBits = (bits: bigint): bigint => numberValueBits(doubleOf(bits));

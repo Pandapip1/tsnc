@@ -1,4 +1,4 @@
-import { blockId, funcId, runtimeFnId, staticCellId, stringId, valueId } from "../ir/index.js";
+import { blockId, funcId, operandUses, runtimeFnId, staticCellId, stringId, valueId } from "../ir/index.js";
 import type {
   BlockId,
   BlockKind,
@@ -8,6 +8,7 @@ import type {
   HModule,
   HTerm0,
   HType,
+  IntBits,
   IntrinsicDef,
   LEdge,
   LFunc,
@@ -17,6 +18,7 @@ import type {
   LSig,
   LTerm,
   LType,
+  MachineIntType,
   Param,
   RuntimeFn,
   RuntimeFnId,
@@ -31,7 +33,7 @@ import type {
 import { fromMachineOrJsL, GENERIC_CLOSURE, L_VALUE } from "../ir/lirTypes.js";
 import { err, ok } from "../result.js";
 import type { Result } from "../result.js";
-import { EMPTY_BITS, FALSE_BITS, int32Bits, NULL_BITS, numberBits, TRUE_BITS, UNDEFINED_BITS } from "./encoding.js";
+import { EMPTY_BITS, FALSE_BITS, NULL_BITS, numberBits, numberValueBits, TRUE_BITS, UNDEFINED_BITS } from "./encoding.js";
 import { genericLowering } from "./generic.js";
 import type { RtArg } from "./generic.js";
 import { renameBlock } from "./renumber.js";
@@ -118,6 +120,41 @@ type PreBlock = {
 
 const PROLOGUE_GROUP = -1;
 
+const MACHINE_INT_BITS: Readonly<Record<MachineIntType, IntBits>> = { i1: 1, i8: 8, i16: 16, i32: 32, i64: 64 };
+
+const termUses = (t: HTerm0): readonly ValueId[] => {
+  switch (t.t) {
+    case "jump":
+    case "unreachable":
+      return [];
+    case "branch":
+      return [t.cond];
+    case "switch":
+      return [t.on, ...t.cases.map((c) => c.lit)];
+    case "return":
+    case "throw":
+    case "yield":
+    case "await":
+      return [t.v];
+    case "tailCall":
+      return [t.callee, t.thisArg, ...t.args.map((a) => a.v)];
+  }
+};
+
+const usesValue = (func: HFunc0, v: ValueId, intrinsics: readonly IntrinsicDef[]): boolean =>
+  func.graph.blocks.some(
+    (b) =>
+      b.join.some((phi) => phi.incoming.some((x) => x.v === v)) ||
+      b.insts.some((i) => operandUses(i.op, intrinsics).some((u) => u.v === v)) ||
+      termUses(b.term).includes(v),
+  );
+
+const lookup = <K, V>(map: ReadonlyMap<K, V>, what: string) => (k: K): V => {
+  const found = map.get(k);
+  if (found === undefined) throw new Error(`lir-build internal error: no ${what} for ${String(k)}`);
+  return found;
+};
+
 const directSig = (func: HFunc0): LSig => {
   const declared = func.params.slice(3 + func.captures.length);
   return {
@@ -148,7 +185,8 @@ const unsupportedKind = (func: HFunc0): string | null => {
   }
 };
 
-const lowerFunc = (input: LowerInput, runtime: Runtime, strings: Strings, func: HFunc0, errors: LowerError[]): LFunc => {
+const lowerFunc = (input: LowerInput, runtime: Runtime, strings: Strings, func: HFunc0, errors: LowerError[]): LFunc | null => {
+  const errorsBefore = errors.length;
   const notYet = (construct: string, span: Span): void => {
     errors.push({ k: "notYetImplemented", construct, span });
   };
@@ -165,6 +203,7 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, strings: Strings, func: 
   if (kindProblem !== null) notYet(kindProblem, func.span);
   if (func.captures.length > 0) notYet("closure captures", func.span);
   if (func.restParam) notYet("rest parameter", func.span);
+  if (usesValue(func, func.params[2]!.id, input.intrinsics)) notYet("new.target in the direct entry", func.span);
 
   const blocks: PreBlock[] = [];
   const newBlock = (join: Param<LType>[], group: number): number => {
@@ -187,7 +226,6 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, strings: Strings, func: 
   hBlocks.forEach((b, i) => newBlock(b.join.map((phi) => ({ id: phi.id, ty: lType(phi.ty) })), i));
   blocks[prologue]!.insts.push(
     { result: func.params[0]!.id, span: func.span, op: { op: "boxRef", a: closure } },
-    { result: func.params[2]!.id, span: func.span, op: { op: "valueConst", raw: UNDEFINED_BITS } },
   );
   blocks[prologue]!.term = { t: "jump", edge: { to: hirBlock(blockId(0)), args: [] } };
 
@@ -212,8 +250,8 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, strings: Strings, func: 
           return a.v;
         case "undefined":
           return constant(span, { op: "valueConst", raw: UNDEFINED_BITS });
-        case "int32":
-          return constant(span, { op: "valueConst", raw: int32Bits(a.i) });
+        case "number":
+          return constant(span, { op: "valueConst", raw: numberValueBits(a.n) });
         case "i32":
           return constant(span, { op: "int", bits: 32, v: BigInt(a.n) });
         case "i1":
@@ -257,10 +295,8 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, strings: Strings, func: 
           return emit(inst.result, inst.span, { op: "valueConst", raw: numberBits(op.bits) });
         case "string":
           return emit(inst.result, inst.span, { op: "staticCell", cell: strings.cellOf(op.s) });
-        case "machineInt": {
-          const t = fromMachineOrJsL({ k: "machine", m: op.m });
-          return t.k === "int" ? emit(inst.result, inst.span, { op: "int", bits: t.bits, v: op.v }) : undefined;
-        }
+        case "machineInt":
+          return emit(inst.result, inst.span, { op: "int", bits: MACHINE_INT_BITS[op.m], v: op.v });
         case "isEmpty": {
           const test = constant(inst.span, { op: "tagTest", a: op.v, test: "empty" });
           return emit(inst.result, inst.span, { op: "boxBool", a: test });
@@ -309,6 +345,7 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, strings: Strings, func: 
     blocks[cur]!.term = lowerTerm(hb.term);
   });
 
+  if (errors.length > errorsBefore) return null;
   const order = blocks.map((_, i) => i).sort((x, y) => blocks[x]!.group - blocks[y]!.group || x - y);
   const blockMap = new Map(order.map((pre, i) => [pre, blockId(i)]));
   const valueMap = new Map<ValueId, ValueId>();
@@ -319,7 +356,7 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, strings: Strings, func: 
       if (inst.result !== null) valueMap.set(inst.result, valueId(valueMap.size));
     });
   });
-  const renaming = { v: (v: ValueId): ValueId => valueMap.get(v) ?? v, b: (b: BlockId): BlockId => blockMap.get(b) ?? b };
+  const renaming = { v: lookup(valueMap, "value"), b: lookup(blockMap, "block") };
   return {
     id: funcId(func.id),
     name: input.symbolOf(func, "direct"),

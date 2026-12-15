@@ -3,7 +3,7 @@ import type { Arg, BinOp, HOp0, Key, StringId, UnaryOp, ValueId } from "../ir/in
 export type RtArg =
   | { readonly k: "operand"; readonly v: ValueId }
   | { readonly k: "undefined" }
-  | { readonly k: "int32"; readonly i: number }
+  | { readonly k: "number"; readonly n: number }
   | { readonly k: "i32"; readonly n: number }
   | { readonly k: "i1"; readonly b: boolean }
   | { readonly k: "string"; readonly s: StringId };
@@ -57,7 +57,7 @@ const keyArg = (key: Key): RtArg | string => {
     case "value":
       return operand(key.v);
     case "index":
-      return { k: "int32", i: key.i };
+      return { k: "number", n: key.i };
     case "name":
       return string(key.s);
     case "symbol":
