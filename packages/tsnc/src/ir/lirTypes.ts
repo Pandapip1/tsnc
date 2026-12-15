@@ -228,6 +228,8 @@ export const typeLOp = (
     }
     case "allocStack":
       return { checks: [], result: module.layouts[op.layout]?.kind === "stackObject" ? { k: "stack", layout: op.layout } : "bad" };
+    case "funcAddr":
+      return { checks: [], result: module.funcs[op.func] === undefined ? "bad" : L_RAW };
     case "retain":
       return { checks: [{ v: op.a, ok: isRc }], result: typeOf(op.a) ?? "bad" };
     case "release":
