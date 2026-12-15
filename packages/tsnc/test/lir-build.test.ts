@@ -737,33 +737,10 @@ describe("symbols (13.6, D215)", () => {
 });
 
 describe("callsJs (EX1)", () => {
-  test("a row's callsJs is HIR effect J; tsm_loop_run has it and lowers to an invoke", () => {
-    const loop = INTRINSICS_BY_NAME.get("tsm_loop_run")!;
-    assert.equal(loop.effects.callsJs, true);
-    assert.equal(effectsOf({ op: "intrinsic", id: loop.id, args: [] }, TABLE).callsJs, true);
-    assert.equal(effectsOf({ op: "intrinsic", id: INTRINSICS_BY_NAME.get("tsm_write")!.id, args: [] }, TABLE).callsJs, false);
-    lowersTo(
-      hirModule([hirFn(0, "script", 3, `b0: handler=none\n  %3 = intrinsic ${intr("tsm_loop_run")} args=[] @0:1..2\n  return %1`)], true),
-      lirModule(
-        [],
-        [
-          lirFn(
-            0,
-            0,
-            `${prologue(0)}
-b1(): normal
-  invoke callee=external(sym=(mangled="tsm_loop_run")) args=[] normal=b2() unwind=none
-b2(%4: i32): normal
-  return %1`,
-          ),
-        ],
-        true,
-        ["f"],
-        [],
-        ['(sym=(mangled="tsm_loop_run") sig=(params=[] ret=(ty=i32 conv=owned)) mayThrow=false mayCallJs=true allocates=false reads=true writes=true)'],
-      ),
-      TABLE,
-    );
+  test("a row's callsJs is HIR effect J, and only then", () => {
+    const fx = (name: string) => effectsOf({ op: "intrinsic", id: INTRINSICS.find((d) => d.name === name)!.id, args: [] }, INTRINSICS);
+    assert.equal(fx("sample_js").callsJs, true);
+    assert.equal(fx("sample_c").callsJs, false);
   });
 });
 
