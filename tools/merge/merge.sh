@@ -81,12 +81,13 @@ job="9$(date +%s)-tsnc-merge-$(printf '%s' "$branch" | tr -c 'A-Za-z0-9\n' '-' |
 } > "$work/job.sh"
 
 echo "merge: candidate $commit (main $base + $branch $tip); submitting the test run to qd on $host" >&2
-since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-submitted=$(ssh -o BatchMode=yes "$host" "$qd/qsub -s $job" < "$work/job.sh") || {
+submission=$(ssh -o BatchMode=yes "$host" "date -u +%Y-%m-%dT%H:%M:%SZ && $qd/qsub -s $job" < "$work/job.sh") || {
   echo "merge: could not submit the test job to qd on $host (ssh or qsub failed); main is unchanged" >&2
   drop_queue
   exit 3
 }
+since=$(printf '%s\n' "$submission" | sed -n 1p)
+submitted=$(printf '%s\n' "$submission" | sed -n 2p)
 name=$(basename "$submitted" .sh)
 echo "merge: queued $name; waiting for its result (qd admits it when memory and CPU allow)" >&2
 result=$(ssh -o BatchMode=yes "$host" "$qd/qwait --since $since $(sq "$name")") || {
