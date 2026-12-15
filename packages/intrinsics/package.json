@@ -10,6 +10,8 @@
     "./table": "./dist/src/table.js",
     "./declarations": "./dist/src/declarations.js",
     "./node": "./dist/src/node.js",
+    "./node-env": "./dist/src/node-env.js",
+    "./node-hooks": "./dist/src/node-hooks.js",
     "./heap": "./dist/src/heap.js",
     "./rcword": "./dist/src/rcword.js",
     "./memory": "./dist/src/memory.js",

@@ -47,6 +47,17 @@ export class SimMemory {
     return base;
   }
 
+  unmapRange(start: bigint, length: bigint): void {
+    const end = start + length;
+    this.#regions = this.#regions.flatMap((r) => {
+      const rEnd = r.base + BigInt(r.view.byteLength);
+      if (rEnd <= start || r.base >= end) return [r];
+      const piece = (from: bigint, to: bigint): Region[] =>
+        from < to ? [{ base: from, view: new DataView(r.view.buffer, r.view.byteOffset + Number(from - r.base), Number(to - from)) }] : [];
+      return [...piece(r.base, start < r.base ? r.base : start), ...piece(end > rEnd ? rEnd : end, rEnd)];
+    });
+  }
+
   unmap(base: bigint): void {
     const index = this.#regions.findIndex((r) => r.base === base);
     if (index < 0) throw new RangeError(`no region mapped at 0x${base.toString(16)}`);
