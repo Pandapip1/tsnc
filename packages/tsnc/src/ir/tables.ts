@@ -1,4 +1,6 @@
-import type { LOpName } from "./lir.js";
+import type { CellKind } from "tsnc-intrinsics/def";
+export { CELL_KINDS, MACHINE_TYPES } from "tsnc-intrinsics/def";
+export type { CellKind, IntrinsicDef, IntrinsicLowering, IntrinsicResult, MachineOrJs, MachineType } from "tsnc-intrinsics/def";
 import type {
   BindingId,
   EnvLayoutId,
@@ -6,7 +8,6 @@ import type {
   ValueId,
   ContractId,
   FuncId,
-  IntrinsicId,
   PrivateNameId,
   ShapeId,
   Span,
@@ -32,36 +33,7 @@ export const WELL_KNOWN_SYMBOLS = [
 ] as const;
 export type WellKnownSymbol = (typeof WELL_KNOWN_SYMBOLS)[number];
 
-export const CELL_KINDS = [
-  "object",
-  "array",
-  "function",
-  "boundFunction",
-  "proxy",
-  "arguments",
-  "stringFlat8",
-  "stringFlat16",
-  "stringRope",
-  "symbol",
-  "bigint",
-  "box",
-  "env",
-  "dynEnv",
-  "generator",
-  "asyncFunction",
-  "promise",
-  "iterRecord",
-  "forInIter",
-  "arrayBuffer",
-  "typedArray",
-  "regexp",
-  "code",
-  "shape",
-] as const;
-export type CellKind = (typeof CELL_KINDS)[number];
 
-export const MACHINE_TYPES = ["i1", "i8", "i16", "i32", "i64", "f32", "f64", "ptr"] as const;
-export type MachineType = (typeof MACHINE_TYPES)[number];
 
 export const TYPED_ELEMS = ["i8", "u8", "u8c", "i16", "u16", "i32", "u32", "f16", "f32", "f64", "bi64", "bu64"] as const;
 export type TypedElem = (typeof TYPED_ELEMS)[number];
@@ -182,29 +154,6 @@ export type HeapLoc =
   | { readonly k: "global"; readonly name: StringId }
   | { readonly k: "globalAny" };
 
-export type MachineOrJs =
-  | { readonly k: "machine"; readonly m: MachineType }
-  | { readonly k: "js" }
-  | { readonly k: "ref"; readonly kinds: readonly CellKind[] };
-
-export type IntrinsicLowering =
-  | { readonly k: "lop"; readonly op: LOpName }
-  | { readonly k: "llvm"; readonly name: string }
-  | { readonly k: "runtime"; readonly name: string };
-
-export type IntrinsicDef = {
-  readonly id: IntrinsicId;
-  readonly name: string;
-  readonly params: readonly MachineOrJs[];
-  readonly result: MachineOrJs | { readonly k: "never" } | null;
-  readonly effects: {
-    readonly throws: boolean;
-    readonly allocates: boolean;
-    readonly reads: boolean;
-    readonly writes: boolean;
-  };
-  readonly lower: IntrinsicLowering;
-};
 
 
 export type SourceFile = {

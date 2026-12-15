@@ -11,6 +11,7 @@
     "./ir": "./dist/src/ir/index.js"
   },
   "dependencies": {
+    "tsnc-intrinsics": "0.1.0",
     "typescript": "6.0.3"
   },
   "files": [

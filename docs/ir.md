@@ -1507,16 +1507,23 @@ Itanium mangling with the package name as the namespace (D23, D36): `_ZN<len><pa
 The runtime (TS) imports typed intrinsics. Each intrinsic is one row of a table that the HIR, the LIR and the TS declaration file all derive from (D67). The table's source is a typed TypeScript module in `packages/intrinsics`, a `const` array of `IntrinsicDef` (D98).
 
 ```ts
+// packages/intrinsics, module tsnc-intrinsics/def (D98, D163); the IR imports these types
 type IntrinsicDef = {
   id: IntrinsicId;
-  name: StringId;                                  // TS export name, e.g. "load64"
+  name: string;                                    // TS export name, e.g. "load64" (a plain string, D128)
   params: MachineOrJs[];                           // HIR operand types
   result: MachineOrJs | { k: "never" } | null;     // null: no result; never: does not return (D201)
   effects: { throws: boolean; allocates: boolean; reads: boolean; writes: boolean };
-  lower: { k: "lop"; op: LOp["op"] } | { k: "llvm"; name: string } | { k: "runtime"; fn: RuntimeFnId };
+  lower:
+    | { k: "lop"; template: LopTemplate }          // the LIR op it lowers to, with argument indices in place of values
+    | { k: "llvm"; name: string }                  // an LLVM instruction or intrinsic
+    | { k: "runtime"; name: string }               // a runtime function, resolved by name (D128)
+    | { k: "c"; symbol: string };                  // a C function, named after its symbol (D201)
 };
 type MachineOrJs = { k: "machine"; m: MachineType } | { k: "js" } | { k: "ref"; kinds: CellKind[] };
 ```
+
+`IntrinsicDef`, `MachineOrJs`, `MachineType` and `CellKind` are defined once, in `tsnc-intrinsics/def` (D163); the IR imports them. `LopTemplate` and the op enums it uses also live there. The IR reads only `params`, `result` and `effects`: a `lop` row's call is replaced by its LIR op during lowering, so no LIR `intrinsic` op has an RC result (D155).
 
 In TS the machine types are branded number/bigint types (`type i32 = number & { __i32: never }` and so on), so the runtime's source type-checks under tsc and still runs under Node for the bootstrap (D13): the Node build of `tsnc:intrinsics` is a TS module implementing each intrinsic on a simulated heap. The groups the IR needs: integer and float arithmetic at each width; raw loads and stores; pointer arithmetic; value tagging (box, unbox, tag tests); cell header and shape access; explicit `retain`/`release` for raw-pointer-held references; atomics (SharedArrayBuffer, D44); the unwinder interface (deopt); coroutine handle operations; C calls (libuv, ICU, OS glue).
 
