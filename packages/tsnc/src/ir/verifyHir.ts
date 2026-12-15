@@ -4,7 +4,7 @@ import type { IntrinsicDef } from "./tables.js";
 import { effectsOf, hasEmpty, isSubtype, isValidType, operandUses, resultType, satisfies, T_BOOLEAN } from "./hirTypes.js";
 import { PRIM_EMPTY } from "./hir.js";
 import type { Use } from "./hirTypes.js";
-import { blockId, cfgOf, dominates } from "./skeleton.js";
+import { blockId, cfgOf, dominates, intFits } from "./skeleton.js";
 import type { BlockId, Cfg, FrameStateId, ValueId } from "./skeleton.js";
 
 type Def =
@@ -225,6 +225,10 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
         report("H13", "machineIntoJs", where, [u.v]);
         continue;
       }
+      if (t.k === "cell" && !(u.req.k === "is" && u.req.ty.k === "cell")) {
+        report("H13", "cellIntoJs", where, [u.v]);
+        continue;
+      }
       const tNoEmpty: HType = t.k === "js" ? { ...t, prims: (t.prims & ~PRIM_EMPTY) as PrimSet } : t;
       if (!satisfies(tNoEmpty, u.req)) report("H4", "operandType", where, [u.v]);
       if (!(u.req.k === "js" && u.req.emptyOk) && !fromForInNext(u.v) && hasEmpty(t))
@@ -334,6 +338,9 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
         vo.fields.forEach((f) => slotValues(f, func).forEach((v) => checkUse(v, at, where)));
       }
       if (inst.op.op === "number" && isNanBits(inst.op.bits) && inst.op.bits !== CANONICAL_NAN) report("H20", "nanNotCanonical", where);
+      if (inst.op.op === "intrinsic" && intrinsics[inst.op.id]?.result?.k === "never" && !(i === blk.insts.length - 1 && blk.term.t === "unreachable"))
+        report("H4", "neverFollow", where);
+      if (inst.op.op === "machineInt" && !intFits(Number(inst.op.m.slice(1)), inst.op.v)) report("H4", "constRange", where);
       if (inst.op.op === "envLoad" || inst.op.op === "envStore") {
         const t = typeOf(inst.op.env);
         const layout = t?.k === "env" ? module.envLayouts[t.layout] : undefined;
@@ -415,7 +422,14 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
       }
       const owner = module.generic[entry.func]!;
       const point = owner.resumePoints[entry.resume]!;
-      const fresh = point.after === 0 && blockStartPoints(owner).includes(point.block);
+      const origin = blk.extra.origin;
+      if (origin !== null && module.generic[origin.func]?.graph.blocks[origin.block] === undefined) report("H11", "badOrigin", where);
+      const fresh =
+        point.after === 0 &&
+        origin !== null &&
+        origin.func === entry.func &&
+        origin.block === point.block &&
+        blockStartPoints(owner).includes(point.block);
       if (bi === 0) {
         if (entry.func !== func.id || point.block !== 0 || point.after !== 0) report("H11", "entryPoint", where);
         return;
@@ -478,7 +492,10 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
 
   if (!(module.files[func.span.file]?.importsIntrinsics ?? false)) {
     const machineUseOk = new Map<ValueId, boolean>();
-    for (const [v, t] of types) if (t.k === "machine") machineUseOk.set(v, t.m === "i32");
+    for (const [v, t] of types) {
+      if (t.k === "machine") machineUseOk.set(v, t.m === "i32");
+      if (t.k === "cell") machineUseOk.set(v, false);
+    }
     blocks.forEach((blk) => {
       blk.insts.forEach((inst) => operandUses(inst.op, intrinsics).forEach((u) => machineUseOk.has(u.v) && machineUseOk.set(u.v, false)));
       const t = blk.term;

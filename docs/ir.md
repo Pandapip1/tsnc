@@ -244,7 +244,8 @@ type HType =
   | { k: "env"; layout: EnvLayoutId }                   // a static environment record
   | { k: "dynEnv" }                                     // a dynamic scope: with object or eval var extension
   | { k: "iterRecord"; async: boolean }                 // Iterator Record { [[Iterator]], [[NextMethod]], [[Done]] }
-  | { k: "forInIter" };                                 // for-in enumerator state
+  | { k: "forInIter" }                                  // for-in enumerator state
+  | { k: "cell"; kinds: CellKind[] };                   // D157: intrinsic code only; a cell pointer of one of these kinds, lowered to LIR `ref`
 ```
 
 Invariants of the type itself: `prims` and `obj` cannot both be empty (that would be the bottom type, which no value has; unreachable code is a terminator, not a type). `{ k: "js", prims: all but empty, obj: anyObject }` is `value`, the top JS type; adding `empty` gives `valueOrEmpty`, the type of box and env contents that may be uninitialised. A function's parameters, `this` and results are `value` in HIR₀.
@@ -326,7 +327,9 @@ type HOp =
   | { op: "copyDataProperties"; target: ValueId; src: ValueId; excluded: Key[] }
   // allocation of JS objects
   | { op: "newObject"; proto: ValueId | "objectPrototype" | "null"; predicted: ShapeId | null }
-  | { op: "newArray"; elems: (Arg | "hole")[] }
+  | { op: "newArray"; elems: (ValueId | "hole")[] }                 // D159: no spread, pure
+  | { op: "newArraySpread"; before: (ValueId | "hole")[]; spread: ValueId; after: (Arg | "hole")[] }
+      // D159: elements before the first spread, the first spread, then the rest; at least one spread by construction; J
   | { op: "restArray"; from: number }                                // rest parameter
   | { op: "argumentsObject"; mapped: Binding["id"][] | null }        // null: unmapped (strict or non-simple params)
   // calls
@@ -430,8 +433,8 @@ Effects and results:
 | hasProp | boolean | x | x | x | * | * | |
 | privateSet, privateDefine, privateHas | none / boolean | x | x | x | * | * | |
 | copyDataProperties | none | x | x | x | * | * | |
-| newObject, newArray (no spread), restArray, argumentsObject | object | | | x | e | | |
-| newArray (with spread) | array | x | x | x | * | * | |
+| newObject, newArray, restArray, argumentsObject | object | | | x | e | | |
+| newArraySpread | array | x | x | x | * | * | |
 | call, construct, superCall, maybeDirectEval | value | x | x | x | * | * | |
 | intrinsic | per intrinsic table | per table | | per table | per table | per table | |
 | closure | function object | | | x | | | |
@@ -583,7 +586,7 @@ The verifier is a pure function `verifyHir(module, func) → Diagnostic[]`. Each
 | H10 | Guards, `deopt`, `i32` with a state and `materialize` appear only in HIRₛ; `resumePoints` is non-empty only in HIR₀. |
 | H11 | Every frame state satisfies section 4.6: its slot count equals the resume point's `live` count; every slot's value is available at every use of the state; no W or J instruction lies between the state's resume point image and the guard (checked by the "current resume point" dataflow). |
 | H12 | `outer` chains are acyclic and end in a state of the function being verified; a `callResult` slot appears exactly once in every outer frame and never in the innermost frame, and the outer frame's resume point is the one right after the inlined call. |
-| H13 | Values of type `machine` appear only in functions compiled from modules that import `tsnc:intrinsics`, and never flow into JS ops; the one exception is a `finally` completion tag (section 7.4), which is an `i32` constant or phi used only by `switch` terminators and phis. |
+| H13 | Values of type `cell` appear only in functions compiled from modules that import `tsnc:intrinsics`, and never flow into JS ops or typed HIR ops; only an intrinsic's `ref` parameter, a phi or a frame state may take one (D157). Values of type `machine` appear only in functions compiled from modules that import `tsnc:intrinsics`, and never flow into JS ops; the one exception is a `finally` completion tag (section 7.4), which is an `i32` constant or phi used only by `switch` terminators and phis. |
 | H14 | Every binding with home `ssa` has no `boxNew`/`envStore` for it, and no binding named by a contract has home `ssa` or `captured`. |
 | H15 | The function is closed: every `closure` names an existing function whose capture count equals `captures.length`. |
 | H16 | No block is unreachable from the entry (unreachable blocks are deleted by the pass that made them, not by a later cleanup). |
@@ -595,25 +598,65 @@ H16 matters for principle 2: a pass leaves its output fully valid, so no "cleanu
 
 ### 4.9 Text form (HIR)
 
-One function per paragraph, deterministic, parseable. Values print as `%n` (their `ValueId`), blocks as `bN`, strings as `s"..."` with JSON escapes, numbers by their shortest round-trip decimal (`Number.prototype.toString`), with `-0`, `NaN`, `Infinity` spelled out, and bigint IEEE bits never shown. Interned tables (strings, shapes, contracts, env layouts) print before the functions, in id order.
+A module prints as its interned tables (strings, files, bindings, shapes, IC sites, env layouts, contracts, assumptions, heap locations) in id order, then the `generic` functions (HIR₀) and the `funcs` (the current stage), one function per paragraph. Values print as `%n`, blocks as `bN`, strings as `s"..."` with JSON escapes, numbers by their shortest round-trip decimal (`Number.prototype.toString`) with `-0`, `NaN` and `Infinity` spelled out; IEEE bits are never shown. Each instruction is one line, with its span as `@file:start..end` (UTF-16 offsets, section 21.4) at the end. An op prints its leading run of atomic fields (values, blocks, edges, enums, numbers, strings) positionally, comma-separated, and the rest as `name=value` in type-definition order (D156). The printer never prints anything that depends on memory addresses, timing or hash order. `parse(print(m))` equals `m`, and `print(parse(t)) === t` for every printed `t`.
 
-```
-func @f #3 normal(strict, thisMode=strict, ctor=none) (%0: closure, %1: value, %2: value, %3: value) {
-  frameStates { fs0 = f#3@r2 [%3] }
-b0:                                                       handler=none
-  %4 = guardKind %3 prims={int32} obj=none state=fs0      ; f.ts:3:10
-  %5 = number 1
-  %6 = cmpNum lt %4, %5
+This example is generated by the printer; the IR test suite checks that it parses and prints back unchanged (D156).
+
+```tsnc-hir
+hir
+strings [
+  s"f"
+]
+files [
+  (id=file0 path=s"f" importsIntrinsics=false)
+]
+bindings []
+shapes []
+icSites []
+envLayouts []
+evalContracts []
+assumptions []
+heapLocs []
+
+generic
+
+func fn0 stage=generic name=s"f" kind=normal(strict=true thisMode=strict constructorKind=none) restParam=false captures=[] span=@0:0..60 {
+  params (%0: js(prims={} obj=callable), %1: value, %2: value, %3: value)
+  resumePoints [
+    (id=r0 block=b0 after=0 live=[%3])
+  ]
+b0: handler=none
+  %4 = number 1 @0:20..21
+  %5 = binary "<", %3, %4 @0:16..21
+  %6 = toBoolean %5 @0:16..21
   branch %6, b1, b2
-b1:                                                       handler=none
+b1: handler=none
   jump b2
-b2:                                                       handler=none
+b2: handler=none
+  %7 = phi value [b0: %3, b1: %4]
+  return %7
+}
+
+funcs
+
+func fn0 stage=speculated name=s"f" kind=normal(strict=true thisMode=strict constructorKind=none) restParam=false captures=[] span=@0:0..60 {
+  params (%0: js(prims={} obj=callable), %1: value, %2: value, %3: value)
+  frameStates [
+    (id=fs0 func=fn0 resume=r0 slots=[value(v=%3)] outer=none)
+  ]
+  virtualObjects []
+b0: handler=none entry=(func=fn0 resume=r0) origin=(func=fn0 block=b0)
+  %4 = guardKind %3 prims={int32} obj=none state=fs0 @0:16..17
+  %5 = number 1 @0:20..21
+  %6 = cmpNum lt, %4, %5 @0:16..21
+  branch %6, b1, b2
+b1: handler=none entry=(func=fn0 resume=r0) origin=(func=fn0 block=b1)
+  jump b2
+b2: handler=none entry=(func=fn0 resume=r0) origin=(func=fn0 block=b2)
   %7 = phi value [b0: %3, b1: %5]
   return %7
 }
 ```
-
-Rules: one instruction per line; a span comment at the end of every line that has a span, as `file:line:col` of `start`; attributes print in the order the type definition lists them; the printer never prints anything that depends on memory addresses, timing or hash order. `parse(print(f))` equals `f`, and `print(parse(t)) === t` for every printed `t`; both are checked by the IR test suite.
 
 ---
 
@@ -702,8 +745,8 @@ type LOp =
   | { op: "icmp"; o: "eq" | "ne" | "slt" | "sle" | "sgt" | "sge" | "ult" | "ule" | "ugt" | "uge"; a: ValueId; b: ValueId }
   | { op: "farith"; o: "add" | "sub" | "mul" | "div" | "rem" | "neg"; a: ValueId; b: ValueId | null }
   | { op: "fcmp"; o: "oeq" | "one" | "olt" | "ole" | "ogt" | "oge" | "ueq" | "une" | "uno"; a: ValueId; b: ValueId }
-  | { op: "conv"; o: "zext" | "sext" | "trunc" | "sitofp" | "uitofp" | "fptosi" | "fpext" | "fptrunc" | "bitcast" | "toInt32"; a: ValueId; to: LType }
-  | { op: "select"; c: ValueId; a: ValueId; b: ValueId }
+  | { op: "conv"; o: "zext" | "sext" | "trunc" | "sitofp" | "uitofp" | "fptosi" | "fpext" | "fptrunc" | "bitcast" | "toInt32" | "ptrToInt" | "intToPtr"; a: ValueId; to: LType }  // ptrToInt/intToPtr: raw <-> int 64, intrinsic modules only (D196)
+  | { op: "select"; c: ValueId; a: ValueId; b: ValueId }      // c: int 1; a, b and the result: one type, never RC (D155)
   // tagged values
   | { op: "boxInt32"; a: ValueId } | { op: "boxF64"; a: ValueId } | { op: "boxBool"; a: ValueId }
   | { op: "boxRef"; a: ValueId }                               // ref → value; ownership moves (no count change)
@@ -719,7 +762,9 @@ type LOp =
   | { op: "storeSlot"; obj: ValueId; slot: ValueId; val: ValueId }
   | { op: "loadShape"; a: ValueId }                            // → raw (shapes are static or immortal, never counted)
   | { op: "loadRaw"; ptr: ValueId; offset: number; ty: LType } // intrinsic code only; RC-typed result is borrowed
-  | { op: "storeRaw"; ptr: ValueId; offset: number; val: ValueId }         // intrinsic code only; does not consume
+  | { op: "storeRaw"; ptr: ValueId; offset: number; val: ValueId }         // intrinsic code only; does not consume; never RC (L16)
+  | { op: "loadRawOwned"; ptr: ValueId; offset: number; ty: LType }    // D199, D167: intrinsic code only; loadRaw then retain: the memory keeps its count, the result is a new owned reference
+  | { op: "storeRawOwned"; ptr: ValueId; offset: number; val: ValueId }  // D199, D167: intrinsic code only; consumes an RC value into memory that is not a cell; the memory now holds that count
   | { op: "icRead"; site: IcSiteId; entry: number; field: "shape" | "slot" | "holder" | "accessor" } // IC data (section 6)
   | { op: "clearField"; base: ValueId; layout: LayoutId; field: number }   // D71: store empty, release the old value
   | { op: "clearSlot"; obj: ValueId; slot: ValueId }
@@ -751,6 +796,8 @@ Effects (LIR has no J: every call that may run JS is a terminator, section 5.4):
 | loadField, loadSlot, loadRaw | borrowed from base | | | x | |
 | storeField, storeSlot | | | | x | x (may free the old value) |
 | initField, storeRaw | | | | | x |
+| loadRawOwned | owned: `loadRaw` then `retain` (D167); the memory keeps its count | | | x | x (count) |
+| storeRawOwned | consumes `val` into the memory | | | | x |
 | loadShape, icRead | unowned | | | x | |
 | clearField, clearSlot | | | | | x (may free the old value) |
 | alloc, allocVar, allocReuse | owned | | x | | |
@@ -818,40 +865,63 @@ LIR has no frame states. HIR's `deopt` terminator is lowered to plain LIR code (
 | L2 | Every use is dominated by its definition; block params dominate their block; edge args are uses at the end of the predecessor. |
 | L3 | Every edge passes exactly as many args as the target has params, each a subtype of the param type. |
 | L3a | (D48) A `tuple` value is used only by `extract` with an index in range; it is never an edge arg, call arg, frame-state slot or return value. |
-| L4 | Operand and result types per the op table; `boxRef`/`unboxRef` change type, never count. |
+| L4 | An `int` constant, and a `switchInt` case on an `int n`, fits its width: 0 or 1 for `int 1` (D197), the signed range −2ⁿ⁻¹ … 2ⁿ⁻¹ − 1 for `int 8` and up (D166), so each value has one encoding. Operand and result types per the op table; `boxRef`/`unboxRef` change type, never count. An RC-typed `select` is a type error (lowering uses a branch with an owned block parameter), and no `intrinsic` has an RC result (D155). |
 | L5 | `unboxRef`, `unboxInt32`, `unboxF64`, `unboxBool`, `loadField` on a `value` are dominated by a `tagTest`/`kindTest` branch that proves the operand's tag and kind on every path (the "proven tag" dataflow), or the operand's type already proves it. |
 | L6 | A value of type `stack` is never stored (`storeField`, `storeSlot`, `initField`, `storeRaw`), returned, passed to an owned parameter, passed to `jsGeneric` or `external` callees, captured, or live across `suspend`. |
 | L7 | Block kinds: `cleanup` and `catch` blocks are reached only by unwind edges (from `invoke.unwind`, `throw.unwind`) or by jumps from other cleanup blocks; their first param is `exn`; cleanup ends in `resume` or a jump to a cleanup/catch; catch leaves only by `catchRet`; normal blocks never contain `exnValue`. |
 | L8 | A cleanup or catch block, and everything reachable from it before `resume`/`catchRet`, contains no `suspend` and no `tailCall`. |
 | L9 | `suspend` appears only in `coroutine` functions. |
 | L10 | (D97) `tailCall`'s callee is a generic entry and the caller is a JS entry (both `tailcc`; prototypes may differ), all its RC arguments are owned, and the caller owns nothing else at that point. |
-| L11 | `loadRaw`, `storeRaw`, `raw`-typed arithmetic and `intrinsic` appear only in functions compiled from intrinsic-using modules. |
+| L11 | `loadRaw`, `storeRaw`, `loadRawOwned`, `storeRawOwned`, `raw`-typed arithmetic and `intrinsic` appear only in functions compiled from intrinsic-using modules. `raw`-typed arithmetic means a `conv` to or from `raw` (D162), which is `ptrToInt` or `intToPtr` (D196); `bitcast` never takes or makes `raw`. |
 | L12 | (D75, D85) A `twin` function is called only from cold blocks lowered from HIR `deopt`. Its params are the resume id (`int 32`) and the union of the live values of its used resume points (`LModule.resumePoints`), in `ValueId` order, all owned. Slots that the resume point does not use get `undefined` (RC types) or `0` (machine types). |
 | L13 | Refcount balance (section 10.4) holds. This rule runs only after Perceus; LIR-pre is checked with the other rules. |
-| L15 | (D104) No interior pointers in tracked address spaces: every `value` and `ref` holds a cell's start address or an immediate. Producers of RC types are only: function and block params, `alloc`, `allocVar`, `allocReuse`, `staticCell`, `valueConst`, `retain`, `box*`/`unboxRef`, RC-typed `loadField`/`loadSlot`/`loadRaw` (which read stored references), call results, `extract` of an RC element, and `exnValue`. No op turns a `raw` or integer into a `ref` or `value`; addresses inside cells (element storage, slot arrays) are always `raw`. |
-| L16 | (D90) References enter and leave the heap only through the barriered stores (`initField`, `storeField`, `storeSlot`, `clearField`, `clearSlot`); `storeRaw` never stores an RC-typed value. |
+| L15 | (D104) No interior pointers in tracked address spaces: every `value` and `ref` holds a cell's start address or an immediate. Producers of RC types are only: function and block params, `alloc`, `allocVar`, `allocReuse`, `staticCell`, `valueConst`, `retain`, `box*`/`unboxRef`, RC-typed `loadField`/`loadSlot`/`loadRaw` (which read stored references), `loadRawOwned` (D199), call results, `extract` of an RC element, and `exnValue`. No op turns a `raw` or integer into a `ref` or `value`; addresses inside cells (element storage, slot arrays) are always `raw`. |
+| L16 | (D90, D199) References enter and leave the heap, meaning cells (19.1), only through the barriered stores (`initField`, `storeField`, `storeSlot`, `clearField`, `clearSlot`); `storeRaw` never stores an RC-typed value. `loadRawOwned` and `storeRawOwned` (intrinsic modules only) load and store a counted reference in memory that is not a cell. `loadRawOwned` is `loadRaw` then `retain` (D167): the memory keeps its own count and the result is a new owned reference, so two loads from one address make two counts, never two owners of one. `storeRawOwned` consumes its value into the memory. For both, the address not being inside a cell is a precondition no verifier checks, and it rests on the runtime's code. |
 
 ### 5.8 Text form (LIR)
 
-Same conventions as HIR. Ownership annotations are printed, because the balance check reads them and reviewers need them:
+Same conventions as HIR. Blocks print their parameters with types, `bN(%p: ty, …): kind`; `int` and `float` widths print short as `i32` or `f64` (D156); signatures print each parameter's ownership convention, because the balance check reads them. The invoke result is the normal block's first parameter (section 21.8).
 
-```
-func @_ZN3app3fibEd jsEntry(direct) (%0: value borrowed) -> value owned {
-b0(%0):
-  %1 = tagTest %0 int32
-  branch %1, b1(), b3() elseCold
-b1():
-  %2 = unboxInt32 %0
-  %3 = int i32 2
-  %4 = icmp slt %2, %3
-  branch %4, b2(), b4()
-...
-b3():                                              ; cold: lowered from HIR deopt
-  %9 = retain %0
-  %11 = int i32 0
-  invoke @_ZN3app3fibEd.twin(%11, %9) normal b5 unwind none
-b5(%10: value):
-  return %10
+This example is generated by the printer and checked by the IR test suite (D156).
+
+```tsnc-lir
+lir
+strings [
+  s"app.ts"
+]
+files [
+  (id=file0 path=s"app.ts" importsIntrinsics=false)
+]
+shapes []
+icSites []
+layouts []
+runtimeFns []
+externals []
+resumePoints [
+  (func=fn0 resume=r0 live=[(v=%0 ty=value)])
+]
+
+func fn0 name=(mangled="_ZN3app3fibEd") linkage=internal sig=(params=[(ty=value conv=borrowed)] ret=(ty=value conv=owned)) kind=jsEntry(generic=false) span=@0:0..90 {
+b0(%0: value): normal
+  %1 = tagTest %0, int32 @0:10..11
+  branch %1, b1(), b2(), elseCold
+b1(): normal
+  %2 = unboxInt32 %0 @0:10..11
+  %3 = int i32, 2 @0:14..15
+  %4 = icmp slt, %2, %3 @0:10..15
+  %5 = retain %0 @0:20..21
+  return %5
+b2(): normal
+  %6 = retain %0 @0:10..11
+  %7 = int i32, 0 @0:10..11
+  invoke callee=func(func=fn1) args=[%7, %6] normal=b3() unwind=none
+b3(%8: value): normal
+  return %8
+}
+
+func fn1 name=(mangled="_ZN3app3fibEd.twin") linkage=internal sig=(params=[(ty=i32 conv=owned), (ty=value conv=owned)] ret=(ty=value conv=owned)) kind=twin(of=fn0) span=@0:0..90 {
+b0(%0: i32, %1: value): normal
+  return %1
 }
 ```
 
@@ -946,7 +1016,7 @@ A pure pass over each source file computes, for every binding: its kind, whether
 | function declarations | hoisted: `closure` at the start of the enclosing scope (Annex B block-function semantics in sloppy code: the extra var binding is assigned when the declaration is evaluated) |
 | arrow functions | `closure`; captures `this`, `new.target`, `arguments`, home object |
 | object literal | `newObject { predicted }`, then `defineProp` per member in source order; `...spread` is `copyDataProperties`; `__proto__:` is `setPrototype` |
-| array literal | `newArray` with holes and spreads |
+| array literal | `newArray` with holes; `newArraySpread` when it has spread elements (D159) |
 | template literal | `toString` of each substitution and `binary +` chain; tagged: `templateObject` then `call` |
 | regexp literal | `regexp` |
 | destructuring | `getProp`/iterator steps per ECMA-262 (array patterns use `getIterator`/`iterNext` and close the iterator on abrupt completion through a handler block that calls `iterCloseOnThrow`) |
@@ -1022,7 +1092,7 @@ The order (all on HIR, each a pure function, verifier after each):
 5. **Eval narrowing (D59, D72)**: the string analysis inside type inference bounds each eval argument (section 15.6). A site whose parse is determined is replaced by the parsed code compiled ahead of time, behind the check that `eval` is the real eval; a bounded site's contract shrinks to what its possible inputs can name; an unbounded site keeps every name in scope.
 6. **Speculation (D7)**: for each instruction with a hint, if the speculated form is cheaper, insert the guard (with the frame state of the latest resume point) and replace the generic op with the typed op. Guards on loop-invariant values are placed in the loop preheader, with the state of the latest resume point before the loop (section 4.6).
 7. **Redundancy elimination**: global value numbering over pure ops and guards (a guard dominated by an equal or stronger guard on the same value is removed), load forwarding for `slotLoad`/`boxLoad`/`envLoad` across instructions without matching W.
-8. **Escape analysis (D3)**: flow-sensitive, per function after inlining. An allocation (`newObject`, `newArray`, `closure`, `boxNew`, `envNew`, `argumentsObject`, `restArray`) that does not escape is either scalar-replaced (its fields become SSA values; frame states get `virtual` slots) or marked for stack allocation (LIR `allocStack`). Escaping means: stored into the heap, passed to an unknown callee or a non-borrowed parameter, returned, captured, thrown, live across `yield`/`await`, or named by an eval contract. A box that step 5 removed from every contract usually stops escaping here and is scalar-replaced, which makes its binding SSA again.
+8. **Escape analysis (D3)**: flow-sensitive, per function after inlining. An allocation (`newObject`, `newArray`, `newArraySpread`, `closure`, `boxNew`, `envNew`, `argumentsObject`, `restArray`) that does not escape is either scalar-replaced (its fields become SSA values; frame states get `virtual` slots) or marked for stack allocation (LIR `allocStack`). Escaping means: stored into the heap, passed to an unknown callee or a non-borrowed parameter, returned, captured, thrown, live across `yield`/`await`, or named by an eval contract. A box that step 5 removed from every contract usually stops escaping here and is scalar-replaced, which makes its binding SSA again.
 9. **Future-read analysis and kills (D71, D73)**: section 16; places `kill` instructions.
 10. **Dead code elimination** is part of every pass that makes code dead (H16), not a separate pass.
 
@@ -1124,7 +1194,7 @@ As in Lean 4 and Perceus: start with every RC parameter of every `direct` entry 
 
 ### 10.3 Perceus insertion
 
-For each function, given each RC value's origin (owned: allocation, call result, `retain`, owned param, block param, `exnValue`; borrowed: borrowed param, `loadField`/`loadSlot`/`loadRaw` result, `staticCell`):
+For each function, given each RC value's origin (owned: allocation, call result, `retain`, `loadRawOwned` (D167, D199), owned param, block param, `exnValue`; borrowed: borrowed param, `loadField`/`loadSlot`/`loadRaw` result, `staticCell`):
 
 - An owned value is released immediately after its last use on each path (including the start of a successor block where it is dead), or consumed by that last use if the use consumes.
 - A borrowed value used in a consuming position is retained just before that use.
@@ -1146,7 +1216,7 @@ Transfer, per instruction:
 | block entry with params | `Own` = (pred's `Own` after the edge) ∪ RC params | preds disagree (below) |
 | result that the op table calls owned | add | |
 | `retain a` | add the result | `a` is not owned and not a valid borrow |
-| consuming operand `a` (`release`, `releaseReuse`, `storeField`/`storeSlot`/`initField` val, owned call arg, `throw`, `return`, edge arg to an RC block param, `boxRef`/`unboxRef`) | remove one `a` | `a` ∉ `Own` |
+| consuming operand `a` (`release`, `releaseReuse`, `storeField`/`storeSlot`/`initField`/`storeRawOwned` val, owned call arg, `throw`, `return`, edge arg to an RC block param, `boxRef`/`unboxRef`) | remove one `a` | `a` ∉ `Own` |
 | borrowing operand `a` | none | `a` is neither in `Own` nor a valid borrow |
 | `boxRef`/`unboxRef` | remove operand, add result | operand ∉ `Own` and operand not a valid borrow (then the result is a borrow with the same validity) |
 | `invoke` normal edge | after consumed args are removed, add the result | |
@@ -1328,6 +1398,7 @@ Nothing else in it is ours.
 |---|---|
 | tag tests, box/unbox | `ptrtoint`, integer ops, `inttoptr`; `!range` metadata on shape loads |
 | `retain`/`release` | inline fast path (`static` bit test, add/sub on the rcword), cold call to `rt_free`/`rt_orcBuffer`; `release` of acyclic shapes skips ORC buffering |
+| `loadRawOwned`, `storeRawOwned` | `loadRawOwned`: a `load` from the raw address followed by the `retain` fast path (D167); `storeRawOwned`: a plain `store`, the count moving with the value |
 | fields | `getelementptr` + `load`/`store` with TBAA tags per layout field |
 | IC reads | plain loads from a private global per site (`IcData`); the data changes at run time, so no `!invariant.load` |
 | guards | `br` with `!prof` branch weights to a cold block; the deopt block's resume-entry calls are marked `cold` (D75) |
@@ -1338,7 +1409,7 @@ Nothing else in it is ours.
 | coroutine setup | `@llvm.coro.id` with a promise `alloca`, `@llvm.coro.alloc`/`coro.begin`, frame memory from `rt_coroAlloc`, `@llvm.coro.free`, `@llvm.coro.end` |
 | `coroResume`/`coroDone`/`coroPromise` | `@llvm.coro.resume`, `@llvm.coro.done`, `@llvm.coro.promise` |
 | frame maps | the forked CoroSplit with `"coro-frame-map"="1"` |
-| intrinsics (D8) | the matching LLVM instruction or intrinsic per the intrinsic table |
+| intrinsics (D8) | the matching LLVM instruction or intrinsic per the intrinsic table; a `never` intrinsic is the call followed by LIR `trap`'s normal lowering, `@llvm.trap` + `unreachable` (D201) |
 | `trap` | `@llvm.trap` + `unreachable` |
 
 ### 13.3 Exceptions (D10, D38, D64, D65)
@@ -1404,7 +1475,7 @@ type IntrinsicDef = {
   id: IntrinsicId;
   name: StringId;                                  // TS export name, e.g. "load64"
   params: MachineOrJs[];                           // HIR operand types
-  result: MachineOrJs | null;
+  result: MachineOrJs | { k: "never" } | null;     // null: no result; never: does not return (D201)
   effects: { throws: boolean; allocates: boolean; reads: boolean; writes: boolean };
   lower: { k: "lop"; op: LOp["op"] } | { k: "llvm"; name: string } | { k: "runtime"; fn: RuntimeFnId };
 };
@@ -1835,11 +1906,13 @@ type BindingId = Brand<number, "BindingId">;
 type SourceFile = { id: FileId; path: StringId; importsIntrinsics: boolean };
 ```
 
-H13 and L11 check the function's `span.file`. A new HIR op, `{ op: "machineInt"; m: "i1" | "i8" | "i16" | "i32" | "i64"; v: bigint }`, makes machine constants, including the `finally` tag. It is pure.
+H13 and L11 check the function's `span.file`. A new HIR op, `{ op: "machineInt"; m: "i1" | "i8" | "i16" | "i32" | "i64"; v: bigint }`, makes machine constants, including the `finally` tag. It is pure. A `machineInt` fits its width: 0 or 1 for `i1` (D197), the signed range for `i8` and up (D166); checked under H4 `constRange`. An intrinsic whose result is `{ k: "never" }` does not return (D201): its call has no result value, and it is the last instruction of its block, followed by `unreachable` in HIR and `trap` in LIR (checked under H4 and L4).
 
-### 21.7 Effects relative to HIR₀ (D99)
+### 21.7 Effects relative to HIR₀ (D99, D129, D160)
 
 Every HIRₛ instruction with effect W or J carries `after: { func: FuncId; resume: ResumeId }`, the HIR₀ resume point right after it (the callee's own point when inlined). Passes keep it, since it is part of the instruction. H11's dataflow is: the current point is the `after` of the latest W/J instruction, and at a block join all predecessors must agree; every guard's frame state must name the current point.
+
+Every HIRₛ block carries `entry: ResumeLink`, the current point at its start, and `origin: { func; block } | null`, the HIR₀ block it was made from (D129, D160). The entry block names HIR₀'s block-0 start point. A block starts a fresh point, with no agreement from its predecessors, only when its `origin` is the HIR₀ block whose start point its `entry` names and that HIR₀ block is a loop header, a handler or a suspension target; otherwise every predecessor's exit point must equal its `entry`. Blocks a pass creates have `origin: null`.
 
 ### 21.8 Invoke result (D99)
 
@@ -1858,6 +1931,8 @@ Every HIRₛ instruction with effect W or J carries `after: { func: FuncId; resu
 | `checkInit` | any JS type, `empty` allowed |
 | generic JS ops | `value` without `empty` (H17) |
 | LIR `iarith`/`icmp` | equal int widths; `farith`/`fcmp`: equal float widths; `boxInt32`: `int 32`; `boxF64`: `float 64`; `boxBool`: `int 1` |
+| LIR `select` | `c`: `int 1`; `a`, `b` and the result: one type, not `value` or `ref` (D155) |
+| LIR `intrinsic` | result never `value` or `ref`: such intrinsics lower to the matching LIR op or runtime call (D155) |
 
 ### 21.10 `newTarget` in the generic entry (D99)
 

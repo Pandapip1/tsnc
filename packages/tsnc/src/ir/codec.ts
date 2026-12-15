@@ -6,13 +6,14 @@ import type { BlockId, Span, StringId, ValueId } from "./skeleton.js";
 export type Ctx = { readonly strings: readonly string[] };
 
 export type Sch<T> = {
+  readonly atomic?: boolean;
   readonly print: (v: T, c: Ctx) => string;
   readonly parse: (p: Parser) => T;
   readonly starts: (t: Tok) => boolean;
   readonly is: (v: unknown) => v is T;
 };
 
-export type Dep<T> = { readonly dep: (record: Readonly<Record<string, unknown>>) => Sch<T> };
+export type Dep<T> = { readonly dep: (record: Readonly<Record<string, unknown>>) => Sch<T>; readonly atomic: true };
 
 type AnySch = Sch<any>;
 type AnyDep = Dep<any>;
@@ -62,8 +63,8 @@ const fieldSch = (f: AnySch | AnyDep, record: Readonly<Record<string, unknown>>)
 const printFieldList = (fields: readonly Field[], v: Readonly<Record<string, unknown>>, c: Ctx): string =>
   fields.map(([name, f]) => `${name}=${fieldSch(f, v).print(v[name], c)}`).join(" ");
 
-const parseFieldList = (p: Parser, fields: readonly Field[]): Record<string, unknown> => {
-  const r: Record<string, unknown> = {};
+const parseFieldList = (p: Parser, fields: readonly Field[], prior: Readonly<Record<string, unknown>> = {}): Record<string, unknown> => {
+  const r: Record<string, unknown> = { ...prior };
   for (const [name, f] of fields) {
     p.word(name);
     p.punct("=");
@@ -74,16 +75,33 @@ const parseFieldList = (p: Parser, fields: readonly Field[]): Record<string, unk
 
 const sch = <T>(s: Sch<T>): Sch<T> => s;
 
+const positionalCount = (fields: readonly Field[]): number => {
+  const k = fields.findIndex(([, fs]) => fs.atomic !== true);
+  return k < 0 ? fields.length : k;
+};
+
+const parsePositional = (p: Parser, fields: readonly Field[]): Record<string, unknown> => {
+  const k = positionalCount(fields);
+  const r: Record<string, unknown> = {};
+  fields.slice(0, k).forEach(([name, fs], i) => {
+    if (i > 0) p.punct(",");
+    r[name] = fieldSch(fs, r).parse(p);
+  });
+  return { ...r, ...parseFieldList(p, fields.slice(k), r) };
+};
+
 const fromRecord = <T>(r: Record<string, unknown>): T => r as T;
 
 export const S = {
   int: sch<number>({
+    atomic: true,
     print: (v: number) => String(v),
     parse: (p: Parser) => p.int(),
     starts: (t: Tok) => t.k === "num",
     is: (v: unknown): v is number => typeof v === "number",
   }),
   nums: <const N extends number>(...ns: readonly N[]): Sch<N> => ({
+    atomic: true,
     print: (v) => String(v),
     parse: (p) => {
       const n = p.int();
@@ -93,6 +111,7 @@ export const S = {
     is: (v): v is N => ns.some((x) => x === v),
   }),
   bigint: sch<bigint>({
+    atomic: true,
     print: (v: bigint) => v.toString(),
     parse: (p: Parser) => {
       const t = p.next();
@@ -103,6 +122,7 @@ export const S = {
     is: (v: unknown): v is bigint => typeof v === "bigint",
   }),
   bool: sch<boolean>({
+    atomic: true,
     print: (v: boolean) => (v ? "true" : "false"),
     parse: (p: Parser) => {
       const w = p.word();
@@ -113,6 +133,7 @@ export const S = {
     is: (v: unknown): v is boolean => typeof v === "boolean",
   }),
   enum: <const L extends string>(...of: readonly L[]): Sch<L> => ({
+    atomic: true,
     print: (v) => (IDENT.test(v) ? v : JSON.stringify(v)),
     parse: (p) => {
       const t = p.next();
@@ -122,27 +143,30 @@ export const S = {
     is: (v): v is L => of.some((x) => x === v),
   }),
   id: <B extends number>(prefix: string, mk: (n: number) => B): Sch<B> => ({
+    atomic: true,
     print: (v) => (prefix === "%" ? `%${v}` : `${prefix}${v}`),
     parse: (p) => mk(p.id(prefix)),
     starts: (t) => idOf(t, prefix) !== null,
     is: (v): v is B => typeof v === "number",
   }),
   str: sch<StringId>({
+    atomic: true,
     print: (v: StringId, c: Ctx) => {
       const s = c.strings[v];
-      return s === undefined ? `str${v}` : `s${JSON.stringify(s)}`;
+      if (s === undefined) throw new RangeError(`string id ${v} is outside the string table`);
+      return `s${JSON.stringify(s)}`;
     },
     parse: (p: Parser) => {
-      if (p.isId("str")) return stringId(p.id("str"));
       const s = p.sstr();
       const i = p.strings.indexOf(s);
       if (i < 0) p.fail(`an interned string ${JSON.stringify(s)}`);
       return stringId(i);
     },
-    starts: (t: Tok) => t.k === "sstr" || idOf(t, "str") !== null,
+    starts: (t: Tok) => t.k === "sstr",
     is: (v: unknown): v is StringId => typeof v === "number",
   }),
   text: sch<string>({
+    atomic: true,
     print: (v: string) => JSON.stringify(v),
     parse: (p: Parser) => {
       const t = p.next();
@@ -153,6 +177,7 @@ export const S = {
     is: (v: unknown): v is string => typeof v === "string",
   }),
   f64bits: sch<bigint>({
+    atomic: true,
     print: (v: bigint) => {
       const d = f64FromBits(v);
       return Number.isNaN(d) ? "NaN" : Object.is(d, -0) ? "-0" : String(d);
@@ -167,6 +192,7 @@ export const S = {
     is: (v: unknown): v is bigint => typeof v === "bigint",
   }),
   f32bits: sch<bigint>({
+    atomic: true,
     print: (v: bigint) => {
       const d = f32FromBits(v);
       if (Number.isNaN(d)) return "NaN";
@@ -222,6 +248,7 @@ export const S = {
     is: (v: unknown): v is Span => isObj(v),
   }),
   none: sch<null>({
+    atomic: true,
     print: () => "none",
     parse: (p: Parser) => {
       p.word("none");
@@ -231,6 +258,7 @@ export const S = {
     is: (v: unknown): v is null => v === null,
   }),
   opt: <T>(of: Sch<T>): Sch<T | null> => ({
+    atomic: of.atomic === true,
     print: (v, c) => (v === null ? "none" : of.print(v, c)),
     parse: (p) => {
       if (p.isWord("none") && !of.starts(p.peek())) {
@@ -275,12 +303,21 @@ export const S = {
       const fields = cases.find(([n]) => n === name)?.[1] ?? [];
       return fields.length === 0 ? String(name) : `${String(name)}${open}${printFieldList(fields, v, c)}${close}`;
     };
+    const printBare = (v: SumOf<Tag, C>, c: Ctx): string => {
+      if (!isObj(v)) throw new ParseError("a sum value must be an object");
+      const name = v[tag];
+      const fields = cases.find(([n]) => n === name)?.[1] ?? [];
+      const k = positionalCount(fields);
+      const positional = fields.slice(0, k).map(([fname, fs]) => fieldSch(fs, v).print(v[fname], c));
+      const named = printFieldList(fields.slice(k), v, c);
+      return [String(name), positional.join(", "), named].filter((x) => x !== "").join(" ");
+    };
     const parseWith = (p: Parser, bare: boolean): SumOf<Tag, C> => {
       const name = p.word();
       const hit = cases.find(([n]) => n === name) ?? p.fail(`a ${tag} tag`);
       if (hit[1].length === 0) return fromRecord<SumOf<Tag, C>>({ [tag]: name });
       if (!bare) p.punct("(");
-      const r = { [tag]: name, ...parseFieldList(p, hit[1]) };
+      const r = { [tag]: name, ...(bare ? parsePositional(p, hit[1]) : parseFieldList(p, hit[1])) };
       if (!bare) p.punct(")");
       return fromRecord<SumOf<Tag, C>>(r);
     };
@@ -291,10 +328,11 @@ export const S = {
       parse: (p) => parseWith(p, false),
       starts,
       is,
-      bare: { print: (v, c) => printWith(v, c, " ", ""), parse: (p) => parseWith(p, true), starts, is },
+      bare: { print: printBare, parse: (p) => parseWith(p, true), starts, is },
     };
   },
   or: <A, B>(a: Sch<A>, b: Sch<B>): Sch<A | B> => ({
+    atomic: a.atomic === true && b.atomic === true,
     print: (v, c) => {
       if (a.is(v)) return a.print(v, c);
       if (b.is(v)) return b.print(v, c);
@@ -310,14 +348,16 @@ export const S = {
     starts: (t) => get().starts(t),
     is: (v): v is T => get().is(v),
   }),
-  dep: <T>(dep: (record: Readonly<Record<string, unknown>>) => Sch<T>): Dep<T> => ({ dep }),
+  dep: <T>(dep: (record: Readonly<Record<string, unknown>>) => Sch<T>): Dep<T> => ({ dep, atomic: true }),
   edge: sch<{ readonly to: BlockId }>({
+    atomic: true,
     print: (v: { readonly to: BlockId }) => `b${v.to}`,
     parse: (p: Parser) => ({ to: blockId(p.id("b")) }),
     starts: (t: Tok) => idOf(t, "b") !== null,
     is: (v: unknown): v is { readonly to: BlockId } => isObj(v),
   }),
   edgeArgs: sch<{ readonly to: BlockId; readonly args: readonly ValueId[] }>({
+    atomic: true,
     print: (v: { readonly to: BlockId; readonly args: readonly ValueId[] }) => `b${v.to}(${v.args.map((a) => `%${a}`).join(", ")})`,
     parse: (p: Parser) => {
       const to = blockId(p.id("b"));

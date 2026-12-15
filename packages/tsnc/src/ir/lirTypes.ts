@@ -140,9 +140,13 @@ export const typeLOp = (
         case "fptrunc":
           return to.k === "float" ? from((t) => t.k === "float" && t.bits > to.bits) : { checks: [], result: "bad" };
         case "bitcast":
-          return to.k === "int" || to.k === "float" || to.k === "raw"
-            ? from((t) => (t.k === "int" || t.k === "float" || t.k === "raw") && bits(t) === bits(to))
+          return to.k === "int" || to.k === "float"
+            ? from((t) => (t.k === "int" || t.k === "float") && bits(t) === bits(to))
             : { checks: [], result: "bad" };
+        case "ptrToInt":
+          return to.k === "int" && to.bits === 64 ? from(isRaw) : { checks: [], result: "bad" };
+        case "intToPtr":
+          return to.k === "raw" ? from((t) => t.k === "int" && t.bits === 64) : { checks: [], result: "bad" };
         case "toInt32":
           return to.k === "int" && to.bits === 32 ? from(isFloat) : { checks: [], result: "bad" };
       }
@@ -150,7 +154,7 @@ export const typeLOp = (
     }
     case "select": {
       const ta = typeOf(op.a);
-      return { checks: [{ v: op.c, ok: (t) => lEqual(t, L_I1) }, ...same(op.a, op.b, () => true)], result: ta ?? "bad" };
+      return { checks: [{ v: op.c, ok: (t) => lEqual(t, L_I1) }, ...same(op.a, op.b, (t) => !isRc(t))], result: ta ?? "bad" };
     }
     case "boxInt32":
       return { checks: [{ v: op.a, ok: (t) => lEqual(t, L_I32) }], result: L_VALUE };
@@ -201,6 +205,10 @@ export const typeLOp = (
       return { checks: [{ v: op.ptr, ok: isRaw }], result: op.ty.k === "tuple" ? "bad" : op.ty };
     case "storeRaw":
       return { checks: [{ v: op.ptr, ok: isRaw }, { v: op.val, ok: (t) => t.k !== "tuple" }], result: null };
+    case "loadRawOwned":
+      return { checks: [{ v: op.ptr, ok: isRaw }], result: isRc(op.ty) ? op.ty : "bad" };
+    case "storeRawOwned":
+      return { checks: [{ v: op.ptr, ok: isRaw }, { v: op.val, ok: isRc }], result: null };
     case "icRead":
       return {
         checks: [],
@@ -235,7 +243,7 @@ export const typeLOp = (
       if (def === undefined || def.effects.throws || def.params.length !== op.args.length) return { checks: [], result: "bad" };
       return {
         checks: op.args.map((v, i) => ({ v, ok: (t: LType) => lSubtype(t, fromMachineOrJsL(def.params[i]!)) })),
-        result: def.result === null ? null : fromMachineOrJsL(def.result),
+        result: def.result === null || def.result.k === "never" ? null : fromMachineOrJsL(def.result),
       };
     }
     case "coroResume":

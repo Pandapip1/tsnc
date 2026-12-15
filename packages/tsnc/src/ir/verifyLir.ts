@@ -5,7 +5,7 @@ import { CELL_KINDS } from "./tables.js";
 import { calleeArgChecks, calleeDecl, convOf, GENERIC_CLOSURE, isRc, lEqual, lSubtype, lSuccs, typeLOp } from "./lirTypes.js";
 import type { Check } from "./lirTypes.js";
 import { checkBalance } from "./balance.js";
-import { blockId, cfgOf, dominates } from "./skeleton.js";
+import { blockId, cfgOf, dominates, intFits } from "./skeleton.js";
 import type { BlockId, Cfg, ValueId } from "./skeleton.js";
 
 type Def =
@@ -62,8 +62,10 @@ export const opOperands = (op: LOp): readonly ValueId[] => {
     case "storeSlot":
       return [op.obj, op.slot, op.val];
     case "loadRaw":
+    case "loadRawOwned":
       return [op.ptr];
     case "storeRaw":
+    case "storeRawOwned":
       return [op.ptr, op.val];
     case "alloc":
       return [op.shape];
@@ -123,7 +125,7 @@ const implied = (t: TagTest): readonly TagTest[] =>
 
 const RC_PRODUCERS: ReadonlySet<LOp["op"]> = new Set([
   "alloc", "allocVar", "allocReuse", "staticCell", "valueConst", "retain", "boxInt32", "boxF64", "boxBool", "boxRef",
-  "unboxRef", "loadField", "loadSlot", "loadRaw", "callRuntimeNT", "extract", "exnValue",
+  "unboxRef", "loadField", "loadSlot", "loadRaw", "loadRawOwned", "callRuntimeNT", "extract", "exnValue",
 ]);
 const isRcType = (t: LType | undefined): boolean => t !== undefined && isRc(t);
 const canonicalFloat = (bits: 32 | 64, raw: bigint): boolean => {
@@ -266,17 +268,28 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
       if (ty.result === "bad" && allDefined && inst.op.op !== "extract") report("L4", "badRef", where);
       if (ty.result !== "bad" && (ty.result === null) !== (inst.result === null)) report("L4", "resultPresence", where);
       if (inst.op.op === "exnValue" && blk.extra.k === "normal") report("L7", "exnValueInNormal", where);
-      if (inst.op.op === "storeField" || inst.op.op === "storeSlot" || inst.op.op === "initField" || inst.op.op === "storeRaw") {
+      if (
+        inst.op.op === "storeField" ||
+        inst.op.op === "storeSlot" ||
+        inst.op.op === "initField" ||
+        inst.op.op === "storeRaw" ||
+        inst.op.op === "storeRawOwned"
+      ) {
         const val = inst.op.val;
         if (typeOf(val)?.k === "stack") report("L6", "stackEscapes", where, [val]);
       }
       if (inst.op.op === "storeRaw" && isRcType(typeOf(inst.op.val))) report("L16", "storeRawRc", where, [inst.op.val]);
-      const rawArith = inst.op.op === "conv" && (inst.op.to.k === "raw" || typeOf(inst.op.a)?.k === "raw");
-      if ((inst.op.op === "loadRaw" || inst.op.op === "storeRaw" || inst.op.op === "intrinsic" || rawArith) && !intrinsicModule)
+      const rawConv = inst.op.op === "conv" && (inst.op.o === "ptrToInt" || inst.op.o === "intToPtr");
+      const intrinsicOnly = ["loadRaw", "storeRaw", "loadRawOwned", "storeRawOwned", "intrinsic"].includes(inst.op.op);
+      if ((intrinsicOnly || rawConv) && !intrinsicModule)
         report("L11", "notIntrinsicModule", where);
       if (inst.op.op === "float" && !canonicalFloat(inst.op.bits, inst.op.raw)) report("L14", "nanNotCanonical", where);
+      if (inst.op.op === "intrinsic" && intrinsics[inst.op.id]?.result?.k === "never" && !(i === blk.insts.length - 1 && blk.term.t === "trap"))
+        report("L4", "neverFollow", where);
+      if (inst.op.op === "int" && !intFits(inst.op.bits, inst.op.v)) report("L4", "constRange", where);
       if (inst.result !== null && isRcType(types.get(inst.result)) && !RC_PRODUCERS.has(inst.op.op))
         report("L15", "rcProducer", where, [inst.result]);
+      if (inst.op.op === "intrinsic" && inst.result !== null && isRcType(types.get(inst.result))) report("L4", "rcResult", where);
       if (inst.op.op === "callRuntimeNT") {
         const rt = module.runtimeFns[inst.op.fn];
         if (rt !== undefined && (rt.mayThrow || rt.mayCallJs)) report("L4", "callForm", where);
@@ -291,7 +304,11 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
     const callArgs = term.t === "invoke" || term.t === "tailCall" ? term.args : [];
     tupleCheck(operands, tw);
     if (term.t === "branch") runChecks([{ v: term.cond, ok: (t) => t.k === "int" && t.bits === 1 }], tw);
-    if (term.t === "switchInt") runChecks([{ v: term.on, ok: (t) => t.k === "int" }], tw);
+    if (term.t === "switchInt") {
+      runChecks([{ v: term.on, ok: (t) => t.k === "int" }], tw);
+      const on = typeOf(term.on);
+      if (on?.k === "int" && term.cases.some((c) => !intFits(on.bits, c.v))) report("L4", "constRange", tw);
+    }
     if (term.t === "throw") runChecks([{ v: term.v, ok: (t) => t.k === "value" }], tw);
     if (term.t === "resume") runChecks([{ v: term.e, ok: (t) => t.k === "exn" }], tw);
     if (term.t === "return") {

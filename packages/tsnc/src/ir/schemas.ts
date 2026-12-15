@@ -170,6 +170,7 @@ export const hTypeSch = S.sum(
   c("dynEnv"),
   c("iterRecord", f("async", bool)),
   c("forInIter"),
+  c("cell", f("kinds", S.list(cellKind))),
 );
 
 const key = S.sum("k", c("name", f("s", str)), c("index", f("i", int)), c("symbol", f("wk", wellKnown)), c("value", f("v", V)));
@@ -233,7 +234,8 @@ const hOpCommonCases = [
   c("setPrototype", f("obj", V), f("proto", V)),
   c("copyDataProperties", f("target", V), f("src", V), f("excluded", S.list(key))),
   c("newObject", f("proto", S.or(V, S.enum("objectPrototype", "null"))), f("predicted", S.opt(shape))),
-  c("newArray", f("elems", S.list(S.or(S.enum("hole"), arg)))),
+  c("newArray", f("elems", S.list(S.or(S.enum("hole"), V)))),
+  c("newArraySpread", f("before", S.list(S.or(S.enum("hole"), V))), f("spread", V), f("after", S.list(S.or(S.enum("hole"), arg)))),
   c("restArray", f("from", int)),
   c("argumentsObject", f("mapped", S.opt(S.list(S.id("bind", bindingId))))),
   c("call", f("callee", V), f("thisArg", V), f("args", args)),
@@ -367,7 +369,22 @@ export const bindingSch = S.rec(
   ),
 );
 
-export const lTypeSch: Sch<LType> = S.sum(
+const INT_BITS = [1, 8, 16, 32, 64] as const;
+const FLOAT_BITS = [32, 64] as const;
+const widthSch = <const N extends number>(prefix: string, widths: readonly N[]): Sch<N> => ({
+  atomic: true,
+  print: (v) => `${prefix}${v}`,
+  parse: (p) => {
+    const w = p.word();
+    return widths.find((n) => `${prefix}${n}` === w) ?? p.fail(`one of ${widths.map((n) => `${prefix}${n}`).join("|")}`);
+  },
+  starts: (t) => t.k === "word" && widths.some((n) => `${prefix}${n}` === t.s),
+  is: (v): v is N => widths.some((n) => n === v),
+});
+const intBits = widthSch("i", INT_BITS);
+const floatBits = widthSch("f", FLOAT_BITS);
+
+const lTypeLong: Sch<LType> = S.sum(
   "k",
   c("int", f("bits", S.nums(1, 8, 16, 32, 64))),
   c("float", f("bits", S.nums(32, 64))),
@@ -379,10 +396,23 @@ export const lTypeSch: Sch<LType> = S.sum(
   c("tuple", f("elems", S.list(S.lazy(() => lTypeSch)))),
 );
 
+export const lTypeSch: Sch<LType> = {
+  print: (v, c) => (v.k === "int" ? intBits.print(v.bits, c) : v.k === "float" ? floatBits.print(v.bits, c) : lTypeLong.print(v, c)),
+  parse: (p) => {
+    const t = p.peek();
+    if (intBits.starts(t)) return { k: "int", bits: intBits.parse(p) };
+    if (floatBits.starts(t)) return { k: "float", bits: floatBits.parse(p) };
+    if (p.isWord("int") || p.isWord("float")) p.fail("a short width spelling such as i32 or f64");
+    return lTypeLong.parse(p);
+  },
+  starts: (t) => intBits.starts(t) || floatBits.starts(t) || lTypeLong.starts(t),
+  is: (v): v is LType => lTypeLong.is(v),
+};
+
 export const LOP_NAMES = [
   "int", "float", "valueConst", "staticCell", "iarith", "iarithOvf", "extract", "icmp", "farith", "fcmp", "conv", "select",
   "boxInt32", "boxF64", "boxBool", "boxRef", "unboxInt32", "unboxF64", "unboxBool", "unboxRef", "tagTest", "kindTest",
-  "loadField", "storeField", "initField", "loadSlot", "storeSlot", "loadShape", "loadRaw", "storeRaw", "icRead", "clearField",
+  "loadField", "storeField", "initField", "loadSlot", "storeSlot", "loadShape", "loadRaw", "storeRaw", "loadRawOwned", "storeRawOwned", "icRead", "clearField",
   "clearSlot", "alloc", "allocVar", "allocStack", "retain", "release", "releaseReuse", "allocReuse", "callRuntimeNT",
   "intrinsic", "coroResume", "coroDone", "coroPromise", "exnValue",
 ] as const;
@@ -390,8 +420,8 @@ export const LOP_NAMES = [
 const layout = S.id("layout", layoutId);
 export const lOpSch: SumSch<LOp> = S.sum(
   "op",
-  c("int", f("bits", S.nums(1, 8, 16, 32, 64)), f("v", S.bigint)),
-  c("float", f("bits", S.nums(32, 64)), f("raw", S.dep((r) => (r["bits"] === 32 ? S.f32bits : S.f64bits)))),
+  c("int", f("bits", intBits), f("v", S.bigint)),
+  c("float", f("bits", floatBits), f("raw", S.dep((r) => (r["bits"] === 32 ? S.f32bits : S.f64bits)))),
   c("valueConst", f("raw", S.bigint)),
   c("staticCell", f("sym", symbolSch)),
   c("iarith", f("o", S.enum("add", "sub", "mul", "sdiv", "udiv", "srem", "urem", "and", "or", "xor", "shl", "ashr", "lshr")), f("a", V), f("b", V)),
@@ -400,7 +430,7 @@ export const lOpSch: SumSch<LOp> = S.sum(
   c("icmp", f("o", S.enum("eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge")), f("a", V), f("b", V)),
   c("farith", f("o", S.enum("add", "sub", "mul", "div", "rem", "neg")), f("a", V), f("b", S.opt(V))),
   c("fcmp", f("o", S.enum("oeq", "one", "olt", "ole", "ogt", "oge", "ueq", "une", "uno")), f("a", V), f("b", V)),
-  c("conv", f("o", S.enum("zext", "sext", "trunc", "sitofp", "uitofp", "fptosi", "fpext", "fptrunc", "bitcast", "toInt32")), f("a", V), f("to", lTypeSch)),
+  c("conv", f("o", S.enum("zext", "sext", "trunc", "sitofp", "uitofp", "fptosi", "fpext", "fptrunc", "bitcast", "toInt32", "ptrToInt", "intToPtr")), f("a", V), f("to", lTypeSch)),
   c("select", f("c", V), f("a", V), f("b", V)),
   c("boxInt32", f("a", V)),
   c("boxF64", f("a", V)),
@@ -420,6 +450,8 @@ export const lOpSch: SumSch<LOp> = S.sum(
   c("loadShape", f("a", V)),
   c("loadRaw", f("ptr", V), f("offset", int), f("ty", lTypeSch)),
   c("storeRaw", f("ptr", V), f("offset", int), f("val", V)),
+  c("loadRawOwned", f("ptr", V), f("offset", int), f("ty", lTypeSch)),
+  c("storeRawOwned", f("ptr", V), f("offset", int), f("val", V)),
   c("icRead", f("site", S.id("ic", icSiteId)), f("entry", int), f("field", S.enum("shape", "slot", "holder", "accessor"))),
   c("clearField", f("base", V), f("layout", layout), f("field", int)),
   c("clearSlot", f("obj", V), f("slot", V)),
@@ -479,6 +511,7 @@ export const blockKindSch = S.sum("k", c("normal"), c("cleanup"), c("catch"));
 
 export const sourceFileSch = S.rec(f("id", S.id("file", fileId)), f("path", str), f("importsIntrinsics", bool));
 export const envLayoutSch = S.rec(f("id", S.id("envl", envLayoutId)), f("slots", S.list(S.rec(f("binding", S.id("bind", bindingId)), f("name", str)))));
+export const blockOriginSch = S.opt(S.rec(f("func", S.id("fn", funcId)), f("block", S.id("b", blockId))));
 export const resumeLinkSch = S.rec(f("func", func), f("resume", S.id("r", resumeId)));
 
 export const layoutSch = S.rec(

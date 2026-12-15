@@ -47,7 +47,7 @@ export type IArithOp = "add" | "sub" | "mul" | "sdiv" | "udiv" | "srem" | "urem"
 export type ICmpOp = "eq" | "ne" | "slt" | "sle" | "sgt" | "sge" | "ult" | "ule" | "ugt" | "uge";
 export type FArithOp = "add" | "sub" | "mul" | "div" | "rem" | "neg";
 export type FCmpOp = "oeq" | "one" | "olt" | "ole" | "ogt" | "oge" | "ueq" | "une" | "uno";
-export type ConvOp = "zext" | "sext" | "trunc" | "sitofp" | "uitofp" | "fptosi" | "fpext" | "fptrunc" | "bitcast" | "toInt32";
+export type ConvOp = "zext" | "sext" | "trunc" | "sitofp" | "uitofp" | "fptosi" | "fpext" | "fptrunc" | "bitcast" | "toInt32" | "ptrToInt" | "intToPtr";
 export type TagTest = "int32" | "double" | "number" | "cell" | "undefined" | "null" | "undefinedOrNull" | "bool" | "empty";
 export type IcField = "shape" | "slot" | "holder" | "accessor";
 
@@ -82,6 +82,8 @@ export type LOp =
   | { readonly op: "loadShape"; readonly a: ValueId }
   | { readonly op: "loadRaw"; readonly ptr: ValueId; readonly offset: number; readonly ty: LType }
   | { readonly op: "storeRaw"; readonly ptr: ValueId; readonly offset: number; readonly val: ValueId }
+  | { readonly op: "loadRawOwned"; readonly ptr: ValueId; readonly offset: number; readonly ty: LType }
+  | { readonly op: "storeRawOwned"; readonly ptr: ValueId; readonly offset: number; readonly val: ValueId }
   | { readonly op: "icRead"; readonly site: IcSiteId; readonly entry: number; readonly field: IcField }
   | { readonly op: "clearField"; readonly base: ValueId; readonly layout: LayoutId; readonly field: number }
   | { readonly op: "clearSlot"; readonly obj: ValueId; readonly slot: ValueId }

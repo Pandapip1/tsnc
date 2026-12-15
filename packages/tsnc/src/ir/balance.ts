@@ -45,7 +45,8 @@ const invalidatesLoads = (op: LOp): boolean =>
   op.op === "storeSlot" ||
   op.op === "clearField" ||
   op.op === "clearSlot" ||
-  op.op === "storeRaw";
+  op.op === "storeRaw" ||
+  op.op === "storeRawOwned";
 
 type InstOwnership = {
   readonly consumes: readonly ValueId[];
@@ -74,6 +75,10 @@ const ownershipOf = (op: LOp, rc: (v: ValueId) => boolean, module: LModule): Ins
     case "allocReuse":
     case "exnValue":
       return { consumes: [], borrows: rcOnly(opOperands(op)), result: "owned" };
+    case "loadRawOwned":
+      return { consumes: [], borrows: [], result: "owned" };
+    case "storeRawOwned":
+      return { consumes: rcOnly([op.val]), borrows: [], result: "none" };
     case "loadField":
       return { consumes: [], borrows: rcOnly([op.base]), result: "borrow" };
     case "loadSlot":
