@@ -6,6 +6,15 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### EM1. CLI names for the stage outputs
+
+The U1i e2e runner asks tsnc for each stage's output with `--emit=hir`, `--emit=lir` and `--emit=perceus`, so a failure can name its stage.
+
+- **A. Keep those names** as tsnc's `--emit` values (rustc-style flags, D33). Cost: three emit kinds to keep stable for tools.
+- **B. No emit flags for stages:** the failing stage comes from a field on the JSON diagnostic (D33). Cost: the runner cannot ask for an intermediate output when nothing failed.
+
+Recommendation: **A**.
+
 ### WA1. wasm32 cannot follow D63 and D97 as written (llc 23.1.5)
 
 From U1e. x86_64 Linux, aarch64 Linux and windows-gnu are fine. On wasm32:
