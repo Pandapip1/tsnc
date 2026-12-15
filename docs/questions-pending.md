@@ -215,3 +215,12 @@ Recommendation: **B**.
 Recommendation: **A**, and the 5.8 example is regenerated to match.
 
 Path parts use `SourceFile.path` without its extension, split on `/`; the version is not in the symbol (it goes to the ELF version script, D68).
+
+### SC1. Holes in static arrays (D150)
+
+From the review of `ir-d150`. A static `array` cell (D150) lists its elements as slots. Section 3.1 has an internal `empty` word that marks a hole in a holey array. No D-record says whether a static array may contain holes.
+
+- **A. Static arrays may hold holes** (`empty` in an element slot), so array literals with elisions (`[1, , 3]`) can be static cells. Cost: the static-array element type admits `empty`, and the runtime's holey-array handling applies to static arrays too.
+- **B. No holes in static arrays:** an array literal with elisions is built at run time. Cost: those literals are never static cells.
+
+Recommendation: **A**: one array representation whether static or not (principle 7).
