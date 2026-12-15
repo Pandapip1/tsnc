@@ -197,8 +197,6 @@ export type External = {
 
 export type StaticSlot = { readonly k: "immediate"; readonly raw: bigint } | { readonly k: "cell"; readonly cell: StaticCellId };
 
-export type StaticElem = StaticSlot | { readonly k: "hole" };
-
 export type CookedEntry = { readonly k: "string"; readonly cell: StaticCellId } | { readonly k: "undefined" };
 
 export type StaticCell =
@@ -207,7 +205,7 @@ export type StaticCell =
   | { readonly k: "templateObject"; readonly cooked: readonly CookedEntry[]; readonly raw: readonly StaticCellId[] }
   | { readonly k: "object"; readonly shape: ShapeId; readonly slots: readonly StaticSlot[] }
   | { readonly k: "function"; readonly shape: ShapeId; readonly runs: RuntimeFnId; readonly slots: readonly StaticSlot[] }
-  | { readonly k: "array"; readonly shape: ShapeId; readonly elems: readonly StaticElem[] };
+  | { readonly k: "array"; readonly shape: ShapeId; readonly elems: readonly StaticSlot[] };
 
 export type ResumeSig = {
   readonly func: FuncId;

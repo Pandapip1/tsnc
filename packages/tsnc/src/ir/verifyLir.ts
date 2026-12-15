@@ -1,6 +1,6 @@
 import type { LirDiagnostic, LirFuncDiagnostic, LirModuleDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
 import type { VerifyContext } from "./verifyHir.js";
-import type { LBlock, LFunc, LModule, LOp, LTerm, LType, StaticElem, TagTest } from "./lir.js";
+import type { LBlock, LFunc, LModule, LOp, LTerm, LType, StaticSlot, TagTest } from "./lir.js";
 import type { CellKind, IntrinsicDef } from "./tables.js";
 import { propKeyStrings, shapeStrings } from "./tables.js";
 import { CELL_KINDS } from "./tables.js";
@@ -147,6 +147,7 @@ const canonicalFloat = (bits: 32 | 64, raw: bigint): boolean => {
 };
 
 const UNDEFINED_BITS = 0xan;
+const EMPTY_BITS = 0x0n;
 
 const twinUnion = (module: LModule, of: LFunc["id"]): readonly { readonly v: ValueId; readonly ty: LType }[] | null => {
   const slots: { v: ValueId; ty: LType }[] = [];
@@ -604,10 +605,10 @@ export const verifyStaticCells = (module: LModule): readonly LirModuleDiagnostic
   const cellOk = (id: number): boolean => id >= 0 && id < cells.length;
   const isString = (id: number): boolean => cells[id]?.k === "string";
   const shapeOk = (s: number): boolean => s >= 0 && s < module.shapes.length;
-  const slotsBad = (slots: readonly StaticElem[]): StaticWhy | null => {
+  const slotsBad = (slots: readonly StaticSlot[], holes: boolean): StaticWhy | null => {
     for (const slot of slots) {
       if (slot.k === "cell" && !cellOk(slot.cell)) return "badRef";
-      if (slot.k === "immediate" && !isValidImmediate(slot.raw)) return "notImmediate";
+      if (slot.k === "immediate" && !isValidImmediate(slot.raw) && !(holes && slot.raw === EMPTY_BITS)) return "notImmediate";
     }
     return null;
   };
@@ -625,12 +626,12 @@ export const verifyStaticCells = (module: LModule): readonly LirModuleDiagnostic
       case "object":
       case "array": {
         if (!shapeOk(cell.shape)) return [diag(i, "badRef")];
-        const bad = slotsBad(cell.k === "object" ? cell.slots : cell.elems);
+        const bad = cell.k === "object" ? slotsBad(cell.slots, false) : slotsBad(cell.elems, true);
         return bad === null ? [] : [diag(i, bad)];
       }
       case "function": {
         if (!shapeOk(cell.shape) || module.runtimeFns[cell.runs] === undefined) return [diag(i, "badRef")];
-        const bad = slotsBad(cell.slots);
+        const bad = slotsBad(cell.slots, false);
         return bad === null ? [] : [diag(i, bad)];
       }
     }
