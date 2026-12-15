@@ -6,114 +6,85 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
-### CV1. What sits under the condvar interface on hosted OSes (D226)
+### CV7. How Windows implements the condvar interface (D226, D231)
 
-D226 puts one condvar interface in the shim on every target. On Linux, macOS, the BSDs and Windows the shim uses libuv today (event-loop decision, D181).
+D231 says plain libc under the interface on hosted OSes. On Windows the C runtime (msvcrt for windows-gnu, D190; the MSVC runtime for windows-msvc, D65) has no `poll`, and its file, pipe and console handles cannot be waited on through libc; Winsock's `WSAPoll` covers sockets only. libc alone cannot implement the interface there (docs/condvar.md).
 
-- **A. libuv stays as the backend:** submitting an operation is a libuv request; sleeping is `uv_run(UV_RUN_ONCE)` until a completion callback marks the operation done; the runtime never sees libuv. Cost: libuv's loop and threadpool stay underneath (a loop inside the "no event loop" design, hidden behind the interface); fs operations still run on libuv's threadpool.
-- **B. Own backends per OS family** (epoll or io_uring on Linux, kqueue on macOS and the BSDs, IOCP on Windows) behind the interface; libuv goes away. Cost: four backends to write and test; file I/O needs threads or io_uring where the OS has no async file I/O.
-- **C. Blocking calls on worker threads,** each completing by signalling a real condition variable the main thread sleeps on. Cost: a thread per in-flight operation or a pool; cross-thread handoff of completions (raw memory only, D185); no threads at all on wasi and bare metal, so a second implementation there anyway.
+- **A. I/O completion ports** (`CreateIoCompletionPort`, overlapped `ReadFile`/`WriteFile`/`WSARecv`, `GetQueuedCompletionStatusEx` as the sleep with the earliest timer as its timeout). Cost: Win32 calls, not libc; but it is Windows' own completion model, which matches "issue, then sleep until a completion" exactly, and it covers files, pipes and sockets alike.
+- **B. `WaitForMultipleObjects` over event handles** of overlapped operations. Cost: at most 64 handles per wait, so many pending operations need several waits or threads.
+- **C. `WSAPoll` for sockets, and blocking calls for files, pipes and the console** (as CV8 does for regular files on POSIX). Cost: pipes and the console block the whole program; child-process pipes can deadlock against the child.
+- **D. Async I/O unsupported on Windows** until a Win32 layer is approved. Cost: a fence (principle 3) on one of the first-tested targets.
 
-Recommendation: **A** now (the shim already links libuv through pkg-config, D181), with B as a later replacement behind the same interface if libuv's loop gets in the way.
+Recommendation: **A**, as the Windows implementation behind the same interface (principle 7: one abstraction, one implementation per platform).
 
-### CV2. In what order woken completions resume their continuations (D226)
+### CV8. libc calls that block (D231)
 
-D226 makes the program sleep until a completion wakes it. When several operations are pending, something decides which continuation runs next. EL1's idea (a19cbb8) assumed a compiler-fixed order; D144 chose arrival order.
+Under libc, `poll` reports regular files always ready, and `getaddrinfo` has no nonblocking form. Node runs both on libuv's threadpool, so they never stall the program.
 
-- **A. Issue order:** a continuation runs when its operation and every operation issued before it have completed. Cost: deterministic given the input (19.5 holds for issued requests), but it can hang where Node finishes (CV3), and a fast reply waits for every slower one issued before it.
-- **B. Arrival order:** whichever completion wakes the program first resumes first, as Node does. Cost: no hang, but async runs differ between runs (collection timing, WeakRef, FinalizationRegistry), as 19.5 says today.
-- **C. Issue order inside a compiled loop-and-wait, arrival order elsewhere** (D144 as it stood, with the condvar mechanism). Cost: two orders; most real fan-outs read a body after the await, so most code gets arrival order.
+- **A. Call them at issue time, blocking:** the operation completes before control returns. Cost: a slow disk, a network file system or a slow DNS server stalls the whole program for that call; results are the same, only timing differs from Node.
+- **B. A small pool of helper threads (pthreads, part of libc)** that runs blocking calls and wakes the sleep through the self-pipe. Cost: threads in the shim, a cross-thread handoff of completions (raw memory only, D185), and no threads on wasi or bare metal, so a second path there.
+- **C. `io_uring` on Linux** for files, A elsewhere. Cost: a Linux-only path beside libc (principle 7), and not libc.
 
-Recommendation: **B**, since it is the only option that never hangs a program that Node runs to completion; A only if the user ranks determinism above that, with CV3 answered.
+Recommendation: **A**, which is what "libc" gives; B if real programs stall.
 
-### CV3. The hang EL1 found (D226)
+### MS1. Machine signatures in HIR (D219)
 
-Under issue order (CV2 A) a program can hang where Node finishes: request 1 waits on a peer that answers only after request 2's continuation sends something, and request 2's continuation waits for request 1 to complete first. The compiler cannot rule this out when the peer is outside the process. Only matters if CV2 is A.
+D219 gives functions in intrinsic-using modules machine signatures from their TS parameter types, direct entries only. Three parts are open.
 
-- **A. It is the semantics:** documented, and a program that needs another order must await in that order. Cost: a silent hang on valid programs that Node runs; D17's differential tests flag them; a known gap that needs the user's explicit OK (principles 3 and 5).
-- **B. Detect it at run time:** when every pending operation is waiting and the oldest has not completed while younger ones have, resume the younger ones anyway (fall back to arrival order). Cost: the order then depends on timing again, only in that case; a repair step after the real mechanism (principle 2).
-- **C. Reject at compile time** any fan-out whose continuations issue I/O before every earlier request has completed. Cost: rejects most real fan-outs (a fence, principle 3).
+- **Part 1, which functions are direct-only:** **A.** those whose annotations name a machine type or `Cell<K>`; **B.** every function in an intrinsic module. Cost of B: ordinary JS helpers in the runtime lose their generic entry and cannot be passed as values.
+- **Part 2, the shape:** `HFuncBase` gains `result: HType | null` and `entries: "both" | "direct"`, with each parameter typed `machine`, `cell` or `value`. Cost: two new fields that every pass and the text form carry.
+- **Part 3, how they are called:** **A.** a new op `callDirect { func, args }`; **B.** `callKnown` with typed arguments. A direct-only function is never a JS value (H15), and recursion through `callDirect` needs no box (unlike D220). Cost of A: one more call op; cost of B: `callKnown`'s typing rules depend on the callee's entries.
 
-Recommendation: none of A to C is clean; if CV2 is A, **A** with the user's explicit OK, since B is a hidden repair and C a fence. Answering CV2 with B removes the question.
+Recommendation: **1A, the part 2 shape, 3A**.
 
-### CV4. Node's phase order under the condvar loop (D142, D226)
+### NC1. A nested direct-only function that captures (fence, MS1)
 
-Node runs, per loop turn: `process.nextTick` callbacks and promise jobs after each callback, then timers, pending I/O callbacks, poll (I/O completions), `setImmediate` (check), close callbacks. D142 treats Node-fixed orders (same-deadline timers, nextTick before promise jobs) as sequential. Node's own tests check some of these relative orders (for example `setImmediate` against `setTimeout(0)` inside an I/O callback).
+A direct-only function (MS1) has no closure cell, so a nested one that captures variables has nowhere to keep them. The U1b proposal makes that a D126 error "for now".
 
-- **A. Keep Node's phases as a fixed sequence in each wake-up:** after waking, run expired timers, then completions, then immediates, then close callbacks, draining nextTick and promise jobs after each callback. Cost: the condvar loop carries Node's phase structure; Node's ordering tests pass.
-- **B. One queue:** nextTick and promise jobs keep their ECMA-262 and Node order (D142), but timers, completions and immediates run in one order (by CV2's rule, timers by deadline). Cost: Node tests that check phase order fail and count as failures (D16 counts everything); programs that rely on `setImmediate` running after I/O callbacks behave differently.
-- **C. Only what D142 fixes:** nextTick before promise jobs and same-deadline timers in creation order; everything else follows CV2. Cost: as B, with fewer guarantees written down.
+- **A. Allow it with an explicit environment parameter:** the captured values are passed as extra machine or cell parameters at each `callDirect`. Cost: lambda lifting in HIR.
+- **B. A D126 error with no planned end.** Cost: a fence (principle 3) that needs the user's OK, as D135 and D136 did.
+- **C. Nested direct-only functions may not capture,** stated as a language rule for intrinsic modules (an error naming the captured binding). Cost: a restriction on runtime source, not a gap that later work closes.
 
-Recommendation: **A**, so Node's test suite (the correctness requirement on the Node APIs we implement) keeps its expectations.
+Recommendation: **A** when nested direct-only functions are needed; until then **C**, which states a rule rather than a temporary gap.
 
-### CV5. Sources with no end, and timers, under the condvar loop (D226)
+### RS1. Where runtime machine state lives
 
-EL1's issue-all-then-wait form covers requests that complete once. Servers accepting connections, stdin, signals, child-process events, IPC messages and intervals produce events with no fixed count, and timers complete at a deadline rather than when issued.
+The runtime keeps machine-typed state across calls (page tables, free lists, the overflow side table of D109, the remembered set of D183).
 
-- **A. Each source is an operation re-issued after every event:** an accept, a read or a signal wait is issued, completes once, and its continuation issues the next one; timers are operations completing at their deadline, and the sleep's timeout is the earliest deadline. Cost: one completion per event; the order between sources follows CV2.
-- **B. Sources are registered once** and deliver events into the loop until closed; only one-shot requests use issue-then-wait. Cost: two kinds of completion in the interface.
-
-Recommendation: **A**: one kind of operation in the interface, and every event still passes through the same wake-up.
-
-### CV6. Does D133's race check change now that tsnc fixes the order? (D133, D142, D226)
-
-docs/condvar.md: under a fixed order (CV2 A), tsnc's own runs never show a race as nondeterminism, but other implementations (Node) order the same program differently, which is what D142's "depends on the implementation" counts.
-
-- **A. Unchanged:** D133 still proves commutativity under every implementation-dependent order; a racing program is a compile error even though tsnc's runs would be stable. Cost: none beyond today's plan.
-- **B. Narrow it to the orders tsnc can produce:** with CV2 A that leaves only sources with no end (CV5) and timers. Cost: programs that race under Node compile under tsnc and behave differently from Node (D17 flags them); "proven freedom from races" then means freedom under tsnc only.
-
-Recommendation: **A**, since D133's definition is about implementations, not about tsnc's own scheduler.
-
-### EX1. May some externals be declared as not calling JS? (21.3)
-
-From U1c and the IR agent. 21.3 declares externals as `{ sym; sig; mayThrow }   // napi_* and C++; all effects assumed`, and requires `invoke` exactly for `mayThrow || mayCallJs` callees. "All effects assumed" includes calling JS, so every external needs `invoke`, even a nounwind C function such as a D201 `c` intrinsic row (libuv, ICU, the shim).
-
-- **A. Externals get the same effect fields as `RuntimeFn`** (`mayThrow`, `mayCallJs`, optionally `allocates`/`reads`/`writes`), dropping "all effects assumed"; `callRuntimeNT` becomes `callNT` naming either a runtime function or an external. `invoke` of an external with neither flag set is an L4 `callForm` error. Cost: one op renamed; externals' effects must be declared honestly (napi functions that call JS keep `mayCallJs`).
-- **B. Keep externals as "all effects assumed", always `invoke`;** C functions that cannot throw or call JS are declared as `RuntimeFn` entries named by their C symbol. Cost: "runtime function" also covers plain C functions.
-- **C. A separate `callExternalNT` op** alongside `callRuntimeNT`, plus A's effect fields. Cost: a near-duplicate op pair.
+- **A. A module-level machine-typed `let` becomes a static data word** in the image, with a new HIR binding home and LIR load and store ops. Cost: a new home and two ops; module state reads like TS.
+- **B. `runtimeRoot(): ptr`,** a raw block whose offsets are laid out by hand. Cost: offsets written and kept in step by hand; no types.
+- **C. A root `ptr` parameter on every runtime function.** Cost: every call passes it; generated code too.
 
 Recommendation: **A**.
 
-### TP1. Should HIR require a tag proof before an unbox intrinsic? (L5)
+### RW2. Cell identity and page (D204)
 
-From the U1c review. LIR's L5 requires an unbox (`unboxInt32`, `unboxF64`, `unboxBool`, `unboxRef`) to be preceded by a branch on a tag test proving the tag (and kind). HIR has no such rule, so runtime source can call an unbox intrinsic with no proof: it passes the HIR verifier and then fails L5 after lowering (a compiler bug under section 1). Until LW3/HB2 give runtime code a way to branch, unbox rows are a D126 error.
+D204 gives typed header access. The allocator, the page table (D209) and the collector also need a cell's page, a stable key for side tables (D109's overflow table) and the memory of a cell being freed.
 
-- **A. An H rule mirroring L5:** an unbox intrinsic must be dominated by a branch on the matching tag test, checked in HIR, so the mistake is reported against the runtime source. Cost: the proof analysis exists in both IRs.
-- **B. Only L5:** a missing proof is reported after lowering, mapped back to the HIR call's span. Cost: the error surfaces one stage late, through lowering.
-- **C. Unbox intrinsics take the tag test themselves** (a checked unbox that branches to a failure path). Cost: a different intrinsic shape; the check costs a branch at every unbox.
+- **A. Three intrinsics:** `cellPage(ref): ptr`, `cellKey(ref): i64`, and `retireCell(ref owned): ptr`, which consumes the last reference and returns the cell's memory as `raw` for the allocator. Cost: three typed escape points, each with one purpose; no general ref-to-raw conversion.
+- **B. `cellAddress(ref): raw`** (RW1's option A). Cost: the general conversion D204 chose against.
+- **C. The slow paths take `raw`** from the lowering. Cost: as RW1 B; runtime entries split between `ref` and `raw`.
 
-Recommendation: **A**, since the user writes HIR-level runtime code and principle 6 says catch it where it is written.
+Recommendation: **A**.
 
-### LB1. How the LLVM bindings proof judges a leak (D19, D105)
+### FA1. Cell body and tail access, and allocation
 
-From the `llvm-proof` review. The dispose-loop check allows 32 MiB of RSS growth over 5000 iterations, but the node-addon-api leak it was written to catch grew 18.0 MiB, so the check passes with the bug present. With the fix, a longer run steps up about 6 MiB between 5500 and 15500 iterations (allocator warm-up) and is then flat to 30500.
+Runtime code must read and write a cell's fields and its variable tail (strings, arrays, slot arrays) and allocate cells of each layout.
 
-- **A. Bound the growth after warm-up:** run long enough (for example 30500 iterations), and require growth over the second half to stay under a small bound (for example 1 MiB). Cost: a longer proof run.
-- **B. Fit a slope over the whole curve** and require it to be near zero. Cost: a statistical threshold to choose.
-- **C. Count live LLVM objects** through the binding instead of RSS (no wrappers left after dispose and GC). Cost: needs a counting hook in the binding; RSS no longer measured.
+- **A. D122's layout table generates intrinsic rows per layout** (typed field loads and stores, allocation), plus LIR ops `loadElem` and `storeElem` for tails. Cost: generated rows and two ops.
+- **B. Layouts as TS types on `Cell<K>`,** lowered by the frontend from property access. Cost: TS types gain semantics in intrinsic modules (against D7's "types are hints").
+- **C. Hand-written rows per field.** Cost: many rows kept in step with the layouts by hand.
 
-Recommendation: **A**, plus C later when the binding can count.
+Recommendation: **A**.
 
-### GL1. How the TypeScript fork learns a `.js` file's goal (D147, D174, D194)
+### NB1. Running runtime source under Node for tests (14.1, D198)
 
-From the D147 fork review: the fork still derives `.js`/`.cjs`/`.mjs` strictness from TypeScript's `externalModuleIndicator`, which reads `module`, `moduleResolution`, `moduleDetection` and `jsx`. Already settled: `.mjs` is Module, `.cjs` is CommonJS and sloppy, a `.js` file's goal comes from the nearest `package.json` `type` plus Node 26 syntax detection (D174), and `--goal` overrides (D194). tsnc already computes every goal; the open part is how the fork receives it.
+The runtime's TS source imports `tsnc:intrinsics`. Its unit tests run under Node on the simulated heap (14.1, D198).
 
-- **A. A host-set goal:** a new `goal: "script" | "module" | "commonjs"` on `CreateSourceFileOptions`, stored on the SourceFile and the only input to strictness. With no host value, `.js`/`.jsx` are Script, `.mjs` Module, `.cjs` CommonJS. Cost: plain `tsc` users of the fork get sloppy `.js` unless they pass a goal; a small fork change.
-- **A'. Reuse `impliedNodeFormat`** (ESNext means Module). Cost: TypeScript's program overwrites it from `moduleResolution` when the host doesn't set it, so tsconfig still leaks into strictness.
-- **B. The fork implements Node's rules itself** (`package.json` `type` through TS's cache, plus syntax detection). Cost: duplicates goal.ts (D174), the two can drift, and Node logic sits in the binder.
-- **C. Syntax only** (`isFileProbablyExternalModule`). Cost: wrong for `"type": "module"` files and modules without import/export; violates D174.
+- **A. A `module.registerHooks` loader** that maps `tsnc:intrinsics` to the Node implementations on the simulated heap, plus a simulated shim. Cost: a loader hook in the test setup.
+- **B. Intrinsics passed in as a parameter object** to every runtime module. Cost: runtime source shaped for tests; the compiled code would also have to accept the object.
 
-Recommendation: **A**: the host already computes the goal, the field matches D194's three values, and nothing in the fork reads tsconfig for strictness.
-
-### LK1. How `link()` finds the linker when the triple spelling differs from the toolchain's (D65, D192)
-
-From the U1h review. clang looks for `<triple>-ld`; with D65's `x86_64-w64-windows-gnu` it misses nix's `x86_64-w64-mingw32-ld` and falls back to the host's ELF ld. The cross test uses the mingw32 spelling to step around it. The wasi cross shell also puts lld on PATH to cover a nixpkgs wrapper gap.
-
-- **A. Always link with lld** (`-fuse-ld=lld`), which handles ELF, COFF/MinGW, Mach-O and wasm: one linker, no prefix lookup, lld a declared toolchain dependency. Cost: a dependency on lld instead of the system ld.
-- **B. Probe known aliases** of the normalised triple. Cost: an alias table (a special case).
-- **C. An explicit linker field on `Toolchain`,** defaulting to clang's lookup. Cost: windows-gnu still fails unless the user sets it.
-
-Recommendation: **A**; it also makes the wasi lld a real dependency rather than a workaround (otherwise a nixpkgs fork fix plus a backlog item, principle 8).
+Recommendation: **A**.
 
 ## Answered
 
@@ -215,3 +186,16 @@ The question texts, options and costs of these are in git history (this file bef
 | LIB1. The I/O loop on wasi and bare metal (extends BM1) | D226 |
 | BM1. libuv on bare metal (D191) | D226 |
 | LB2. libuv on wasi (D191) | D226 |
+| EX1. May some externals be declared as not calling JS? (21.3) | D227 |
+| TP1. Should HIR require a tag proof before an unbox intrinsic? (L5) | D228 |
+| LB1. How the LLVM bindings proof judges a leak (D19, D105) | D229 |
+| GL1. How the TypeScript fork learns a `.js` file's goal (D147, D174, D194) | D230 (fit with D174 and D194 still being settled) |
+| LK1. How `link()` finds the linker when the triple spelling differs from the toolchain's (D65, D192) | D237 |
+| CV1. What sits under the condvar interface on hosted OSes (D226) | D231 |
+| CV2. In what order woken completions resume their continuations (D226) | D232 |
+| CV3. The hang EL1 found (D226) | D233 (not needed) |
+| CV4. Node's phase order under the condvar loop (D142, D226) | D234 |
+| CV5. Sources with no end, and timers, under the condvar loop (D226) | D235 |
+| CV6. Does D133's race check change now that tsnc fixes the order? (D133, D142, D226) | D236 |
+| TC1. The generic entry's link to its direct entry | D238 |
+| TC2. Borrowed arguments at tail calls | D239 |
