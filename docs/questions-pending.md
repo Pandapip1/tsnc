@@ -6,6 +6,16 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### EG1. When the e2e suite joins the merge gate (D202)
+
+The merge gate runs `npm test`. U1i's e2e programs fail until every stage exists (today 0 of 6 run natively; 6 of 6 under Node).
+
+- **A. Join the gate now.** Cost: nothing lands until the whole pipeline works.
+- **B. Keep it out of the gate,** record its pass counts in STATUS.md at each landing, and add it to the gate once every stage exists. Cost: regressions in the e2e counts are visible but not blocking until then.
+- **C. Gate on no regression in the per-stage counts.** Cost: a stored baseline of expected failures, close to a known-failure list (principle 3).
+
+Recommendation: **B**.
+
 ### EM1. CLI names for the stage outputs
 
 The U1i e2e runner asks tsnc for each stage's output with `--emit=hir`, `--emit=lir` and `--emit=perceus`, so a failure can name its stage.
