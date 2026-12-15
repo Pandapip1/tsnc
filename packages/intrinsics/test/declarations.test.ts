@@ -1,5 +1,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { declarationFile } from "../src/declarations.js";
 import { intrinsicId, type IntrinsicDef } from "../src/def.js";
 import { INTRINSICS } from "../src/table.js";
@@ -53,5 +55,12 @@ describe("generated tsnc:intrinsics declarations", () => {
     const text = declarationFile([]);
     for (const t of ["i1", "i8", "i16", "i32", "f32", "f64"]) assert.match(text, new RegExp(`export type ${t} = number & `));
     for (const t of ["i64", "ptr"]) assert.match(text, new RegExp(`export type ${t} = bigint & `));
+  });
+});
+
+describe("shipped declaration file", () => {
+  test("the build writes the declarations generated from the table", async () => {
+    const shipped = await readFile(join(import.meta.dirname, "..", "tsnc-intrinsics.d.ts"), "utf8");
+    assert.equal(shipped, declarationFile(INTRINSICS));
   });
 });

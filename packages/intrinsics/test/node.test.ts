@@ -6,7 +6,15 @@ import { SimHeap } from "../src/heap.js";
 import { SimMemory } from "../src/memory.js";
 import { INTRINSICS } from "../src/table.js";
 
-const C_STUBS: ReadonlyMap<string, NodeFn> = new Map(INTRINSICS.flatMap((d) => (d.lower.k === "c" ? [[d.lower.symbol, () => 0] as const] : [])));
+const stubResult = (def: IntrinsicDef): unknown => {
+  const r = def.result;
+  if (r === null) return undefined;
+  if (r.k === "never") throw new Error(`${def.name} stub exits`);
+  if (r.k !== "machine") throw new Error(`no stub value for ${def.name}`);
+  return r.m === "i64" || r.m === "ptr" ? 0n : 0;
+};
+
+const C_STUBS: ReadonlyMap<string, NodeFn> = new Map(INTRINSICS.flatMap((d) => (d.lower.k === "c" ? [[d.lower.symbol, () => stubResult(d)] as const] : [])));
 
 const env = (c: ReadonlyMap<string, NodeFn> = C_STUBS): NodeEnv => ({ heap: new SimHeap(new SimMemory()), runtime: NODE_TEST_RUNTIME, c, llvm: new Map() });
 
@@ -48,5 +56,19 @@ describe("Node build", () => {
     assert.throws(() => fn(1, 16, 0xan), RangeError);
     assert.throws(() => fn(1, 0x10000n, 1), RangeError);
     assert.throws(() => fn(1, 0x10000n, 2n ** 64n), RangeError);
+  });
+
+  test("results are checked against the row's result type", () => {
+    assert.throws(() => nodeFunction(cRow, env(new Map([["sample_c", () => 0]])))(1, 0x10000n, 0xan), RangeError);
+    assert.throws(() => nodeFunction(cRow, env(new Map([["sample_c", () => 2n ** 63n]])))(1, 0x10000n, 0xan), RangeError);
+    const voidRow: IntrinsicDef = { ...cRow, result: null };
+    assert.throws(() => nodeFunction(voidRow, env(new Map([["sample_c", () => 0n]])))(1, 0x10000n, 0xan), RangeError);
+    assert.equal(nodeFunction(voidRow, env(new Map([["sample_c", () => undefined]])))(1, 0x10000n, 0xan), undefined);
+  });
+
+  test("a never row that returns is an error, and one that exits propagates (D201)", () => {
+    const neverRow: IntrinsicDef = { ...cRow, result: { k: "never" } };
+    assert.throws(() => nodeFunction(neverRow, env(new Map([["sample_c", () => undefined]])))(1, 0x10000n, 0xan), /never returns/);
+    assert.throws(() => nodeFunction(neverRow, env(new Map([["sample_c", () => { throw new Error("exited"); }]])))(1, 0x10000n, 0xan), /exited/);
   });
 });

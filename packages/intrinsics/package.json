@@ -12,10 +12,12 @@
     "./node": "./dist/src/node.js",
     "./heap": "./dist/src/heap.js",
     "./rcword": "./dist/src/rcword.js",
-    "./memory": "./dist/src/memory.js"
+    "./memory": "./dist/src/memory.js",
+    "./tsnc-intrinsics.d.ts": "./dist/tsnc-intrinsics.d.ts"
   },
   "files": [
-    "dist/src"
+    "dist/src",
+    "dist/tsnc-intrinsics.d.ts"
   ],
   "scripts": {
     "generate": "node dist/src/gen.js"

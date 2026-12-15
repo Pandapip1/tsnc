@@ -94,7 +94,9 @@ const toBits = (s: Scalar, v: unknown): bigint => {
       return BigInt.asIntN(s.bits, x) === x ? x : fail(`${x} is not a signed i${s.bits}`);
     }
     case "float":
-      return typeof v === "number" ? (s.bits === 32 ? f32Bits(v) : f64Bits(v)) : fail(`f${s.bits} operand ${String(v)} is not a number`);
+      if (typeof v !== "number") return fail(`f${s.bits} operand ${String(v)} is not a number`);
+      if (s.bits === 64) return f64Bits(v);
+      return Object.is(Math.fround(v), v) ? f32Bits(v) : fail(`f32 operand ${v} is not a single-precision value`);
     case "ptr":
       return typeof v === "bigint" && BigInt.asUintN(64, v) === v ? v : fail(`ptr operand ${String(v)} is not an address`);
     case "js":
@@ -105,6 +107,22 @@ const toBits = (s: Scalar, v: unknown): bigint => {
 };
 
 const intIn = (bits: number, v: unknown): bigint => toBits({ k: "int", bits }, v);
+
+const F32_SIGNIFICAND = 24n;
+
+const integerToF32 = (x: bigint): number => {
+  const a = x < 0n ? -x : x;
+  const shift = BigInt(a.toString(2).length) - F32_SIGNIFICAND;
+  if (shift <= 0n) return Math.fround(Number(x));
+  const q = a >> shift;
+  const rem = a - (q << shift);
+  const half = 1n << (shift - 1n);
+  const rounded = rem > half || (rem === half && (q & 1n) === 1n) ? q + 1n : q;
+  const magnitude = Number(rounded) * 2 ** Number(shift);
+  return x < 0n ? -magnitude : magnitude;
+};
+
+const integerToFloat = (bits: 32 | 64, x: bigint): number => (bits === 32 ? integerToF32(x) : Number(x));
 
 const floatIn = (v: unknown): number => (typeof v === "number" ? v : fail(`float operand ${String(v)} is not a number`));
 
@@ -274,9 +292,9 @@ const conv = (o: ConvOp, from: Scalar, to: Scalar, v: unknown): unknown => {
     case "trunc":
       return to.k === "int" ? intOut(to.bits, toBits(from, v)) : fail(`${o} to a non-integer`);
     case "sitofp":
-      return to.k === "float" ? floatOut(to.bits, Number(toBits(from, v))) : fail("sitofp to a non-float");
+      return to.k === "float" ? integerToFloat(to.bits, toBits(from, v)) : fail("sitofp to a non-float");
     case "uitofp":
-      return from.k === "int" && to.k === "float" ? floatOut(to.bits, Number(BigInt.asUintN(from.bits, toBits(from, v)))) : fail("uitofp of a non-integer");
+      return from.k === "int" && to.k === "float" ? integerToFloat(to.bits, BigInt.asUintN(from.bits, toBits(from, v))) : fail("uitofp of a non-integer");
     case "fptosi":
       return to.k === "int" ? intOut(to.bits, toInteger(floatIn(v), to.bits)) : fail("fptosi to a non-integer");
     case "fpext":
@@ -394,10 +412,18 @@ const resolve = (table: ReadonlyMap<string, NodeFn>, kind: string, name: string)
   return fn;
 };
 
+const checkResult = (def: IntrinsicDef, r: unknown): unknown => {
+  const result = def.result;
+  if (result === null) return r === undefined ? r : fail(`${def.name} returned ${String(r)} instead of nothing`);
+  if (result.k === "never") return fail(`${def.name} returned, but it never returns`);
+  toBits(repOf(result), r);
+  return r;
+};
+
 const checked = (def: IntrinsicDef, fn: NodeFn): NodeFn => (...args) => {
   if (args.length !== def.params.length) throw new TypeError(`${def.name} takes ${def.params.length} arguments, got ${args.length}`);
   def.params.forEach((p, i) => toBits(repOf(p), args[i]));
-  return fn(...args);
+  return checkResult(def, fn(...args));
 };
 
 export const nodeFunction = (def: IntrinsicDef, env: NodeEnv): NodeFn => {

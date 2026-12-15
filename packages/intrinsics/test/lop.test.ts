@@ -155,7 +155,8 @@ describe("Node build of lop rows", () => {
   });
 
   test("float arithmetic rounds at its width and compares with NaN by ordering", () => {
-    assert.equal(f("fadd32")(0.1, 0.2), Math.fround(0.1 + 0.2));
+    assert.equal(f("fadd32")(Math.fround(0.1), Math.fround(0.2)), Math.fround(Math.fround(0.1) + Math.fround(0.2)));
+    assert.equal(f("fmul32")(Math.fround(1.1), Math.fround(1.1)), Math.fround(Math.fround(1.1) * Math.fround(1.1)));
     assert.equal(f("fadd64")(0.1, 0.2), 0.1 + 0.2);
     assert.equal(f("fneg64")(1), -1);
     assert.equal(f("frem64")(7.5, 2), 1.5);
@@ -163,6 +164,29 @@ describe("Node build of lop rows", () => {
     assert.equal(f("fune64")(NaN, 1), 1);
     assert.equal(f("funo64")(1, NaN), 1);
     assert.equal(f("folt64")(1, 2), 1);
+  });
+
+  test("f32 operands must be single-precision values", () => {
+    assert.throws(() => f("fadd32")(0.1, 1), RangeError);
+    assert.throws(() => f("fpextF32ToF64")(2 ** 24 + 1), RangeError);
+    assert.ok(Number.isNaN(f("fadd32")(NaN, 1)));
+    assert.ok(Object.is(f("fneg32")(0), -0));
+    assert.equal(f("fpextF32ToF64")(Math.fround(0.1)), Math.fround(0.1));
+  });
+
+  test("integers round once to f32 and f64, to nearest with ties to even", () => {
+    assert.equal(f("sitofpI64ToF32")(2n ** 60n + 2n ** 36n + 1n), 2 ** 60 + 2 ** 37);
+    assert.equal(f("sitofpI64ToF32")(2n ** 60n + 2n ** 36n), 2 ** 60);
+    assert.equal(f("sitofpI64ToF32")(2n ** 60n + 3n * 2n ** 36n), 2 ** 60 + 2 ** 38);
+    assert.equal(f("sitofpI64ToF32")(-(2n ** 60n + 2n ** 36n + 1n)), -(2 ** 60 + 2 ** 37));
+    assert.equal(f("sitofpI64ToF32")(2n ** 63n - 1n), 2 ** 63);
+    assert.equal(f("sitofpI64ToF32")(-(2n ** 63n)), -(2 ** 63));
+    assert.equal(f("uitofpI64ToF32")(-1n), 2 ** 64);
+    assert.equal(f("uitofpI64ToF32")(BigInt.asIntN(64, 2n ** 63n + 2n ** 39n + 1n)), 2 ** 63 + 2 ** 40);
+    assert.equal(f("sitofpI32ToF32")(2 ** 24 + 1), 2 ** 24);
+    assert.equal(f("sitofpI32ToF32")(2 ** 24 + 3), 2 ** 24 + 4);
+    assert.equal(f("sitofpI64ToF64")(2n ** 53n + 1n), 2 ** 53);
+    assert.equal(f("sitofpI64ToF64")(2n ** 53n + 3n), 2 ** 53 + 4);
   });
 
   test("conversions", () => {
@@ -291,8 +315,8 @@ describe("Node build of tagging, references and C rows (D198, D199, D201)", () =
     assert.equal(heap.rcWord(cell).count, 1n);
   });
 
-  test("C rows resolve by symbol and check their operands", () => {
-    f("tsm_exit")(3);
+  test("C rows resolve by symbol and check their operands; a never row may not return (D201)", () => {
+    assert.throws(() => f("tsm_exit")(3), /never returns/);
     assert.deepEqual(exits, [3]);
     assert.throws(() => f("tsm_exit")(3n), RangeError);
   });
