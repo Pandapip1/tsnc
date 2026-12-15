@@ -1,6 +1,7 @@
 import type { HBlock0, HTerm0, ResumePoint } from "../ir/hir.js";
 import { internal } from "./internal.js";
 import { effectsOf, operandUses } from "../ir/hirTypes.js";
+import type { SigOf } from "../ir/hirTypes.js";
 import type { BlockId, ValueId } from "../ir/skeleton.js";
 import { blockId, cfgOf, dominates, resumeId } from "../ir/skeleton.js";
 import type { IntrinsicDef } from "../ir/tables.js";
@@ -47,13 +48,13 @@ const suspendTargets = (term: HTerm0): readonly BlockId[] =>
 
 const sameSet = (a: ReadonlySet<ValueId>, b: ReadonlySet<ValueId>): boolean => a.size === b.size && [...a].every((v) => b.has(v));
 
-export const resumePoints = (blocks: readonly HBlock0[], intrinsics: readonly IntrinsicDef[]): readonly ResumePoint[] => {
+export const resumePoints = (blocks: readonly HBlock0[], intrinsics: readonly IntrinsicDef[], sigOf: SigOf): readonly ResumePoint[] => {
   const succs = (b: BlockId): readonly BlockId[] => {
     const blk = blocks[b]!;
     return [...normalTargets(blk.term), ...suspendTargets(blk.term), ...(blk.extra.handler === null ? [] : [blk.extra.handler])];
   };
   const cfg = cfgOf(blocks.length, succs);
-  const instUses = (b: number, i: number): readonly ValueId[] => operandUses(blocks[b]!.insts[i]!.op, intrinsics).map((u) => u.v);
+  const instUses = (b: number, i: number): readonly ValueId[] => operandUses(blocks[b]!.insts[i]!.op, intrinsics, sigOf).map((u) => u.v);
   const phiUsesFrom = (b: number): readonly ValueId[] =>
     succs(blockId(b)).flatMap((s) => blocks[s]!.join.flatMap((phi) => phi.incoming.filter((x) => x.from === b).map((x) => x.v)));
   const walk = (b: number, out: ReadonlySet<ValueId>, record: (after: number, live: ReadonlySet<ValueId>) => void): ReadonlySet<ValueId> => {

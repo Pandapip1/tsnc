@@ -1,6 +1,6 @@
 import ts from "typescript";
 import type { HType, ObjFact, PrimKind } from "../ir/hir.js";
-import { primSet } from "../ir/hir.js";
+import { PRIM_KINDS, primSet } from "../ir/hir.js";
 
 type Part = { readonly prims: readonly PrimKind[]; readonly obj: ObjFact | null };
 
@@ -10,6 +10,20 @@ const prim = (...prims: readonly PrimKind[]): Part => ({ prims, obj: null });
 const object = (obj: ObjFact): Part => ({ prims: [], obj });
 
 const ANY_OBJECT: ObjFact = { k: "anyObject" };
+
+const PRIMITIVE_OR_OBJECT: Part = { prims: PRIM_KINDS.filter((k) => k !== "empty"), obj: ANY_OBJECT };
+
+const primitiveTypes = (checker: ts.TypeChecker): readonly ts.Type[] => [
+  checker.getNumberType(),
+  checker.getStringType(),
+  checker.getBooleanType(),
+  checker.getBigIntType(),
+  checker.getESSymbolType(),
+  checker.getUndefinedType(),
+  checker.getNullType(),
+];
+
+const holdsPrimitives = (checker: ts.TypeChecker, type: ts.Type): boolean => primitiveTypes(checker).some((p) => checker.isTypeAssignableTo(p, type));
 
 export const joinObj = (a: ObjFact | null, b: ObjFact | null): ObjFact | null => {
   if (a === null) return b;
@@ -39,6 +53,7 @@ const partOf = (checker: ts.TypeChecker, type: ts.Type): Part | null => {
   if (f & ts.TypeFlags.Object) {
     if (checker.isArrayType(type) || checker.isTupleType(type)) return object({ k: "array" });
     if (type.getCallSignatures().length > 0) return object({ k: "callable" });
+    return holdsPrimitives(checker, type) ? PRIMITIVE_OR_OBJECT : object(ANY_OBJECT);
   }
   return null;
 };

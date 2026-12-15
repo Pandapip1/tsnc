@@ -1,6 +1,7 @@
 import type { Binding, HBlock0, HFunc0, HInst0, HModule, HOp0, HTerm0, HType, Key as HKey } from "../ir/hir.js";
 import { internal } from "./internal.js";
 import { resultType, T_CALLABLE, T_VALUE } from "../ir/hirTypes.js";
+import type { Signature as HSignature, SigOf } from "../ir/hirTypes.js";
 import type { BindingId, BlockId, FuncId, Param, Span, StringId, ValueId } from "../ir/skeleton.js";
 import { blockId, fileId, stringId, valueId } from "../ir/skeleton.js";
 import type { IntrinsicDef } from "../ir/tables.js";
@@ -38,6 +39,8 @@ type FuncState = {
   readonly intrinsics: readonly IntrinsicDef[];
   readonly interner: Interner;
   readonly homes: readonly Binding["home"][];
+  readonly boxes: Map<BindingId, Temp>;
+  readonly sigOf: SigOf;
   current: BlockId | null;
 };
 
@@ -81,7 +84,7 @@ const block = (st: FuncState, b: BlockId): PreBlock => st.blocks[b] ?? internal(
 const current = (st: FuncState): BlockId => st.current ?? internal("code emitted into an unreachable point");
 
 const emit = (st: FuncState, span: Span, hint: HType | null, op: (r: Resolve) => HOp0): Temp | null => {
-  const ty = resultType(op((t) => valueId(t)), (v) => st.types[v], st.intrinsics);
+  const ty = resultType(op((t) => valueId(t)), (v) => st.types[v], st.intrinsics, st.sigOf);
   const result = ty === null ? null : newTemp(st, ty);
   block(st, current(st)).insts.push({ result, span, hint, op });
   return result;
@@ -218,8 +221,23 @@ const lowerExpr = (st: FuncState, e: Expr): Temp => {
     }
     case "null":
       return value(st, e.span, null, () => ({ op: "null" }));
+    case "machineInt": {
+      const m = e.m;
+      const v = e.v;
+      return value(st, e.span, null, () => ({ op: "machineInt", m, v }));
+    }
     case "read":
       return readVar(st, current(st), e.binding);
+    case "lexRead": {
+      const binding = e.binding;
+      const t = value(st, e.span, e.hint, () => ({ op: "globalLexLoad", binding }));
+      return checked(st, t, e.name, e.span, e.hint);
+    }
+    case "boxRead": {
+      const box = boxOf(st, e.binding);
+      const t = value(st, e.span, e.hint, (r) => ({ op: "boxLoad", box: r(box) }));
+      return checked(st, t, e.name, e.span, e.hint);
+    }
     case "global": {
       const name = intern(st.interner, e.name);
       const typeofContext = e.typeofContext;
@@ -247,19 +265,47 @@ const lowerExpr = (st: FuncState, e: Expr): Temp => {
       const self = thisArg ?? undefinedAt(st, e.span);
       return value(st, e.span, e.hint, (r) => ({ op: "call", callee: r(callee), thisArg: r(self), args: args.map((a) => ({ v: r(a), spread: false })) }));
     }
-    case "intrinsic": {
+    case "intrinsic":
+      return lowerIntrinsic(st, e) ?? undefinedAt(st, e.span);
+    case "callDirect": {
       const args = e.args.map((a) => lowerExpr(st, a));
-      const id = e.def.id;
-      const result = emit(st, e.span, null, (r) => ({ op: "intrinsic", id, args: args.map(r) }));
-      return result ?? undefinedAt(st, e.span);
+      const func = e.func;
+      return emit(st, e.span, null, (r) => ({ op: "callDirect", func, args: args.map(r) })) ?? undefinedAt(st, e.span);
     }
     case "assign": {
       const v = lowerExpr(st, e.value);
       writeVar(st, current(st), e.binding, v);
       return v;
     }
+    case "lexWrite": {
+      const v = lowerExpr(st, e.value);
+      const binding = e.binding;
+      const old = value(st, e.span, e.hint, () => ({ op: "globalLexLoad", binding }));
+      checked(st, old, e.name, e.span, e.hint);
+      emit(st, e.span, null, (r) => ({ op: "globalLexStore", binding, val: r(v) }));
+      return v;
+    }
+    case "boxWrite": {
+      const v = lowerExpr(st, e.value);
+      const box = boxOf(st, e.binding);
+      emit(st, e.span, null, (r) => ({ op: "boxStore", box: r(box), val: r(v) }));
+      return v;
+    }
   }
 };
+
+const lowerIntrinsic = (st: FuncState, e: Expr & { readonly k: "intrinsic" }): Temp | null => {
+  const args = e.args.map((a) => lowerExpr(st, a));
+  const id = e.def.id;
+  return emit(st, e.span, null, (r) => ({ op: "intrinsic", id, args: args.map(r) }));
+};
+
+const checked = (st: FuncState, t: Temp, name: string, span: Span, hint: HType | null): Temp => {
+  const s = intern(st.interner, name);
+  return value(st, span, hint, (r) => ({ op: "checkInit", v: r(t), name: s }));
+};
+
+const boxOf = (st: FuncState, binding: BindingId): Temp => st.boxes.get(binding) ?? internal(`binding ${binding} has no box here`);
 
 const lowerCallee = (st: FuncState, e: Expr & { readonly k: "call" }): { readonly callee: Temp; readonly thisArg: Temp | null } => {
   const c = e.callee;
@@ -271,7 +317,8 @@ const lowerCallee = (st: FuncState, e: Expr & { readonly k: "call" }): { readonl
 
 const condition = (st: FuncState, test: Expr): Temp => {
   const c = lowerExpr(st, test);
-  return value(st, test.span, null, (r) => ({ op: "toBoolean", a: r(c) }));
+  const ty = st.types[find(st, c)];
+  return ty?.k === "machine" && ty.m === "i1" ? c : value(st, test.span, null, (r) => ({ op: "toBoolean", a: r(c) }));
 };
 
 const lowerStmts = (st: FuncState, stmts: readonly Stmt[], loops: readonly Loop[]): void =>
@@ -355,6 +402,12 @@ const lowerStmt = (st: FuncState, s: Stmt, loops: readonly Loop[]): void => {
       writeVar(st, current(st), s.binding, v);
       return;
     }
+    case "lexInit": {
+      const v = s.init === null ? undefinedAt(st, s.span) : lowerExpr(st, s.init);
+      const binding = s.binding;
+      emit(st, s.span, null, (r) => ({ op: "globalLexStore", binding, val: r(v) }));
+      return;
+    }
     case "if":
       return lowerIf(st, s, loops);
     case "while":
@@ -372,6 +425,9 @@ const lowerStmt = (st: FuncState, s: Stmt, loops: readonly Loop[]): void => {
       const self = thisArg ?? undefinedAt(st, call.span);
       return terminate(st, (r) => ({ t: "tailCall", callee: r(callee), thisArg: r(self), args: args.map((a) => ({ v: r(a), spread: false })) }), []);
     }
+    case "noReturn":
+      lowerIntrinsic(st, s.call);
+      return terminate(st, () => ({ t: "unreachable" }), []);
     case "break":
       return jumpLazy(st, innermost(loops).brk);
     case "continue":
@@ -407,7 +463,48 @@ const finalize = (st: FuncState, params: readonly Temp[]): { readonly params: re
   return { params: params.map((t) => ({ id: resolve(t), ty: typeOf(t) })), blocks };
 };
 
-type ModuleCtx = { readonly intrinsics: readonly IntrinsicDef[]; readonly interner: Interner; readonly homes: readonly Binding["home"][] };
+type ModuleCtx = {
+  readonly intrinsics: readonly IntrinsicDef[];
+  readonly interner: Interner;
+  readonly homes: readonly Binding["home"][];
+  readonly captures: ReadonlyMap<FuncId, readonly BindingId[]>;
+  readonly sigOf: SigOf;
+};
+
+const lowerPrologue = (st: FuncState, mc: ModuleCtx, fn: FuncSyntax): void => {
+  fn.prologue.boxes.forEach((b) => {
+    const e = value(st, fn.prologue.span, null, () => ({ op: "empty" }));
+    st.boxes.set(
+      b,
+      value(st, fn.prologue.span, null, (r) => ({ op: "boxNew", init: r(e), binding: b })),
+    );
+  });
+  const closures = new Map<FuncId, Temp>(
+    fn.prologue.hoisted.map((h) => {
+      const func = h.func;
+      const captured = (mc.captures.get(func) ?? internal(`function ${func} has no capture list`)).map((b) => boxOf(st, b));
+      const t = value(st, h.span, null, (r) => ({ op: "closure", func, captures: captured.map(r), home: null }));
+      const home = homeOf(st, h.binding).k;
+      if (home === "box") {
+        const box = boxOf(st, h.binding);
+        emit(st, h.span, null, (r) => ({ op: "boxStore", box: r(box), val: r(t) }));
+      }
+      if (home === "ssa") {
+        st.bindingTypes.set(h.binding, T_VALUE);
+        writeVar(st, current(st), h.binding, t);
+      }
+      return [func, t] as const;
+    }),
+  );
+  const globals = fn.prologue.globals;
+  if (globals === null) return;
+  const decls = globals.map((g) => ({
+    name: intern(mc.interner, g.name),
+    kind: g.kind,
+    fn: g.kind === "function" ? (closures.get(g.fn) ?? internal("global function without a closure")) : null,
+  }));
+  emit(st, fn.prologue.span, null, (r) => ({ op: "globalDeclare", decls: decls.map((d) => ({ name: d.name, kind: d.kind, fn: d.fn === null ? null : r(d.fn) })) }));
+};
 
 const lowerFunc = (mc: ModuleCtx, fn: FuncSyntax): HFunc0 => {
   const name = intern(mc.interner, fn.name);
@@ -421,59 +518,79 @@ const lowerFunc = (mc: ModuleCtx, fn: FuncSyntax): HFunc0 => {
     intrinsics: mc.intrinsics,
     interner: mc.interner,
     homes: mc.homes,
+    boxes: new Map(),
+    sigOf: mc.sigOf,
     current: null,
   };
-  const closure = newTemp(st, T_CALLABLE);
-  const fixed = [closure, newTemp(st, T_VALUE), newTemp(st, T_VALUE)];
-  const declared = fn.params.map((b) => {
-    st.bindingTypes.set(b, T_VALUE);
-    return [b, newTemp(st, T_VALUE)] as const;
+  const sig = fn.signature;
+  const fixed = sig.k === "js" ? [newTemp(st, T_CALLABLE), newTemp(st, T_VALUE), newTemp(st, T_VALUE)] : [];
+  const boxes =
+    sig.k === "js"
+      ? fn.captures.map((b) => {
+          const t = newTemp(st, { k: "box" });
+          st.boxes.set(b, t);
+          return t;
+        })
+      : [];
+  const values = sig.k === "js" ? fn.params.map((b) => [b, T_VALUE] as const) : [...fn.captures, ...fn.params].map((b, i) => [b, phiType(sig.params[i] ?? internal("a parameter without a type"))] as const);
+  const declared = values.map(([b, ty]) => {
+    st.bindingTypes.set(b, ty);
+    return [b, newTemp(st, ty)] as const;
   });
   st.current = newBlock(st, true);
   declared.forEach(([b, t]) => writeVar(st, current(st), b, t));
-  const closures = new Map<FuncId, Temp>(
-    fn.prologue.hoisted.map((h) => {
-      const func = h.func;
-      const t = value(st, h.span, null, () => ({ op: "closure", func, captures: [], home: null }));
-      if (homeOf(st, h.binding).k === "ssa") {
-        st.bindingTypes.set(h.binding, T_VALUE);
-        writeVar(st, current(st), h.binding, t);
-      }
-      return [func, t] as const;
-    }),
-  );
-  const globals = fn.prologue.globals;
-  if (globals !== null) {
-    const decls = globals.map((g) => ({ name: intern(mc.interner, g.name), fn: closures.get(g.fn) ?? internal("global function without a closure") }));
-    emit(st, fn.prologue.span, null, (r) => ({ op: "globalDeclare", decls: decls.map((d) => ({ name: d.name, kind: "function" as const, fn: r(d.fn) })) }));
-  }
+  lowerPrologue(st, mc, fn);
   lowerStmts(st, fn.body, []);
   if (st.current !== null) {
-    const u = undefinedAt(st, fn.span);
-    terminate(st, (r) => ({ t: "return", v: r(u) }), []);
+    if (sig.k === "direct" && sig.result !== null && sig.result.k !== "js") terminate(st, () => ({ t: "unreachable" }), []);
+    else {
+      const u = undefinedAt(st, fn.span);
+      terminate(st, (r) => ({ t: "return", v: r(u) }), []);
+    }
   }
-  const done = finalize(st, [...fixed, ...declared.map(([, t]) => t)]);
+  const done = finalize(st, [...fixed, ...boxes, ...declared.map(([, t]) => t)]);
   return {
     id: fn.id,
     name,
     kind: fn.kind,
     params: done.params,
     restParam: false,
-    captures: [],
+    captures: fn.captures,
+    entries: sig.k === "js" ? "both" : "direct",
+    result: hSignature(fn).result,
     span: fn.span,
     stage: "generic",
     graph: { blocks: done.blocks },
-    resumePoints: resumePoints(done.blocks, mc.intrinsics),
+    resumePoints: resumePoints(done.blocks, mc.intrinsics, mc.sigOf),
   };
+};
+
+const hSignature = (fn: FuncSyntax): HSignature => {
+  const sig = fn.signature;
+  if (sig.k === "direct") return { params: sig.params.map(phiType), result: sig.result === null ? null : phiType(sig.result) };
+  return { params: [T_CALLABLE, T_VALUE, T_VALUE, ...fn.captures.map((): HType => ({ k: "box" })), ...fn.params.map(() => T_VALUE)], result: T_VALUE };
 };
 
 const homeOf = (st: FuncState, b: BindingId): Binding["home"] => st.homes[b] ?? internal(`binding ${b} has no home`);
 
 export const lowerModule = (syntax: ModuleSyntax, intrinsics: readonly IntrinsicDef[]): WithStrings<HModule> => {
   const interner: Interner = { strings: [], index: new Map() };
-  const files = syntax.files.map((f, i) => ({ id: fileId(i), path: intern(interner, f.path), importsIntrinsics: f.importsIntrinsics }));
+  const files = syntax.files.map((f, i) => ({
+    id: fileId(i),
+    path: intern(interner, f.path),
+    importsIntrinsics: f.importsIntrinsics,
+    package: intern(interner, f.package),
+    version: intern(interner, f.version),
+  }));
   const bindings = syntax.bindings.map((b): Binding => ({ id: b.id, name: intern(interner, b.name), kind: b.kind, home: b.home }));
-  const mc: ModuleCtx = { intrinsics, interner, homes: bindings.map((b) => b.home) };
+  const sigs = new Map(syntax.funcs.map((f) => [f.id, hSignature(f)] as const));
+  const mc: ModuleCtx = {
+    intrinsics,
+    interner,
+    homes: bindings.map((b) => b.home),
+    captures: new Map(syntax.funcs.map((f) => [f.id, f.captures] as const)),
+    sigOf: (f) => sigs.get(f),
+  };
   const generic = syntax.funcs.map((fn) => lowerFunc(mc, fn));
   return {
     strings: interner.strings,
