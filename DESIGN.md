@@ -381,6 +381,7 @@ Recommendations taken (the recommended option of each question as written in doc
 - **RA1 (D122, D211).** The runtime ABI rows that emission needs live in U1f's table in `packages/runtime`.
 - **FA4 (D122, D205).** The layout table stays in `packages/runtime`, and `packages/intrinsics` imports it to generate the D244 rows.
 - **NIX1 (D192).** Cross links use an unwrapped clang with `--target` and `--sysroot`.
+- **MS1a (D240).** Direct-only functions take no closure, `this` or `newTarget` parameters: they are never JS values (H15), so nothing supplies those.
 - **CVa (D126).** Where no condvar backend exists for a target, the compiler raises the D126 not-yet-implemented error when a program needs the loop; `link()` still links programs without I/O, and it exports which targets have a condvar backend.
 - **WA1a (D253).** The tracked address space is number 64, free on every backend in tsnc's target set.
 - **AB1a (D266).** U1c adds the `site` field to LIR `alloc`, `allocVar` and `allocReuse`.
@@ -438,6 +439,15 @@ Recommendations taken (the recommended option of each question as written in doc
 - **D273 (PT3).** D209's page-table check replaces D193's OS query; the shim no longer queries (option B, the recommendation).
 - **D274 (PT4).** `c` rows carry a `restrictedTo` field naming the modules allowed to call them, checked in HIR (option A, the recommendation).
 - **D275 (NIX3).** Host links use a nix host sysroot, the same mechanism as D192's cross sysroot (option A, the recommendation).
+
+## Decisions of round 7 (user, 2026-12-15)
+
+- **D276 (FA2).** A flat string's length is an `i64`, not the recommended `i32` (the user chose option C over A): strings may reach the spec's 2^53 - 1 code units. The tail is `i8` (Latin-1) or `i16` (UTF-16); no hash until U3.
+- **D277 (RS2).** Only machine constants may initialise a module machine `let` (option A).
+- **D278 (RS3).** A module machine `const` is inlined as `machineInt` at each use, with no storage (option A).
+- **D279 (RS4).** Static words may be `i1` to `i64`, `f32`, `f64` or `ptr`; never `ref` or `js` (option A).
+- **D280 (FA3).** One `loadElem`/`storeElem` pair, barriered by the element type; L16 lists `storeElem` among the barriered stores (option B).
+- **D281 (LE1a).** Exported symbols get default visibility, so D154's libraries can import the executable's realm symbols (option A).
 
 ## Open questions for the user
 
