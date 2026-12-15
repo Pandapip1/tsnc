@@ -15,10 +15,11 @@ hand-written text, compared as data after parsing.
 */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { CELL_KINDS, parseHir, parseLir, verifyHirModule, verifyLirModule } from "../src/ir/index.js";
+import { CELL_KINDS, effectsOf, fileId, funcId, parseHir, parseLir, stringId, verifyHirModule, verifyLirModule } from "../src/ir/index.js";
 import type { IntrinsicDef, IntrinsicId, MachineOrJs, MachineType } from "../src/ir/index.js";
 import { INTRINSICS as TABLE, INTRINSICS_BY_NAME } from "tsnc-intrinsics/table";
-import { lowerModule } from "../src/lir-build/index.js";
+import { entrySymbol, lowerModule } from "../src/lir-build/index.js";
+import { CALL_HELD } from "../src/lir-build/generic.js";
 import type { LowerError, RuntimeRow } from "../src/lir-build/index.js";
 
 const B = "(ty=value conv=borrowed)";
@@ -38,10 +39,6 @@ const RUNTIME_ROWS: Readonly<Record<string, { readonly row: RuntimeRow; readonly
   rt_setProp: {
     row: { params: [V, V, V, M("i1")], result: null, effects: JS_FX },
     lir: `sig=(params=[${B}, ${B}, ${B}, (ty=i1 conv=borrowed)] ret=none) ${JS}`,
-  },
-  rt_call: {
-    row: { params: [V, V, M("i32"), V, V, V, V, V], result: V, effects: JS_FX },
-    lir: `sig=(params=[${B}, ${B}, (ty=i32 conv=borrowed), ${B}, ${B}, ${B}, ${B}, ${B}] ${RET}) ${JS}`,
   },
   rt_globalLoad: { row: { params: [V, M("i1")], result: V, effects: JS_FX }, lir: `sig=(params=[${B}, (ty=i1 conv=borrowed)] ${RET}) ${JS}` },
   rt_globalStore: {
@@ -296,7 +293,7 @@ b2(%5: value): normal
     );
   });
 
-  test("keys, booleans and call arguments are passed in field order and in the generic register convention", () => {
+  test("keys and booleans are passed in field order", () => {
     lowersTo(
       hirModule([
         hirFn(
@@ -307,12 +304,11 @@ b2(%5: value): normal
   %4 = getProp %3 key=index(i=0) @0:1..2
   %5 = getProp %3 key=value(v=%4) @0:2..3
   setProp %3 key=index(i=1) val=%5 strict=true @0:3..4
-  %6 = call %4, %3 args=[(v=%5 spread=false)] @0:4..5
-  return %6`,
+  return %5`,
         ),
       ]),
       lirModule(
-        ["rt_getProp", "rt_setProp", "rt_call"],
+        ["rt_getProp", "rt_setProp"],
         [
           lirFn(
             0,
@@ -328,14 +324,7 @@ b3(%7: value): normal
   %9 = int i1, 1 @0:3..4
   invoke callee=runtime(fn=rt1) args=[%3, %8, %7, %9] normal=b4() unwind=none
 b4(): normal
-  %10 = int i32, 1 @0:4..5
-  %11 = valueConst 10 @0:4..5
-  %12 = valueConst 10 @0:4..5
-  %13 = valueConst 10 @0:4..5
-  %14 = valueConst 10 @0:4..5
-  invoke callee=runtime(fn=rt2) args=[%6, %3, %10, %7, %11, %12, %13, %14] normal=b5() unwind=none
-b5(%15: value): normal
-  return %15`,
+  return %7`,
           ),
         ],
       ),
@@ -727,6 +716,57 @@ b2(%6: i32): normal
   });
 });
 
+describe("symbols (13.6, D215)", () => {
+  test("package, path parts without the extension, name, entry and FuncId, parameters v", () => {
+    const strings = ["pkg", "lib/core/main.ts", "1.0.0", "dir.v2/mod"];
+    const file = (path: number) => ({ id: fileId(0), path: stringId(path), importsIntrinsics: false, package: stringId(0), version: stringId(2) });
+    assert.equal(entrySymbol(strings, file(1), "fib", "direct", funcId(3)).mangled, "_ZN3pkg3lib4core4main12fib.direct.3Ev");
+    assert.equal(entrySymbol(strings, file(3), "g", "generic", funcId(12)).mangled, "_ZN3pkg6dir.v23mod12g.generic.12Ev");
+    assert.equal(entrySymbol(strings, file(1), "\u03c0", "direct", funcId(0)).mangled, "_ZN3pkg3lib4core4main11\u03c0.direct.0Ev");
+  });
+
+  test("two same-named functions in one file get distinct symbols for both entries", () => {
+    const r = lower(hirModule([hirFn(0, "script", 3, "b0: handler=none\n  return %1"), hirFn(1, "script", 3, "b0: handler=none\n  return %1")]));
+    assert.equal(r.kind, "ok");
+    if (r.kind !== "ok") return;
+    assert.deepEqual(
+      r.value.module.funcs.map((f) => f.name.mangled),
+      ["_ZN1f1f10f.direct.0Ev", "_ZN1f1f10f.direct.1Ev", "_ZN1f1f11f.generic.2Ev", "_ZN1f1f11f.generic.3Ev"],
+    );
+  });
+});
+
+describe("callsJs (EX1)", () => {
+  test("a row's callsJs is HIR effect J; tsm_loop_run has it and lowers to an invoke", () => {
+    const loop = INTRINSICS_BY_NAME.get("tsm_loop_run")!;
+    assert.equal(loop.effects.callsJs, true);
+    assert.equal(effectsOf({ op: "intrinsic", id: loop.id, args: [] }, TABLE).callsJs, true);
+    assert.equal(effectsOf({ op: "intrinsic", id: INTRINSICS_BY_NAME.get("tsm_write")!.id, args: [] }, TABLE).callsJs, false);
+    lowersTo(
+      hirModule([hirFn(0, "script", 3, `b0: handler=none\n  %3 = intrinsic ${intr("tsm_loop_run")} args=[] @0:1..2\n  return %1`)], true),
+      lirModule(
+        [],
+        [
+          lirFn(
+            0,
+            0,
+            `${prologue(0)}
+b1(): normal
+  invoke callee=external(sym=(mangled="tsm_loop_run")) args=[] normal=b2() unwind=none
+b2(%4: i32): normal
+  return %1`,
+          ),
+        ],
+        true,
+        ["f"],
+        [],
+        ['(sym=(mangled="tsm_loop_run") sig=(params=[] ret=(ty=i32 conv=owned)) mayThrow=false mayCallJs=true allocates=false reads=true writes=true)'],
+      ),
+      TABLE,
+    );
+  });
+});
+
 describe("strings through static cells (D150)", () => {
   test("string constants, property names and global names share one string cell per distinct string", () => {
     const strings = ["f", "console", "log", "a", "b"];
@@ -743,20 +783,19 @@ describe("strings through static cells (D150)", () => {
   %5 = number 1 @0:2..3
   %6 = number 2 @0:3..4
   %7 = binary "+", %5, %6 @0:2..4
-  %8 = call %4, %3 args=[(v=%7 spread=false)] @0:0..5
-  %9 = string s"a" @0:5..6
-  %10 = string s"b" @0:6..7
-  %11 = binary "+", %9, %10 @0:5..7
-  %12 = string s"a" @0:7..8
-  globalStore s"log", %11, true @0:8..9
-  return %12`,
+  %8 = string s"a" @0:5..6
+  %9 = string s"b" @0:6..7
+  %10 = binary "+", %8, %9 @0:5..7
+  %11 = string s"a" @0:7..8
+  globalStore s"log", %10, true @0:8..9
+  return %11`,
           ),
         ],
         false,
         strings,
       ),
       lirModule(
-        ["rt_globalLoad", "rt_getProp", "rt_add", "rt_call", "rt_globalStore"],
+        ["rt_globalLoad", "rt_getProp", "rt_add", "rt_globalStore"],
         [
           lirFn(
             0,
@@ -774,23 +813,16 @@ b3(%8: value): normal
   %10 = valueConst ${int32(2)} @0:3..4
   invoke callee=runtime(fn=rt2) args=[%9, %10] normal=b4() unwind=none
 b4(%11: value): normal
-  %12 = int i32, 1 @0:0..5
-  %13 = valueConst 10 @0:0..5
-  %14 = valueConst 10 @0:0..5
-  %15 = valueConst 10 @0:0..5
-  %16 = valueConst 10 @0:0..5
-  invoke callee=runtime(fn=rt3) args=[%8, %6, %12, %11, %13, %14, %15, %16] normal=b5() unwind=none
-b5(%17: value): normal
-  %18 = staticCell static2 @0:5..6
-  %19 = staticCell static3 @0:6..7
-  invoke callee=runtime(fn=rt2) args=[%18, %19] normal=b6() unwind=none
-b6(%20: value): normal
-  %21 = staticCell static2 @0:7..8
-  %22 = staticCell static1 @0:8..9
-  %23 = int i1, 1 @0:8..9
-  invoke callee=runtime(fn=rt4) args=[%22, %20, %23] normal=b7() unwind=none
-b7(): normal
-  return %21`,
+  %12 = staticCell static2 @0:5..6
+  %13 = staticCell static3 @0:6..7
+  invoke callee=runtime(fn=rt2) args=[%12, %13] normal=b5() unwind=none
+b5(%14: value): normal
+  %15 = staticCell static2 @0:7..8
+  %16 = staticCell static1 @0:8..9
+  %17 = int i1, 1 @0:8..9
+  invoke callee=runtime(fn=rt3) args=[%16, %14, %17] normal=b6() unwind=none
+b6(): normal
+  return %15`,
           ),
         ],
         false,
@@ -838,7 +870,7 @@ b2: handler=none
   %5 = caught @0:3..4
   return %5`,
       ),
-      errors: [nyi("exception handler"), nyi("caught", at(3, 4))],
+      errors: [nyi("exception handler"), nyi(CALL_HELD, at(2, 3)), nyi("caught", at(3, 4))],
     },
     {
       name: "speculated function",

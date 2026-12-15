@@ -188,6 +188,12 @@ const fileOf = (module: HModule, func: HFunc0): SourceFile => {
   return file;
 };
 
+const nameOf = (strings: readonly string[], func: HFunc0): string => {
+  const name = strings[func.name];
+  if (name === undefined) throw new Error(`lir-build internal error: function ${func.id} names string ${func.name}`);
+  return name;
+};
+
 const directSig = (func: HFunc0): LSig => {
   const declared = func.params.slice(3 + func.captures.length);
   return {
@@ -282,12 +288,8 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
       switch (a.k) {
         case "operand":
           return a.v;
-        case "undefined":
-          return constant(span, { op: "valueConst", raw: UNDEFINED_BITS });
         case "number":
           return constant(span, { op: "valueConst", raw: numberValueBits(a.n) });
-        case "i32":
-          return constant(span, { op: "int", bits: 32, v: BigInt(a.n) });
         case "i1":
           return constant(span, { op: "int", bits: 1, v: a.b ? 1n : 0n });
         case "string":
@@ -408,7 +410,7 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
   const renaming = { v: lookup(valueMap, "value"), b: lookup(blockMap, "block") };
   return {
     id: funcId(func.id),
-    name: entrySymbol(input.strings, fileOf(input.module, func), input.strings[func.name] ?? "", "direct", func.id),
+    name: entrySymbol(input.strings, fileOf(input.module, func), nameOf(input.strings, func), "direct", func.id),
     linkage: "internal",
     sig,
     kind: { k: "jsEntry", entry: { k: "direct" } },
@@ -453,7 +455,7 @@ const lowerGeneric = (input: LowerInput, func: HFunc0, id: FuncId, errors: Lower
         ];
   return {
     id,
-    name: entrySymbol(input.strings, fileOf(input.module, func), input.strings[func.name] ?? "", "generic", id),
+    name: entrySymbol(input.strings, fileOf(input.module, func), nameOf(input.strings, func), "generic", id),
     linkage: "internal",
     sig: GENERIC_SIG,
     kind: { k: "jsEntry", entry: { k: "generic", direct: func.id } },
