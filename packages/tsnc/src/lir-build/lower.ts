@@ -37,6 +37,7 @@ import { err, ok } from "../result.js";
 import type { Result } from "../result.js";
 import { EMPTY_BITS, FALSE_BITS, NULL_BITS, numberBits, numberValueBits, TRUE_BITS, UNDEFINED_BITS } from "./encoding.js";
 import { genericLowering } from "./generic.js";
+import { fillLop } from "./lop.js";
 import type { RtArg } from "./generic.js";
 import { renameBlock } from "./renumber.js";
 
@@ -337,7 +338,7 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
             case "runtime":
               return callRuntime(def.lower.name, op.args.map((v) => ({ k: "operand", v })), inst.result, inst.span);
             case "lop":
-              return notYet("intrinsic lowered to a LIR op", inst.span);
+              return emit(inst.result, inst.span, fillLop(def.lower.template, op.args));
             case "c": {
               const ext = cExternal(def, def.lower.symbol);
               return invoke({ k: "external", sym: externals.add(ext) }, op.args, ext.sig.ret === null ? null : ext.sig.ret.ty, inst.result);
