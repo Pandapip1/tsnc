@@ -381,6 +381,15 @@ Recommendations taken (the recommended option of each question as written in doc
 - **RA1 (D122, D211).** The runtime ABI rows that emission needs live in U1f's table in `packages/runtime`.
 - **FA4 (D122, D205).** The layout table stays in `packages/runtime`, and `packages/intrinsics` imports it to generate the D244 rows.
 - **NIX1 (D192).** Cross links use an unwrapped clang with `--target` and `--sysroot`.
+- **LE1 (D61, 5.5, 6.2, 13.1): U1e's emission defaults.**
+  - (b) Calling conventions: plain functions, `cxxExport`, runtime and external callees use the C convention; `jsEntry` and twin functions use `tailcc` (D61).
+  - (c) A `RuntimeFn`'s symbol is its `name` string verbatim (for example `rt_free`).
+  - (d) IC data: one private, zero-initialised global per site, named `tsnc.ic.<id>`, typed `{i32, i32, [4 x {ptr, i32, i32, ptr, ptr}]}` as 6.2 lays out.
+  - (e) `thenCold` and `elseCold` branches get weights of 2000:1, LLVM's `__builtin_expect` numbers.
+  - (f) `resume` rebuilds the landing-pad pair with an undef selector, since `exn` is a `ptr` (13.1).
+  - (g) `toInt32` is branch-free: truncate, `frem` by 2^32, add 2^32 if negative, map NaN and infinities to 0, then `fptoui` and truncate. It must match ECMA-262 ToInt32 exactly, with tests for -0, ±2^31, ±2^32, NaN, ±Infinity and 2^53+1.
+  - (h) The `jsGeneric` code pointer is loaded at offset 16, from 5.5's `{ header, code: raw, env }`.
+  - (i) `allocStack` is an `alloca` of `[ceil(size / 8) x i64]`, where size is the end of the layout's last field.
 
 ## Decisions on MS1, NC1, RS1, RW2, FA1, NB1 (user, 2026-12-15)
 
