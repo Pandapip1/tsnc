@@ -17,6 +17,8 @@ type Point = { readonly block: BlockId; readonly index: number };
 
 const CONST_OPS: ReadonlySet<HOp["op"]> = new Set(["undefined", "null", "empty", "bool", "number", "string", "bigint", "machineInt"]);
 const CANONICAL_NAN = 0x7ff8_0000_0000_0000n;
+const nanSlot = (slot: StateSlot): boolean =>
+  slot.k === "const" && slot.c.op === "number" && isNanBits(slot.c.bits) && slot.c.bits !== CANONICAL_NAN;
 const isNanBits = (bits: bigint): boolean => (bits & 0x7ff0_0000_0000_0000n) === 0x7ff0_0000_0000_0000n && (bits & 0x000f_ffff_ffff_ffffn) !== 0n;
 const CALL_OPS: ReadonlySet<HOp["op"]> = new Set(["call", "construct", "callKnown", "superCall", "maybeDirectEval"]);
 
@@ -346,6 +348,7 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
         vo.fields.forEach((f) => slotValues(f, func).forEach((v) => checkUse(v, at, where)));
       }
       if (inst.op.op === "number" && isNanBits(inst.op.bits) && inst.op.bits !== CANONICAL_NAN) report("H20", "nanNotCanonical", where);
+      if (inst.op.op === "materialize" && inst.op.obj.fields.some(nanSlot)) report("H20", "nanNotCanonical", where);
       if (inst.op.op === "intrinsic" && intrinsics[inst.op.id]?.result?.k === "never" && !(i === blk.insts.length - 1 && blk.term.t === "unreachable"))
         report("H4", "neverFollow", where);
       if (inst.op.op === "machineInt" && !intFits(Number(inst.op.m.slice(1)), inst.op.v)) report("H4", "constRange", where);
@@ -667,6 +670,8 @@ export const hOpStrings = (op: HOp): readonly StringId[] => {
       return op.decls.map((d) => d.name);
     case "kill":
       return op.target.k === "prop" ? keyStrings(op.target.key) : op.target.k === "global" ? [op.target.name] : [];
+    case "materialize":
+      return op.obj.fields.flatMap(slotStrings);
     default:
       return [];
   }

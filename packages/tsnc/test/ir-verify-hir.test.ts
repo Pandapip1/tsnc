@@ -13,8 +13,8 @@ Diagnostics are compared as data, not as text.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { swap } from "./ir-swap.js";
-import { assumptionId, fileId, icSiteId, parseHir, ParseError, privateNameId, stringId, verifyHir, verifyHirModule } from "../src/ir/index.js";
-import type { HFunc0, HirDiagnostic, HirRule, HirWhy, HModule, IntrinsicDef, VerifyContext } from "../src/ir/index.js";
+import { assumptionId, fileId, icSiteId, parseHir, ParseError, privateNameId, shapeId, stringId, verifyHir, verifyHirModule } from "../src/ir/index.js";
+import type { HFunc0, HFuncS, HirDiagnostic, HirRule, HirWhy, HModule, IntrinsicDef, StateSlot, VerifyContext } from "../src/ir/index.js";
 
 const parseIntrinsic = (): IntrinsicDef => ({
   id: 0 as IntrinsicDef["id"],
@@ -491,6 +491,23 @@ b2: handler=none
     if (sf.stage !== "speculated") throw new Error("expected a speculated function");
     const badState = { ...sf, frameStates: [{ ...sf.frameStates[0]!, slots: [{ k: "const" as const, c: { op: "string" as const, s: bad } }] }] };
     assert.ok(verifyHir(spec, badState, ctx()).some((d) => d.rule === "H21" && d.at.k === "func" && d.at.where.k === "frameState"));
+  });
+  test("H20 and H21 walk a materialize's fields", () => {
+    const spec = moduleOf(generic);
+    const sf = parseHir(header() + "generic\nfuncs\n" + VALID_SPECULATED).module.funcs[0]!;
+    if (sf.stage !== "speculated") throw new Error("expected a speculated function");
+    const withFields = (fields: readonly StateSlot[]): HFuncS => {
+      const blk = sf.graph.blocks[0]!;
+      const insts = blk.insts.map((inst) =>
+        inst.op.op === "number" ? { ...inst, op: { op: "materialize" as const, obj: { shape: shapeId(0), fields } } } : inst,
+      );
+      return { ...sf, graph: { blocks: [{ ...blk, insts }] } };
+    };
+    const rules = (f: HFuncS) => verifyHir(spec, f, ctx()).map((d) => `${d.rule} ${d.why}`);
+    const fine = rules(withFields([{ k: "const", c: { op: "string", s: stringId(1) } }, { k: "const", c: { op: "number", bits: 0x7ff8_0000_0000_0000n } }]));
+    assert.ok(!fine.includes("H21 badString") && !fine.includes("H20 nanNotCanonical"));
+    assert.ok(rules(withFields([{ k: "const", c: { op: "string", s: stringId(9) } }])).includes("H21 badString"));
+    assert.ok(rules(withFields([{ k: "const", c: { op: "number", bits: 0x7ff8_0000_0000_0001n } }])).includes("H20 nanNotCanonical"));
   });
   test("H14 boxed binding whose home is ssa", () => {
     const text = body(`b0: handler=none\n  %4 = boxNew %1, bind0${sp}\n  return %1`);
