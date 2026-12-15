@@ -1,7 +1,7 @@
-import { dirname, join, resolve } from "node:path";
+import { resolve } from "node:path";
 import ts from "typescript";
 import { earlyErrors, type EarlyError } from "./early-errors/index.js";
-import { sourceKind, sourceKindOf, strictnessOf, type Goal, type PackageType, type SourceKind } from "./goal.js";
+import { sourceKindOf, type Goal, type SourceKind } from "./goal.js";
 import { linkingErrors, sourceTextRecord, type Loader, type ModuleRecord } from "./linking.js";
 import { negativeCodes, ownedByEarlyErrors } from "./negative-codes.js";
 
@@ -82,20 +82,7 @@ export const nestUnderEarlyErrors = (
   return [...nested, ...typescript.filter((_, at) => owners[at] === -1)];
 };
 
-const packageTypeIn = (directory: string, host: ts.CompilerHost): PackageType => {
-  const manifest = join(directory, "package.json");
-  if (host.fileExists(manifest)) {
-    const parsed: unknown = JSON.parse(host.readFile(manifest) ?? "{}");
-    const type = typeof parsed === "object" && parsed !== null && "type" in parsed ? parsed.type : undefined;
-    return type === "module" ? "module" : type === "commonjs" ? "commonjs" : "none";
-  }
-  const parent = dirname(directory);
-  return parent === directory ? "none" : packageTypeIn(parent, host);
-};
-
 const absolute = (fileName: string, host: ts.CompilerHost): string => resolve(host.getCurrentDirectory(), fileName);
-
-const packageTypeOf = (fileName: string, host: ts.CompilerHost): PackageType => packageTypeIn(dirname(absolute(fileName, host)), host);
 
 const staticSpecifiers = (file: ts.SourceFile): readonly string[] =>
   file.statements.flatMap((statement) => {
@@ -150,24 +137,22 @@ const typeScriptPhases = (program: ts.Program, options: ts.CompilerOptions): rea
   ...phased("declaration", options.declaration === true ? program.getDeclarationDiagnostics() : []),
 ];
 
-const kindOf = (file: ts.SourceFile, goal: Goal | null, host: ts.CompilerHost): SourceKind =>
-  goal === null ? sourceKindOf(file, packageTypeOf(file.fileName, host)) : sourceKind(goal, strictnessOf(file.fileName));
-
-const withGoal = (base: ts.CompilerHost, goal: Goal | null): ts.CompilerHost => ({
-  ...base,
-  getSourceFile: (fileName, languageVersionOrOptions, onError, shouldCreate) =>
-    base.getSourceFile(
-      fileName,
-      {
-        ...(typeof languageVersionOrOptions === "object" ? languageVersionOrOptions : { languageVersion: languageVersionOrOptions }),
-        setExternalModuleIndicator: (file) => {
-          Object.assign(file, { externalModuleIndicator: kindOf(file, goal, base).goal === "module" ? file : undefined });
-        },
-      },
-      onError,
-      shouldCreate,
-    ),
-});
+const withGoal = (base: ts.CompilerHost, goal: Goal | null): ts.CompilerHost =>
+  goal === null
+    ? base
+    : {
+        ...base,
+        getSourceFile: (fileName, languageVersionOrOptions, onError, shouldCreate) =>
+          base.getSourceFile(
+            fileName,
+            {
+              ...(typeof languageVersionOrOptions === "object" ? languageVersionOrOptions : { languageVersion: languageVersionOrOptions }),
+              goal,
+            },
+            onError,
+            shouldCreate,
+          ),
+      };
 
 export const createFrontend = (input: FrontendInput): FrontendResult => {
   const host = withGoal(input.host ?? ts.createCompilerHost(input.options, true), input.goal);
@@ -185,7 +170,7 @@ export const createFrontend = (input: FrontendInput): FrontendResult => {
   ];
   const parsed = syntactic
     .filter(({ file, diagnostics }) => !file.isDeclarationFile && diagnostics.length === 0)
-    .map(({ file }) => ({ file, kind: kindOf(file, input.goal, host) }));
+    .map(({ file }) => ({ file, kind: sourceKindOf(file) }));
   const reachOf = (file: ts.SourceFile): Reach => (reached.has(file.fileName) ? "static" : "import-call-only");
   const early: readonly Found[] = parsed.flatMap(({ file, kind }) =>
     earlyErrors(file, kind).map((error) => ({ phase: "early" as const, file, error, reach: reachOf(file) })),
