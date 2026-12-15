@@ -476,10 +476,10 @@ export const perceusFunc = (module: LModule, func: LFunc, intrinsics: readonly I
         return { to: e.to, args };
       }
       const target = blocks[e.to]!;
-      if (target.extra.k !== "normal") {
-        const join = target.join.map((p) => ({ id: freshOf(p.ty), ty: p.ty }));
-        const split = addBlock({ join, insts: drops.map(release), term: { t: "jump", edge: { to: e.to, args: join.map((p) => p.id) } }, extra: { k: "cleanup" } });
-        return { to: split, args: e.via === "unwind" ? [] : args };
+      if (e.via === "unwind") {
+        const x = freshOf(L_EXN);
+        const split = addBlock({ join: [{ id: x, ty: L_EXN }], insts: drops.map(release), term: { t: "jump", edge: { to: e.to, args: [x] } }, extra: { k: "cleanup" } });
+        return { to: split, args: [] };
       }
       const join = target.join.slice(0, offset).map((p) => ({ id: freshOf(p.ty), ty: p.ty }));
       const split = addBlock({

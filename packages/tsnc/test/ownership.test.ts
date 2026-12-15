@@ -379,6 +379,31 @@ b7(%8: value): normal
       ),
     );
   });
+  test("a cleanup block jumps to a catch block that has two incoming edges; the handler jump needs no edge block", () => {
+    const m = counted(
+      fn(
+        0,
+        `b0(%0: value, %1: value): normal
+  invoke callee=runtime(fn=rt0) args=[%0, %0] normal=b1() unwind=b3
+b1(%2: value): normal
+  invoke callee=runtime(fn=rt0) args=[%1, %2] normal=b2() unwind=b4
+b2(%3: value): normal
+  return %3
+b3(%4: exn): cleanup
+  %5 = callNT callee=runtime(fn=rt2) args=[%1]${sp}
+  jump b4(%4)
+b4(%6: exn): catch
+  %7 = exnValue %6${sp}
+  catchRet b5(%7)
+b5(%8: value): normal
+  return %8`,
+        SIG_OO,
+      ),
+    );
+    const blocks = m.funcs[0]!.graph.blocks;
+    const jump = blocks[3]!.term;
+    assert.ok(jump.t === "jump" && jump.edge.to === 4, "the cleanup jumps straight to the catch block");
+  });
   test("an invoke unwinding to an existing cleanup block that rethrows", () => {
     counted(
       fn(
