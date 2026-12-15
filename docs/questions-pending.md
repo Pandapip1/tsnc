@@ -6,6 +6,13 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### LE1a. Visibility of exported symbols in LLVM (13.6, D154)
+
+- **A. Default visibility.** Cost: exported symbols can be preempted on ELF unless protected.
+- **B. Hidden.** Cost: libraries cannot import the executable's realm and runtime symbols, which D154 requires.
+
+Recommendation: **A**, because D154 libraries import the executable's realm symbols.
+
 ### FA2. Flat string layouts (D12, D244)
 
 - **A. `length i32` plus an `i8` (Latin-1) or `i16` (UTF-16) tail;** no hash until U3 needs one. Cost: strings are limited to 2^31 - 1 code units, while the spec allows up to 2^53 - 1 (engines limit far lower in practice).
