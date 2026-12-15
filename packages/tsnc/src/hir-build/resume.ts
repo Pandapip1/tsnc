@@ -44,7 +44,9 @@ const normalTargets = (term: HTerm0): readonly BlockId[] => {
 const suspendTargets = (term: HTerm0): readonly BlockId[] =>
   term.t === "yield" ? [term.next, term.ret, term.thr] : term.t === "await" ? [term.next, term.thr] : [];
 
-const union = (a: ReadonlySet<ValueId>, b: Iterable<ValueId>): ReadonlySet<ValueId> => new Set([...a, ...b]);
+const internal = (what: string): never => {
+  throw new Error(`internal: ${what}`);
+};
 
 const sameSet = (a: ReadonlySet<ValueId>, b: ReadonlySet<ValueId>): boolean => a.size === b.size && [...a].every((v) => b.has(v));
 
@@ -57,43 +59,53 @@ export const resumePoints = (blocks: readonly HBlock0[], intrinsics: readonly In
   const instUses = (b: number, i: number): readonly ValueId[] => operandUses(blocks[b]!.insts[i]!.op, intrinsics).map((u) => u.v);
   const phiUsesFrom = (b: number): readonly ValueId[] =>
     succs(blockId(b)).flatMap((s) => blocks[s]!.join.flatMap((phi) => phi.incoming.filter((x) => x.from === b).map((x) => x.v)));
-  const liveBefore = (b: number, out: ReadonlySet<ValueId>, after: number): ReadonlySet<ValueId> => {
+  const walk = (b: number, out: ReadonlySet<ValueId>, record: (after: number, live: ReadonlySet<ValueId>) => void): ReadonlySet<ValueId> => {
     const blk = blocks[b]!;
-    const atEnd = union(out, termOperands(blk.term));
-    return blk.insts.reduceRight((live: ReadonlySet<ValueId>, inst, i) => {
-      if (i < after) return live;
-      const killed = inst.result === null ? live : new Set([...live].filter((v) => v !== inst.result));
-      return union(killed, instUses(b, i));
-    }, atEnd);
+    const live = new Set([...out, ...termOperands(blk.term)]);
+    record(blk.insts.length, live);
+    for (let i = blk.insts.length - 1; i >= 0; i--) {
+      const result = blk.insts[i]!.result;
+      if (result !== null) live.delete(result);
+      instUses(b, i).forEach((v) => live.add(v));
+      record(i, live);
+    }
+    return live;
   };
   const liveIn = (b: number, out: ReadonlySet<ValueId>): ReadonlySet<ValueId> => {
     const phis = new Set(blocks[b]!.join.map((p) => p.id));
-    return new Set([...liveBefore(b, out, 0)].filter((v) => !phis.has(v)));
+    return new Set([...walk(b, out, () => {})].filter((v) => !phis.has(v)));
   };
   const liveOutOf = (ins: readonly ReadonlySet<ValueId>[]) => (b: number): ReadonlySet<ValueId> =>
-    succs(blockId(b)).reduce((acc: ReadonlySet<ValueId>, s) => union(acc, ins[s]!), new Set(phiUsesFrom(b)));
+    new Set([...phiUsesFrom(b), ...succs(blockId(b)).flatMap((s) => [...ins[s]!])]);
   const solve = (ins: readonly ReadonlySet<ValueId>[]): readonly ReadonlySet<ValueId>[] => {
     const outOf = liveOutOf(ins);
     const next = blocks.map((_, b) => liveIn(b, outOf(b)));
-    return next.every((s, b) => sameSet(s, ins[b]!)) ? ins : solve(next);
+    return next.every((set, b) => sameSet(set, ins[b]!)) ? ins : solve(next);
   };
   const ins = solve(blocks.map(() => new Set<ValueId>()));
   const outOf = liveOutOf(ins);
-  const isStart = (b: number): boolean =>
-    b === 0 ||
-    blocks.some((blk) => blk.extra.handler === b || suspendTargets(blk.term).includes(blockId(b))) ||
-    cfg.preds[b]!.some((p) => dominates(cfg, blockId(b), p));
-  const sites = blocks.flatMap((blk, b) => [
+  const entered = new Set<number>(blocks.flatMap((blk) => [...suspendTargets(blk.term), ...(blk.extra.handler === null ? [] : [blk.extra.handler])]));
+  const isStart = (b: number): boolean => b === 0 || entered.has(b) || cfg.preds[b]!.some((p) => dominates(cfg, blockId(b), p));
+  const perBlock = blocks.map((blk, b) => [
     ...(isStart(b) ? [{ block: b, after: 0 }] : []),
     ...blk.insts.flatMap((inst, i) => {
       const e = effectsOf(inst.op, intrinsics);
       return e.callsJs || e.writes !== null ? [{ block: b, after: i + 1 }] : [];
     }),
   ]);
+  const sites = perBlock.flat();
+  const liveAt = perBlock.map((own, b) => {
+    const wanted = new Set(own.map((x) => x.after));
+    const found = new Map<number, readonly ValueId[]>();
+    walk(b, outOf(b), (after, live) => {
+      if (wanted.has(after)) found.set(after, [...live].sort((x, y) => x - y));
+    });
+    return found;
+  });
   return sites.map(({ block, after }, i): ResumePoint => ({
     id: resumeId(i),
     block: blockId(block),
     after,
-    live: [...liveBefore(block, outOf(block), after)].sort((a, b) => a - b),
+    live: liveAt[block]?.get(after) ?? internal(`no live set recorded at b${block}:${after}`),
   }));
 };

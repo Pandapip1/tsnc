@@ -11,9 +11,10 @@ How the frontend to HIR₀ can break, and what this file checks:
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import ts from "typescript";
+import { joinObj } from "../src/hir-build/hints.js";
 import { buildHir } from "../src/hir-build/index.js";
 import type { SourceKind } from "../src/hir-build/index.js";
-import { intrinsicId, printHir, verifyHirModule } from "../src/ir/index.js";
+import { intrinsicId, printHir, shapeId, verifyHirModule } from "../src/ir/index.js";
 import type { IntrinsicDef } from "../src/ir/index.js";
 
 const PURE = { throws: false, allocates: false, reads: false, writes: false };
@@ -114,7 +115,6 @@ const PARAMS = "%0: js(prims={} obj=callable), %1: value, %2: value";
 const NUMBER = "hint=js(prims={int32,double} obj=none)";
 const BOOLEAN = "hint=js(prims={boolean} obj=none)";
 const STRING = "hint=js(prims={string} obj=none)";
-const OBJECT = "hint=js(prims={} obj=anyObject)";
 const CALLABLE = "hint=js(prims={} obj=callable)";
 
 describe("frontend to HIR₀", () => {
@@ -143,13 +143,13 @@ describe("frontend to HIR₀", () => {
   ]
 b0: handler=none
   globalDeclare decls=[] @0:0..44
-  %3 = globalLoad s"console", false ${OBJECT} @0:0..7
+  %3 = globalLoad s"console", false @0:0..7
   %4 = getProp %3 key=name(s=s"log") ${CALLABLE} @0:0..11
   %5 = number 1 @0:12..13
   %6 = number 2 @0:16..17
   %7 = binary "+", %5, %6 ${NUMBER} @0:12..17
   %8 = call %4, %3 args=[(v=%7 spread=false)] @0:0..18
-  %9 = globalLoad s"console", false ${OBJECT} @0:20..27
+  %9 = globalLoad s"console", false @0:20..27
   %10 = getProp %9 key=name(s=s"log") ${CALLABLE} @0:20..31
   %11 = string s"a" @0:32..35
   %12 = string s"b" @0:38..41
@@ -426,6 +426,56 @@ b6: handler=none
     assert.deepEqual(
       result.value.module.generic.flatMap((f) => f.graph.blocks.flatMap((b) => b.insts.map((i) => i.op.op))),
       ["globalLoad", "getProp", "number", "call", "undefined"],
+    );
+  });
+});
+
+describe("hint object facts join", () => {
+  test("shapes take the union, sorted", () => {
+    assert.deepEqual(
+      joinObj({ k: "shapes", shapes: [shapeId(3), shapeId(1)] }, { k: "shapes", shapes: [shapeId(2), shapeId(3)] }),
+      { k: "shapes", shapes: [shapeId(1), shapeId(2), shapeId(3)] },
+    );
+  });
+  test("typed arrays keep a shared element kind", () => {
+    assert.deepEqual(joinObj({ k: "typedArray", elem: "u8" }, { k: "typedArray", elem: "u8" }), { k: "typedArray", elem: "u8" });
+  });
+  test("typed arrays with different element kinds become anyObject", () => {
+    assert.deepEqual(joinObj({ k: "typedArray", elem: "u8" }, { k: "typedArray", elem: "f64" }), { k: "anyObject" });
+  });
+  test("different facts become anyObject and null is the identity", () => {
+    assert.deepEqual(joinObj({ k: "callable" }, { k: "array" }), { k: "anyObject" });
+    assert.deepEqual(joinObj(null, { k: "array" }), { k: "array" });
+    assert.deepEqual(joinObj({ k: "callable" }, null), { k: "callable" });
+  });
+});
+
+describe("object hints the checker cannot prove are never primitives", () => {
+  const hintsOf = (source: string): readonly (string | null)[] => {
+    const { result } = build(source, SCRIPT);
+    assert.equal(result.kind, "ok");
+    if (result.kind !== "ok") return [];
+    return result.value.module.generic.flatMap((f) =>
+      f.graph.blocks.flatMap((b) => b.insts.flatMap((i) => (i.op.op === "globalLoad" ? [i.hint === null ? null : JSON.stringify(i.hint)] : []))),
+    );
+  };
+  test("plain object, {}, Object and interface types get no hint; callables, arrays, object and unions with null do", () => {
+    assert.deepEqual(
+      hintsOf(
+        "declare const p: { a: number };\ndeclare const e: {};\ndeclare const o: Object;\ninterface L { length: number }\ndeclare const l: L;\n" +
+          "declare const f: () => void;\ndeclare const a: number[];\ndeclare const n: object;\ndeclare const u: number[] | null;\n" +
+          "p;\ne;\no;\nl;\nf;\na;\nn;\nu;\n",
+      ),
+      [
+        null,
+        null,
+        null,
+        null,
+        JSON.stringify({ k: "js", prims: 0, obj: { k: "callable" } }),
+        JSON.stringify({ k: "js", prims: 0, obj: { k: "array" } }),
+        JSON.stringify({ k: "js", prims: 0, obj: { k: "anyObject" } }),
+        JSON.stringify({ k: "js", prims: 2, obj: { k: "array" } }),
+      ],
     );
   });
 });

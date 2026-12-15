@@ -32,6 +32,7 @@ type FuncState = {
   readonly types: HType[];
   readonly phis: Map<Temp, PhiState>;
   readonly replaced: Map<Temp, Temp>;
+  readonly users: Map<Temp, Set<Temp>>;
   readonly bindingTypes: Map<BindingId, HType>;
   readonly intrinsics: readonly IntrinsicDef[];
   readonly interner: Interner;
@@ -144,11 +145,23 @@ const readVarRecursive = (st: FuncState, b: BlockId, binding: BindingId): Temp =
   return val;
 };
 
+const usersOf = (st: FuncState, t: Temp): Set<Temp> => {
+  const known = st.users.get(t);
+  if (known !== undefined) return known;
+  const fresh = new Set<Temp>();
+  st.users.set(t, fresh);
+  return fresh;
+};
+
 const phiState = (st: FuncState, phi: Temp): PhiState => st.phis.get(phi) ?? internal(`temp ${phi} is not a phi`);
 
 const addPhiOperands = (st: FuncState, binding: BindingId, phi: Temp): Temp => {
   const ps = phiState(st, phi);
-  block(st, ps.block).preds.forEach((p) => ps.operands.push(readVar(st, p, binding)));
+  block(st, ps.block).preds.forEach((p) => {
+    const o = readVar(st, p, binding);
+    ps.operands.push(o);
+    usersOf(st, o).add(phi);
+  });
   return tryRemoveTrivialPhi(st, phi);
 };
 
@@ -157,9 +170,10 @@ const tryRemoveTrivialPhi = (st: FuncState, phi: Temp): Temp => {
   const same = others.length === 1 ? others[0] : undefined;
   if (others.length === 0) return internal(`phi ${phi} has no defining operand`);
   if (same === undefined) return phi;
-  const users = [...st.phis].filter(([t, p]) => t !== phi && p.operands.some((o) => find(st, o) === phi)).map(([t]) => t);
+  const users = [...usersOf(st, phi)].filter((u) => u !== phi);
   st.replaced.set(phi, same);
   st.phis.delete(phi);
+  users.forEach((u) => usersOf(st, same).add(u));
   users.forEach((u) => {
     if (st.phis.has(u)) tryRemoveTrivialPhi(st, u);
   });
@@ -405,6 +419,7 @@ const lowerFunc = (mc: ModuleCtx, fn: FuncSyntax): HFunc0 => {
     types: [],
     phis: new Map(),
     replaced: new Map(),
+    users: new Map(),
     bindingTypes: new Map(),
     intrinsics: mc.intrinsics,
     interner: mc.interner,

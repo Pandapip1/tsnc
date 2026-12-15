@@ -6,6 +6,7 @@ import { bindingId, fileId, funcId } from "../ir/skeleton.js";
 import type { BindingKind, IntrinsicDef, MachineOrJs } from "../ir/tables.js";
 import { err, ok, type Result } from "../result.js";
 import { hintOf } from "./hints.js";
+import { cons, get, insert, toArray, type List, type PMap } from "./persistent.js";
 import type { Callee, Expr, FuncSyntax, GlobalFunction, Hoisted, Key, Stmt, Ty } from "./syntax.js";
 
 export type Strictness = "strict" | "spec";
@@ -50,16 +51,18 @@ type Res =
   | { readonly k: "intrinsic"; readonly def: IntrinsicDef }
   | { readonly k: "arguments" };
 
-type Scope = { readonly names: ReadonlyMap<string, Res>; readonly parent: Scope | null };
+type Scope = { readonly names: PMap<Res>; readonly parent: Scope | null };
 
 const lookup = (scope: Scope | null, name: string): Res => {
   if (scope === null) return { k: "global" };
-  return scope.names.get(name) ?? lookup(scope.parent, name);
+  return get(scope.names, name) ?? lookup(scope.parent, name);
 };
 
-const declare = (scope: Scope, name: string, res: Res): Scope => ({ names: new Map([...scope.names, [name, res]]), parent: scope.parent });
+const declare = (scope: Scope, name: string, res: Res): Scope => ({ names: insert(scope.names, name, res), parent: scope.parent });
 
-const child = (scope: Scope, entries: readonly (readonly [string, Res])[]): Scope => ({ names: new Map(entries), parent: scope });
+const fromEntries = (entries: readonly (readonly [string, Res])[]): PMap<Res> => entries.reduce((m: PMap<Res>, [k, v]) => insert(m, k, v), null);
+
+const child = (scope: Scope, entries: readonly (readonly [string, Res])[]): Scope => ({ names: fromEntries(entries), parent: scope });
 
 type FileCtx = {
   readonly file: ts.SourceFile;
@@ -358,16 +361,17 @@ type Declared =
   | { readonly kind: "function"; readonly name: string; readonly node: ts.FunctionDeclaration; readonly body: ts.Block };
 
 type Ids = { readonly binding: number; readonly func: number };
-type Made = { readonly bindings: readonly BindingDecl[]; readonly funcs: readonly FuncSyntax[] };
-type Step<T> = { readonly r: R<T>; readonly ids: Ids; readonly made: Made };
+type St = { readonly ids: Ids; readonly bindings: List<BindingDecl>; readonly funcs: List<FuncSyntax> };
+type Step<T> = { readonly r: R<T>; readonly st: St };
 
-const NOTHING: Made = { bindings: [], funcs: [] };
-const join = (a: Made, b: Made): Made => ({ bindings: [...a.bindings, ...b.bindings], funcs: [...a.funcs, ...b.funcs] });
-
-const allocate = (ids: Ids, name: string, kind: BindingKind, home: BindingDecl["home"]): { readonly ids: Ids; readonly id: BindingId; readonly made: Made } => {
-  const id = bindingId(ids.binding);
-  return { ids: { ...ids, binding: ids.binding + 1 }, id, made: { bindings: [{ id, name, kind, home }], funcs: [] } };
+const allocate = (st: St, name: string, kind: BindingKind, home: BindingDecl["home"]): { readonly st: St; readonly id: BindingId } => {
+  const id = bindingId(st.ids.binding);
+  return { id, st: { ...st, ids: { ...st.ids, binding: st.ids.binding + 1 }, bindings: cons({ id, name, kind, home }, st.bindings) } };
 };
+
+const reserveFunc = (st: St): { readonly st: St; readonly id: FuncId } => ({ id: funcId(st.ids.func), st: { ...st, ids: { ...st.ids, func: st.ids.func + 1 } } });
+
+const addFunc = (st: St, fn: R<FuncSyntax>): St => (fn.kind === "ok" ? { ...st, funcs: cons(fn.value, st.funcs) } : st);
 
 const declKind = (list: ts.VariableDeclarationList): "let" | "const" | "var" | "using" =>
   list.flags & ts.NodeFlags.Using ? "using" : list.flags & ts.NodeFlags.Const ? "const" : list.flags & ts.NodeFlags.Let ? "let" : "var";
@@ -391,86 +395,89 @@ type Entry = readonly [string, Res];
 type Allocated = { readonly d: Declared; readonly binding: BindingId; readonly res: Res };
 type DeclOut = { readonly hoisted: Hoisted | null; readonly global: GlobalFunction | null };
 type ListOut = { readonly decls: readonly DeclOut[]; readonly body: readonly Stmt[] };
-type StmtOut = { readonly stmts: R<readonly Stmt[]>; readonly scope: Scope; readonly ids: Ids; readonly made: Made };
+type StmtOut = { readonly stmts: R<readonly Stmt[]>; readonly scope: Scope; readonly st: St };
 
-const convertList = (ctx: Ctx, ids: Ids, statements: readonly ts.Statement[], level: Level): Step<ListOut> => {
+const convertList = (ctx: Ctx, st: St, statements: readonly ts.Statement[], level: Level): Step<ListOut> => {
   const allocated = declaredIn(statements, level).reduce(
-    (acc: { readonly ids: Ids; readonly made: Made; readonly entries: readonly Allocated[] }, d) => {
+    (acc: { readonly st: St; readonly entries: List<Allocated> }, d) => {
       const global = level === "script";
-      const a = allocate(acc.ids, d.name, d.kind, global ? { k: "global" } : { k: "ssa" });
+      const a = allocate(acc.st, d.name, d.kind, global ? { k: "global" } : { k: "ssa" });
       const res: Res = global
         ? { k: "global" }
         : { k: "binding", id: a.id, owner: ctx.fn.id, ty: d.kind === "function" ? JS : null, constant: d.kind === "const" };
-      return { ids: a.ids, made: join(acc.made, a.made), entries: [...acc.entries, { d, binding: a.id, res }] };
+      return { st: a.st, entries: cons({ d, binding: a.id, res }, acc.entries) };
     },
-    { ids, made: NOTHING, entries: [] },
+    { st, entries: null },
   );
+  const entries = toArray(allocated.entries);
   const scope = child(
     ctx.scope,
-    allocated.entries.map(({ d, res }): Entry => [d.name, res]),
+    entries.map(({ d, res }): Entry => [d.name, res]),
   );
   const inner: Ctx = { ...ctx, scope };
-  const decls = allocated.entries.reduce(
-    (acc: { readonly ids: Ids; readonly made: Made; readonly out: readonly R<DeclOut>[] }, { d, binding }) => {
-      if (d.kind !== "function") return { ...acc, out: [...acc.out, ok<DeclOut>({ hoisted: null, global: null })] };
-      const fn = convertFunction(inner, acc.ids, d.node, d.name, d.body);
+  const decls = entries.reduce(
+    (acc: { readonly st: St; readonly out: List<R<DeclOut>> }, { d, binding }) => {
+      if (d.kind !== "function") return { st: acc.st, out: cons(ok<DeclOut>({ hoisted: null, global: null }), acc.out) };
+      const fn = convertFunction(inner, acc.st, d.node, d.name, d.body);
       const out = map(fn.r, (func): DeclOut => ({
         hoisted: { func, binding, span: spanOf(ctx.f, d.node) },
         global: level === "script" ? { name: d.name, fn: func } : null,
       }));
-      return { ids: fn.ids, made: join(acc.made, fn.made), out: [...acc.out, out] };
+      return { st: fn.st, out: cons(out, acc.out) };
     },
-    { ids: allocated.ids, made: allocated.made, out: [] },
+    { st: allocated.st, out: null },
   );
   const folded = statements.reduce(
-    (acc: { readonly out: readonly R<readonly Stmt[]>[]; readonly scope: Scope; readonly ids: Ids; readonly made: Made }, s) => {
-      const r = convertStmt({ ...ctx, scope: acc.scope }, acc.ids, s, level);
-      return { out: [...acc.out, r.stmts], scope: r.scope, ids: r.ids, made: join(acc.made, r.made) };
+    (acc: { readonly out: List<R<readonly Stmt[]>>; readonly scope: Scope; readonly st: St }, s) => {
+      const r = convertStmt({ ...ctx, scope: acc.scope }, acc.st, s, level);
+      return { out: cons(r.stmts, acc.out), scope: r.scope, st: r.st };
     },
-    { out: [], scope, ids: decls.ids, made: decls.made },
+    { out: null, scope, st: decls.st },
   );
-  return { r: map2(all(decls.out), all(folded.out), (ds, body) => ({ decls: ds, body: body.flat() })), ids: folded.ids, made: folded.made };
+  return { r: map2(all(toArray(decls.out)), all(toArray(folded.out)), (ds, body) => ({ decls: ds, body: body.flat() })), st: folded.st };
 };
 
-const convertBlock = (ctx: Ctx, ids: Ids, statement: ts.Statement): Step<readonly Stmt[]> => {
-  const list = convertList(ctx, ids, ts.isBlock(statement) ? statement.statements : [statement], "block");
-  return { ...list, r: map(list.r, (l) => l.body) };
+const convertBlock = (ctx: Ctx, st: St, statement: ts.Statement): Step<readonly Stmt[]> => {
+  const list = convertList(ctx, st, ts.isBlock(statement) ? statement.statements : [statement], "block");
+  return { r: map(list.r, (l) => l.body), st: list.st };
 };
 
 const convertDeclarations = (ctx: Ctx, list: ts.VariableDeclarationList, level: Level): { readonly stmts: R<readonly Stmt[]>; readonly scope: Scope } => {
   const kind = declKind(list);
   if (kind === "var") return { stmts: nyi(ctx.f, list, "var declaration"), scope: ctx.scope };
   if (kind === "using") return { stmts: nyi(ctx.f, list, "using declaration"), scope: ctx.scope };
-  return list.declarations.reduce(
-    (acc: { readonly stmts: R<readonly Stmt[]>; readonly scope: Scope }, d) => {
+  const folded = list.declarations.reduce(
+    (acc: { readonly out: List<R<Stmt>>; readonly scope: Scope }, d) => {
       const init = d.initializer === undefined ? null : convertExpr({ ...ctx, scope: acc.scope }, d.initializer);
       const initErrors = init === null ? [] : errorsOf(init.expr);
-      if (level === "script") return { stmts: fail(acc.stmts, [...errorsOf(nyi(ctx.f, d, "script-level lexical binding")), ...initErrors]), scope: acc.scope };
-      if (!ts.isIdentifier(d.name)) return { stmts: fail(acc.stmts, [...errorsOf(nyi(ctx.f, d.name, "destructuring declaration")), ...initErrors]), scope: acc.scope };
+      const reject = (construct: string, node: ts.Node) => ({ out: cons<R<Stmt>>(err([...error(ctx.f, node, `not yet implemented: ${construct}`), ...initErrors]), acc.out), scope: acc.scope });
+      if (level === "script") return reject("script-level lexical binding", d);
+      if (!ts.isIdentifier(d.name)) return reject("destructuring declaration", d.name);
       const res = lookup(acc.scope, d.name.text);
       if (res.k !== "binding") throw new Error(`internal: ${d.name.text} was not declared in its scope`);
       const ty = init === null ? JS : init.ty;
       const stmt = map(optional(init === null ? null : init.expr), (e): Stmt => ({ k: "let", binding: res.id, ty, init: e, span: spanOf(ctx.f, d) }));
-      return { stmts: map2(acc.stmts, stmt, (a, s) => [...a, s]), scope: declare(acc.scope, d.name.text, { ...res, ty }) };
+      return { out: cons(stmt, acc.out), scope: declare(acc.scope, d.name.text, { ...res, ty }) };
     },
-    { stmts: ok([]), scope: ctx.scope },
+    { out: null, scope: ctx.scope },
   );
+  return { stmts: all(toArray(folded.out)), scope: folded.scope };
 };
 
 const condition = (ctx: Ctx, node: ts.Expression): R<Expr> => asJs(ctx, node, convertExpr(ctx, node));
 
-const convertFor = (ctx: Ctx, ids: Ids, node: ts.ForStatement): Step<readonly Stmt[]> => {
+const convertFor = (ctx: Ctx, st: St, node: ts.ForStatement): Step<readonly Stmt[]> => {
   const init = node.initializer;
   const declared = init !== undefined && ts.isVariableDeclarationList(init) ? lexicalOf(init) : [];
   const allocated = declared.reduce(
-    (acc: { readonly ids: Ids; readonly made: Made; readonly entries: readonly Entry[] }, d) => {
-      const a = allocate(acc.ids, d.name, d.kind, { k: "ssa" });
+    (acc: { readonly st: St; readonly entries: List<Entry> }, d) => {
+      const a = allocate(acc.st, d.name, d.kind, { k: "ssa" });
       const res: Res = { k: "binding", id: a.id, owner: ctx.fn.id, ty: null, constant: d.kind === "const" };
-      return { ids: a.ids, made: join(acc.made, a.made), entries: [...acc.entries, [d.name, res] as const] };
+      return { st: a.st, entries: cons<Entry>([d.name, res], acc.entries) };
     },
-    { ids, made: NOTHING, entries: [] },
+    { st, entries: null },
   );
-  const head: Ctx = { ...ctx, scope: child(ctx.scope, allocated.entries) };
+  const head: Ctx = { ...ctx, scope: child(ctx.scope, toArray(allocated.entries)) };
   const initOut =
     init === undefined
       ? { stmts: ok<readonly Stmt[]>([]), scope: head.scope }
@@ -480,13 +487,12 @@ const convertFor = (ctx: Ctx, ids: Ids, node: ts.ForStatement): Step<readonly St
   const loop: Ctx = { ...head, scope: initOut.scope };
   const test = optional(node.condition === undefined ? null : condition(loop, node.condition));
   const update = optional(node.incrementor === undefined ? null : convertExpr(loop, node.incrementor).expr);
-  const body = convertBlock(loop, allocated.ids, node.statement);
+  const body = convertBlock(loop, allocated.st, node.statement);
   return {
     r: map3(map2(initOut.stmts, test, (i, t) => [i, t] as const), update, body.r, ([i, t], u, b): readonly Stmt[] => [
       { k: "for", init: i, test: t, update: u, body: b },
     ]),
-    ids: body.ids,
-    made: join(allocated.made, body.made),
+    st: body.st,
   };
 };
 
@@ -508,30 +514,26 @@ const isTypeOnly = (node: ts.Statement): boolean =>
   (ts.isImportDeclaration(node) && node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword) ||
   (ts.isExportDeclaration(node) && node.isTypeOnly);
 
-const convertStmt = (ctx: Ctx, ids: Ids, node: ts.Statement, level: Level): StmtOut => {
-  const just = (stmts: R<readonly Stmt[]>): StmtOut => ({ stmts, scope: ctx.scope, ids, made: NOTHING });
-  const step = (s: Step<readonly Stmt[]>): StmtOut => ({ stmts: s.r, scope: ctx.scope, ids: s.ids, made: s.made });
+const convertStmt = (ctx: Ctx, st: St, node: ts.Statement, level: Level): StmtOut => {
+  const just = (stmts: R<readonly Stmt[]>): StmtOut => ({ stmts, scope: ctx.scope, st });
+  const step = (s: Step<readonly Stmt[]>): StmtOut => ({ stmts: s.r, scope: ctx.scope, st: s.st });
   const unsupported = (construct: string): StmtOut => just(nyi(ctx.f, node, construct));
   if (hasModifier(node, ts.SyntaxKind.DeclareKeyword) || isTypeOnly(node) || ts.isEmptyStatement(node)) return just(ok([]));
   if (hasModifier(node, ts.SyntaxKind.ExportKeyword)) return unsupported("export");
   if (ts.isExpressionStatement(node)) return just(map(convertExpr(ctx, node.expression).expr, (e): readonly Stmt[] => [{ k: "expr", e }]));
-  if (ts.isVariableStatement(node)) return { ...convertDeclarations(ctx, node.declarationList, level), ids, made: NOTHING };
+  if (ts.isVariableStatement(node)) return { ...convertDeclarations(ctx, node.declarationList, level), st };
   if (ts.isFunctionDeclaration(node)) return level !== "block" || node.body === undefined ? just(ok([])) : unsupported("function declaration in a block");
   if (ts.isIfStatement(node)) {
-    const then = convertBlock(ctx, ids, node.thenStatement);
-    const els = node.elseStatement === undefined ? { r: ok<readonly Stmt[]>([]), ids: then.ids, made: NOTHING } : convertBlock(ctx, then.ids, node.elseStatement);
-    return step({
-      r: map3(condition(ctx, node.expression), then.r, els.r, (test, t, e): readonly Stmt[] => [{ k: "if", test, then: t, else: e }]),
-      ids: els.ids,
-      made: join(then.made, els.made),
-    });
+    const then = convertBlock(ctx, st, node.thenStatement);
+    const els = node.elseStatement === undefined ? { r: ok<readonly Stmt[]>([]), st: then.st } : convertBlock(ctx, then.st, node.elseStatement);
+    return step({ r: map3(condition(ctx, node.expression), then.r, els.r, (test, t, e): readonly Stmt[] => [{ k: "if", test, then: t, else: e }]), st: els.st });
   }
   if (ts.isWhileStatement(node)) {
-    const body = convertBlock(ctx, ids, node.statement);
-    return step({ ...body, r: map2(condition(ctx, node.expression), body.r, (test, b): readonly Stmt[] => [{ k: "while", test, body: b }]) });
+    const body = convertBlock(ctx, st, node.statement);
+    return step({ r: map2(condition(ctx, node.expression), body.r, (test, b): readonly Stmt[] => [{ k: "while", test, body: b }]), st: body.st });
   }
-  if (ts.isForStatement(node)) return step(convertFor(ctx, ids, node));
-  if (ts.isBlock(node)) return step(convertBlock(ctx, ids, node));
+  if (ts.isForStatement(node)) return step(convertFor(ctx, st, node));
+  if (ts.isBlock(node)) return step(convertBlock(ctx, st, node));
   if (ts.isReturnStatement(node)) return just(convertReturn(ctx, node));
   if (ts.isBreakStatement(node)) return node.label === undefined ? just(ok<readonly Stmt[]>([{ k: "break" }])) : unsupported("labelled break");
   if (ts.isContinueStatement(node)) return node.label === undefined ? just(ok<readonly Stmt[]>([{ k: "continue" }])) : unsupported("labelled continue");
@@ -544,29 +546,30 @@ const convertStmt = (ctx: Ctx, ids: Ids, node: ts.Statement, level: Level): Stmt
   return unsupported(kindWords(node));
 };
 
-const convertFunction = (ctx: Ctx, ids: Ids, node: ts.FunctionDeclaration, name: string, body: ts.Block): Step<FuncId> => {
-  if (node.asteriskToken !== undefined) return { r: nyi(ctx.f, node, "generator function"), ids, made: NOTHING };
-  if (hasModifier(node, ts.SyntaxKind.AsyncKeyword)) return { r: nyi(ctx.f, node, "async function"), ids, made: NOTHING };
-  const id = funcId(ids.func);
+const convertFunction = (ctx: Ctx, st: St, node: ts.FunctionDeclaration, name: string, body: ts.Block): Step<FuncId> => {
+  if (node.asteriskToken !== undefined) return { r: nyi(ctx.f, node, "generator function"), st };
+  if (hasModifier(node, ts.SyntaxKind.AsyncKeyword)) return { r: nyi(ctx.f, node, "async function"), st };
+  const reserved = reserveFunc(st);
+  const id = reserved.id;
   const strict = ctx.fn.strict || hasUseStrict(ctx.f.file, body.statements);
   const params = node.parameters
     .filter((p) => !(ts.isIdentifier(p.name) && p.name.text === "this"))
     .reduce(
-      (acc: { readonly ids: Ids; readonly made: Made; readonly out: readonly R<readonly [string, BindingId]>[] }, p) => {
-        const reject = (r: R<readonly [string, BindingId]>) => ({ ...acc, out: [...acc.out, r] });
+      (acc: { readonly st: St; readonly out: List<R<readonly [string, BindingId]>> }, p) => {
+        const reject = (r: R<readonly [string, BindingId]>) => ({ st: acc.st, out: cons(r, acc.out) });
         if (p.dotDotDotToken !== undefined) return reject(nyi(ctx.f, p, "rest parameter"));
         if (p.initializer !== undefined) return reject(nyi(ctx.f, p, "default parameter"));
         if (!ts.isIdentifier(p.name)) return reject(nyi(ctx.f, p.name, "destructuring parameter"));
-        const a = allocate(acc.ids, p.name.text, "param", { k: "ssa" });
-        return { ids: a.ids, made: join(acc.made, a.made), out: [...acc.out, ok([p.name.text, a.id] as const)] };
+        const a = allocate(acc.st, p.name.text, "param", { k: "ssa" });
+        return { st: a.st, out: cons<R<readonly [string, BindingId]>>(ok([p.name.text, a.id] as const), acc.out) };
       },
-      { ids: { ...ids, func: ids.func + 1 }, made: NOTHING, out: [] },
+      { st: reserved.st, out: null },
     );
-  const paramList = all(params.out);
+  const paramList = all(toArray(params.out));
   const paramEntries = (paramList.kind === "ok" ? paramList.value : []).map(([n, b]): Entry => [n, { k: "binding", id: b, owner: id, ty: JS, constant: false }]);
   const scope = child(ctx.scope, [["arguments", { k: "arguments" }], ...paramEntries]);
   const here = spanOf(ctx.f, node);
-  const list = convertList({ f: ctx.f, fn: { id, strict }, scope }, params.ids, body.statements, "body");
+  const list = convertList({ f: ctx.f, fn: { id, strict }, scope }, params.st, body.statements, "body");
   const result = map2(paramList, list.r, (ps, l): FuncSyntax => ({
     id,
     name,
@@ -576,8 +579,7 @@ const convertFunction = (ctx: Ctx, ids: Ids, node: ts.FunctionDeclaration, name:
     body: l.body,
     span: here,
   }));
-  const made = join(params.made, list.made);
-  return { r: map(result, () => id), ids: list.ids, made: result.kind === "ok" ? join(made, { bindings: [], funcs: [result.value] }) : made };
+  return { r: map(result, () => id), st: addFunc(list.st, result) };
 };
 
 const isValueImport = (checker: ts.TypeChecker, el: ts.ImportSpecifier): boolean => {
@@ -613,16 +615,17 @@ const intrinsicImports = (f: FileCtx): R<readonly Entry[]> =>
 const importsIntrinsics = (file: ts.SourceFile): boolean =>
   file.statements.some((s) => ts.isImportDeclaration(s) && isIntrinsicImport(s) && s.importClause?.phaseModifier !== ts.SyntaxKind.TypeKeyword);
 
-const convertFile = (f: FileCtx, ids: Ids, source: HirSource): Step<FuncId> => {
+const convertFile = (f: FileCtx, st: St, source: HirSource): Step<FuncId> => {
   const kind = source.kind;
-  if (kind.goal === "commonjs") return { r: nyi(f, f.file, "CommonJS module"), ids, made: NOTHING };
+  if (kind.goal === "commonjs") return { r: nyi(f, f.file, "CommonJS module"), st };
   const module = kind.goal === "module";
-  const id = funcId(ids.func);
+  const reserved = reserveFunc(st);
+  const id = reserved.id;
   const strict = kind.goal === "module" || kind.strictness === "strict" || hasUseStrict(f.file, f.file.statements);
   const imports = module ? intrinsicImports(f) : ok<readonly Entry[]>([]);
-  const scope: Scope = { names: new Map(imports.kind === "ok" ? imports.value : []), parent: null };
+  const scope: Scope = { names: fromEntries(imports.kind === "ok" ? imports.value : []), parent: null };
   const here: Span = { file: f.fileId, start: 0, end: f.file.text.length };
-  const list = convertList({ f, fn: { id, strict }, scope }, { ...ids, func: ids.func + 1 }, f.file.statements, module ? "body" : "script");
+  const list = convertList({ f, fn: { id, strict }, scope }, reserved.st, f.file.statements, module ? "body" : "script");
   const result = map2(imports, list.r, (_, l): FuncSyntax => ({
     id,
     name: source.modulePath,
@@ -636,7 +639,7 @@ const convertFile = (f: FileCtx, ids: Ids, source: HirSource): Step<FuncId> => {
     body: l.body,
     span: here,
   }));
-  return { r: map(result, () => id), ids: list.ids, made: result.kind === "ok" ? join(list.made, { bindings: [], funcs: [result.value] }) : list.made };
+  return { r: map(result, () => id), st: addFunc(list.st, result) };
 };
 
 const dense = <T extends { readonly id: number }>(xs: readonly T[], what: string): readonly T[] => {
@@ -647,16 +650,16 @@ const dense = <T extends { readonly id: number }>(xs: readonly T[], what: string
 
 export const convertModule = (sources: readonly HirSource[], checker: ts.TypeChecker, intrinsics: readonly IntrinsicDef[]): R<ModuleSyntax> => {
   const folded = sources.reduce(
-    (acc: { readonly ids: Ids; readonly made: Made; readonly files: readonly R<ModuleSyntax["files"][number]>[] }, source, i) => {
-      const step = convertFile({ file: source.file, fileId: fileId(i), checker, intrinsics }, acc.ids, source);
+    (acc: { readonly st: St; readonly files: List<R<ModuleSyntax["files"][number]>> }, source, i) => {
+      const step = convertFile({ file: source.file, fileId: fileId(i), checker, intrinsics }, acc.st, source);
       const file = map(step.r, (top) => ({ path: source.modulePath, importsIntrinsics: importsIntrinsics(source.file), top }));
-      return { ids: step.ids, made: join(acc.made, step.made), files: [...acc.files, file] };
+      return { st: step.st, files: cons(file, acc.files) };
     },
-    { ids: { binding: 0, func: 0 }, made: NOTHING, files: [] },
+    { st: { ids: { binding: 0, func: 0 }, bindings: null, funcs: null }, files: null },
   );
-  return map(all(folded.files), (files): ModuleSyntax => ({
+  return map(all(toArray(folded.files)), (files): ModuleSyntax => ({
     files,
-    bindings: dense(folded.made.bindings, "binding"),
-    funcs: dense(folded.made.funcs, "function"),
+    bindings: dense(toArray(folded.st.bindings), "binding"),
+    funcs: dense(toArray(folded.st.funcs), "function"),
   }));
 };
