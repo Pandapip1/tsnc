@@ -12,7 +12,7 @@
     "./llvm": "./dist/src/llvm/index.js"
   },
   "dependencies": {
-    "@designliquido/llvm-bindings": "git+https://github.com/Pandapip1/llvm-bindings.git#1b9e96e6c12e8071509b1241905ec9e55713ed4f",
+    "@designliquido/llvm-bindings": "git+https://github.com/Pandapip1/llvm-bindings.git#91b16eb0df7965993cfff17451b2b261533353ae",
     "tsnc-intrinsics": "0.1.0",
     "typescript": "6.0.3"
   },
