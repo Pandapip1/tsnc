@@ -232,6 +232,8 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, func: HFunc0, errors: Lo
           return emit(inst.result, inst.span, { op: "valueConst", raw: op.b ? TRUE_BITS : FALSE_BITS });
         case "number":
           return emit(inst.result, inst.span, { op: "valueConst", raw: numberBits(op.bits) });
+        case "string":
+          return notYet("string constant", inst.span);
         case "machineInt": {
           const t = fromMachineOrJsL({ k: "machine", m: op.m });
           return t.k === "int" ? emit(inst.result, inst.span, { op: "int", bits: t.bits, v: op.v }) : undefined;
