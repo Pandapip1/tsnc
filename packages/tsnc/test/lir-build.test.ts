@@ -9,16 +9,19 @@ How lowering HIR₀ to LIR-pre can break, and what this file checks:
 - values or blocks numbered against the LIR rules (dense, ascending in block order, params first);
 - constants encoded against section 3.1 (int32 versus double, -0, NaN, the immediates);
 - a construct that is not implemented yet lowered silently instead of reported (D126), or a missing runtime
-  function lowered into a call to nothing.
+  function lowered into a call to nothing;
+- lowered LIR-pre that Perceus (10.3) cannot count: every lowered module that verifies also goes through
+  perceusModule, and the result must pass verifyLirCounted (every L rule, the balance rule L13 included).
 Each module is hand-written HIR₀ in the text form, checked with verifyHirModule first; the expected LIR is
 hand-written text, compared as data after parsing.
 */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { CELL_KINDS, effectsOf, fileId, funcId, parseHir, parseLir, stringId, verifyHirModule, verifyLirModule } from "../src/ir/index.js";
+import { CELL_KINDS, effectsOf, fileId, funcId, parseHir, parseLir, stringId, verifyHirModule, verifyLirCountedModule, verifyLirModule } from "../src/ir/index.js";
 import type { IntrinsicDef, IntrinsicId, MachineOrJs, MachineType } from "../src/ir/index.js";
 import { INTRINSICS as TABLE, INTRINSICS_BY_NAME } from "tsnc-intrinsics/table";
 import { entrySymbol, lowerModule } from "../src/lir-build/index.js";
+import { perceusModule } from "../src/ownership/index.js";
 import type { LowerError, RuntimeRow } from "../src/lir-build/index.js";
 
 const B = "(ty=value conv=borrowed)";
@@ -221,7 +224,10 @@ const lowered = (hir: string, intrinsics: readonly IntrinsicDef[]) => {
   const r = lower(hir, RUNTIME, intrinsics);
   assert.equal(r.kind, "ok", r.kind === "err" ? JSON.stringify(r.error) : "");
   if (r.kind !== "ok") throw new Error("not lowered");
-  return { value: r.value, diagnostics: verifyLirModule(r.value.module, { strings: r.value.strings, intrinsics }) };
+  const ctx = { strings: r.value.strings, intrinsics };
+  const diagnostics = verifyLirModule(r.value.module, ctx);
+  if (diagnostics.length === 0) assert.deepEqual(verifyLirCountedModule(perceusModule(r.value.module, intrinsics), ctx), [], "Perceus output passes every L rule, L13 included");
+  return { value: r.value, diagnostics };
 };
 
 const lowersTo = (hir: string, lir: string, intrinsics: readonly IntrinsicDef[] = INTRINSICS): void => {
