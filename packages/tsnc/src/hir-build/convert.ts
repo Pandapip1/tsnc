@@ -7,7 +7,7 @@ import type { BindingKind, IntrinsicDef, MachineOrJs } from "../ir/tables.js";
 import { err, ok, type Result } from "../result.js";
 import { hintOf } from "./hints.js";
 import { internal } from "./internal.js";
-import { cons, get, insert, toArray, type List, type PMap } from "./persistent.js";
+import { cons, get, insert, toArray, type List, type PMap } from "../persistent.js";
 import type { Callee, Expr, FuncSyntax, GlobalFunction, Hoisted, Key, Stmt, Ty } from "./syntax.js";
 
 export type Strictness = "strict" | "spec";

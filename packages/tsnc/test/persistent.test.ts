@@ -8,7 +8,7 @@ How the persistent map and list can break, and what this file checks:
 */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { cons, get, insert, toArray, type List, type PMap } from "../src/hir-build/persistent.js";
+import { cons, get, insert, toArray, type List, type PMap } from "../src/persistent.js";
 
 const random = (seed: number): (() => number) => {
   let state = seed >>> 0;
