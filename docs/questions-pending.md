@@ -137,3 +137,23 @@ The question texts, options and costs of these are in git history (this file bef
 | IA13. Which `ref` rows exist, and the TS spelling of `cell` (D157) | D200 |
 | IA14. C rows: names, `size_t` and functions that do not return | D201 |
 | EE10. How the early-error pass reaches ICU | D203 |
+
+### PG2. Detecting an unmap of part of a run (D189, D193)
+
+From U1h (`u1h-shim-link` be161bd). D189 releases runs whole on every OS, and D193 makes unmapping a run that is not mapped an error, detected by an OS query. But POSIX, wasi and bare metal can only query whether pages are mapped: a page-aligned part of a mapped run passes and is released. Only Windows (VirtualQuery) checks the exact run.
+
+- **A. The shim keeps a table of mapped runs** (base, count) on every OS; unmap must match an entry exactly. Cost: a C data structure in the shim, on the shim's own pages.
+- **B. Caller's contract only:** a wrong count is undefined except on Windows. Cost: behaviour differs by OS for a caller bug (principle 7).
+- **C. The runtime's page table (U1f, D121 side tables) checks before calling the shim;** the shim stays OS glue. Cost: none beyond what the runtime keeps anyway; non-runtime callers of the shim are unchecked (there are none).
+
+Recommendation: **C**.
+
+### LIB1. The I/O loop on wasi and bare metal (extends BM1)
+
+From U1h. libuv has no bare-metal port and does not support wasi (uvwasi is a WASI implementation on top of libuv, not libuv on WASI). So on both target families `link()` cannot compile the shim's libuv glue. BM1 asked this for bare metal only; wasi has the same gap.
+
+- **A. A shim I/O layer with one implementation per target family:** libuv on hosted OSes; wasi-libc `fd_write` and a run-to-completion loop on wasi; a board write hook (`tsm_board_write`) and a loop without I/O events on bare metal. Same `tsm_init`, `tsm_loop_run`, `tsm_write`, `tsm_exit` interface, so the runtime sees one ABI; the loop follows D144's scheduler. Cost: two more implementations of the loop glue.
+- **B. Port libuv to wasi and bare metal in a fork** (principle 8). Cost: a large port; libuv's model (threads, epoll/kqueue) does not fit either target.
+- **C. No I/O loop on those targets:** timers or I/O are a D126-style compile error there, console output through a write hook. Cost: a fence with no planned end (principle 3), needing the user's OK.
+
+Recommendation: **A**. This supersedes BM1's options if the user prefers to answer both together.
