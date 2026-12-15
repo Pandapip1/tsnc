@@ -149,6 +149,9 @@ const refRows = ([set, kinds]: readonly [string, readonly CellKind[]]): readonly
     rowOf(`storeRef${set}`, [m("ptr"), ref], null, WRITES, { k: "lop", template: { op: "storeRawOwned", ptr: a0, offset: 0, val: a1 } }),
     rowOf(`loadRcword${set}`, [ref], m("i64"), READS, { k: "lop", template: { op: "loadRcword", a: a0 } }),
     rowOf(`storeRcword${set}`, [ref, m("i64")], null, WRITES, { k: "lop", template: { op: "storeRcword", a: a0, val: a1 } }),
+    rowOf(`cellPage${set}`, [ref], m("ptr"), PURE, { k: "lop", template: { op: "cellPage", a: a0 } }),
+    rowOf(`cellKey${set}`, [ref], m("i64"), PURE, { k: "lop", template: { op: "cellKey", a: a0 } }),
+    rowOf(`retireCell${set}`, [ref], m("ptr"), WRITES, { k: "lop", template: { op: "retireCell", a: a0 } }),
   ];
 };
 

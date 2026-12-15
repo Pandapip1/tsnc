@@ -74,6 +74,7 @@ export type LopTemplate =
   | { readonly op: "unboxRef"; readonly a: ArgIndex; readonly kinds: readonly CellKind[] }
   | { readonly op: "loadRcword"; readonly a: ArgIndex }
   | { readonly op: "storeRcword"; readonly a: ArgIndex; readonly val: ArgIndex }
+  | { readonly op: "cellPage" | "cellKey" | "retireCell"; readonly a: ArgIndex }
   | { readonly op: "tagTest"; readonly a: ArgIndex; readonly test: TagTest };
 
 export type IntrinsicLowering =

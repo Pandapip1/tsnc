@@ -59,6 +59,7 @@ const ownershipOf = (op: LOp, rc: (v: ValueId) => boolean, module: LModule): Ins
   switch (op.op) {
     case "release":
     case "releaseReuse":
+    case "retireCell":
       return { consumes: [op.a], borrows: [], result: "none" };
     case "storeField":
     case "initField":
@@ -211,7 +212,7 @@ export const checkBalance = (module: LModule, func: LFunc, intrinsics: readonly 
       if (inst.op.op === "retain" && !valid(inst.op.a)) diags.push(diag("L13", "retainInvalid", where, [inst.op.a]));
       o.consumes.forEach((v) => consume(v, where));
       if (invalidatesLoads(inst.op)) loads = [];
-      if (inst.op.op === "release" || inst.op.op === "releaseReuse") {
+      if (inst.op.op === "release" || inst.op.op === "releaseReuse" || inst.op.op === "retireCell") {
         const released = inst.op.a;
         loads = loads.filter((l) => !baseChain(l).slice(1).includes(released));
       }
