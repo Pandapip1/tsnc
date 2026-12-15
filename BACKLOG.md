@@ -43,6 +43,7 @@ Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U
 - Route all edamame jobs through qd (rule in AGENTS.md): builds, npm test, TS/LLVM/node-addon-api suites, test262, and the merge gate (test-remote.sh submits to the queue).
 - D176/D177: nix LLVM patch file and flake override, branch `nix-llvm` (LLVM agent, after the binding work).
 - llvm-bindings `feat/triple` cba1485 passes 144/144: the Triple wrapper tsm-n20 waited on exists; resume tsm-n20 (re-review) and replace link.ts triple parsing with it.
+- Generic qd submit helper in tools/qd (from early-errors 2df883d submit-tsnc-full.sh): headers incl. QD_EST_MIN, https fetch, worktree and sha; several agents hit lint and no-SSH-agent failures writing job scripts by hand. Make AGENTS.md point at it.
 - D110: specify the combined colour state of cycle collection during a full trace in docs/ir.md (every combination of the two scopes' states). Not needed by the slice (trace runs to completion there) but needed before the incremental tracer (D90).
 - Done: LLVM frame maps, Pandapip1/llvm-project `ours` = `coro-frame-maps` e603d6083d (tag 23.1.5 + patch), `coro-frame-maps-main` 2b22520aa2; all suites green on both (Coroutines 166/177, Transforms, Bitcode, Verifier, X86, AArch64, 0 failures). Nix packaging question pending from the LLVM agent.
 - Upstream the CoroSplit frame-map patch (needs approval to send).
