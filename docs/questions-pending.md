@@ -6,6 +6,101 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### PT1. The page table's data model (D121, D209)
+
+From U1f (`u1f-pages`). The runtime's page table checks every unmap (D209) and owns which page runs are mapped.
+
+- **A. An open-addressing hash** from page address to run. Cost: a second structure for the per-page side tables of 19.x.
+- **B. A sorted array** of runs. Cost: lookups by binary search, inserts move entries.
+- **C. A radix page map** that also holds the 19.x per-page side tables (heap counts, trace states) and serves RW2's `cellPage`. Cost: the largest structure of the three, but the only one that serves all three uses.
+
+Recommendation: **C**.
+
+### PT2. The shim's error contract for page mapping
+
+- **A. NULL or `-errno`,** as today. Cost: errno values differ per OS, so callers see OS-specific numbers.
+- **B. A `TSM_OK` / `TSM_ERROR_NOT_MAPPED` / `TSM_ERROR_OS` enum.** Cost: OS detail is lost unless logged.
+- **C. `void` unmap that aborts on failure.** Cost: no recovery is possible.
+
+Recommendation: **B**, one contract on every OS (principle 7).
+
+### PT3. D193's OS query against D209's page table
+
+D193 detects an unmap of an unmapped run by asking the OS first; D209 has the runtime's page table check every unmap before calling the shim.
+
+- **A. Both checks.** Cost: a system call per unmap that D209 already makes redundant.
+- **B. D209 replaces the OS query;** the shim no longer queries. Cost: callers outside the runtime are unchecked (there are none).
+- **C. The OS query as a debug-only assertion.** Cost: a build switch (principle 4).
+
+Recommendation: **B**.
+
+### PT4. Keeping `tsm_pages_map` and `tsm_pages_unmap` to the page table
+
+Only the page table should call the shim's mapping functions, or D209's check can be bypassed.
+
+- **A. A `restrictedTo` field on `c` rows,** naming the modules allowed to call them, checked in HIR. Cost: one field and one check.
+- **B. An import lint.** Cost: a separate tool, and a lint can be skipped.
+- **C. No intrinsic rows for them;** only a private function in the page table calls the shim. Cost: the page table needs its own C-call path outside the rows.
+
+Recommendation: **A**.
+
+### PC1. How far drop-reuse reaches (10.3, "on the same path")
+
+From U1d. 10.3 turns a `release` of a unique cell followed, "on the same path", by an `alloc` of the same layout into `releaseReuse` plus `allocReuse`.
+
+- **A. Within one block for U1;** path-wide reuse comes with U8's optimising passes. Cost: fewer reuses until U8.
+- **B. Path-wide now:** the reuse token flows through block parameters along a path. Cost: more Perceus machinery in U1, and tokens in block signatures.
+
+Recommendation: **A**.
+
+### PC2. Where copies for edge arguments go (10.3, 10.4)
+
+From U1d. When a value passed as an edge argument is still needed elsewhere, Perceus must retain a copy for the edge.
+
+- **A. Retain in the predecessor,** before the branch. Cost: on the edge not taken, the copy is retained and then released.
+- **B. An edge block** that holds the retain for that edge only. Cost: one more block per such edge.
+
+Recommendation: **A**.
+
+### HT2. The object hint for interface and class types until U3 (7.3, 4.1)
+
+From U1b. 7.3 maps interface and class types to `obj: shapes [predicted]`, but shape prediction is U3's, and 4.1 requires `shapes` to have at least one entry.
+
+- **A. `obj: anyObject` until U3,** plus 4.1's `array` and `callable` facts where the TS type says so, with a line added to 7.3. Cost: no shape fast path until U3.
+- **B. Allow `shapes: []`.** Cost: breaks 4.1's non-empty rule, which the verifier checks.
+- **C. No hint for these types until U3.** Cost: loses the "is an object" fact that later passes could use.
+- **D. `anyObject` for arrays and functions too,** without 4.1's `array` and `callable` facts. Cost: drops facts the checker does know.
+
+Recommendation: **A**.
+
+### RA2. How runtime rows express per-parameter ownership (D211, D61)
+
+From U1c. D211 writes runtime ABI rows in the intrinsics vocabulary (`MachineOrJs`), which has no ownership mark. Most runtime parameters are borrowed, but `rt_call`'s `rest` is owned (D61, 9.3).
+
+- **A. An owned/borrowed mark on `MachineOrJs` parameters.** Cost: the intrinsics vocabulary grows a field that intrinsic rows mostly leave at its default.
+- **B. A separate ownership list beside each runtime row.** Cost: a second list per row kept in step with the parameters.
+- **C. Every runtime parameter borrowed;** the runtime retains what it keeps. Cost: breaks D61's owned `rest`, and adds a retain inside the runtime where the caller already owns the value.
+
+Recommendation: **A**.
+
+### RA2b. What U1c does if RA2 is not answered soon
+
+- **A. Hold the U1c landing** until RA2 is answered. Cost: U1c's follow-ups wait.
+- **B. Make `call` a D126 error** until then. Cost: a regression of a working construct; needs the user's explicit OK.
+- **C. Keep the pre-D211 `rt_call` row** until RA2. Cost: one row outside D211's vocabulary for a while.
+
+Recommendation: **A**.
+
+### TC3. How JS-to-JS tail calls keep D97 under TC2 (D239)
+
+From U1c. The generic entry takes `this`, `newTarget` and `a0` to `a3` borrowed (9.3, D61). Under TC2 (D239) a tail call may pass to a borrowed parameter only one of the caller's own borrowed parameters, passed through. So `return f(n - 1)` cannot be `musttail` (its argument is a new owned value), and neither can a plain call whose `this` and `newTarget` are a fresh `undefined`. Lowering these as "invoke, then return" would be a fallback, which D97 forbids.
+
+- **A. The generic convention takes `this`, `newTarget` and `a0` to `a3` owned,** and the callee releases them. Cost: every call through a closure transfers ownership (a retain where the caller keeps the value); the callee's releases move into the generic entry.
+- **B. A second generic entry with owned parameters,** used only as the target of tail calls. Cost: a third JS entry per function, and closures carry two code pointers.
+- **C. Accept calls that are not proper tail calls** where TC2 forbids `musttail`. Cost: unbounded tail recursion fails (D97); a fence that needs the user's explicit OK.
+
+Recommendation: **A**.
+
 ### RC5. The type of the rcword in D204
 
 D204 says `storeRcword(ref, raw)`. U1f built `loadRcword(ref): i64` and `storeRcword(ref, i64)`, because the rcword is an integer bit field (count, site id, flags; 3.2) and `raw` is an address.

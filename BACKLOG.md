@@ -71,6 +71,8 @@ Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U
 
 ## Next
 
+- U1c `call` lowering held on RA2 (per-parameter ownership in runtime rows); RA2b decides what happens meanwhile.
+- HIR `tailCall` held on TC3 (JS-to-JS proper tail calls under D239).
 - docs/ir.md: record D74 to D84; design the liveness-aware tracing collector (D76) and SMT integration (D78, D82) for user review.
 - IR code (branch `ir`, 5 commits to b8d4384, 95 tests): data structures, verifiers, text forms. Waiting on docs/ir.md gap fills (15 items found by the implementation) and review; H18/H19 need the invalidation-set and future-read analyses; intrinsics table needs a source of truth.
 - `npm test` on main timed out after 600 s once under load: measure where the time goes and fix (likely e2e tests building packages).
