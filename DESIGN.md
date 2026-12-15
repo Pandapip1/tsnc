@@ -332,6 +332,32 @@ Recommendations taken (the recommended option of each question as written in doc
 
 - **D203 (EE10).** The early-error pass gets identifier and RegExp Unicode data by asking the engine running tsnc. Under Node (stage 1) that is Node's own ICU and RegExp engine; self-hosted it is tsnc's runtime on the system ICU. So stage 1's data depends on how Node was built (system ICU only with `--with-intl=system-icu`). This narrows D182's "system ICU" to the self-hosted compiler: under Node the data comes from Node's ICU, which may differ from the system ICU. D182's recorded host dependencies widen accordingly.
 
+## Decisions on the U1 questions (user, 2026-12-15)
+
+- **D204 (RW1).** Runtime code reaches a cell's header words through typed intrinsics on a `ref`, `loadRcword(ref)` and `storeRcword(ref, raw)`, lowered to fixed-offset loads and stores (option C). There is no general ref-to-raw conversion.
+- **D205 (CY1).** The bootstrap (`tsc -b`) builds a cycle of packages as one tsc project per cycle; the packages stay separate npm packages (option A).
+- **D206 (CY2).** tsm builds each strongly connected group of packages as one compilation unit; a second build that checks the fixed point runs in the fixed-point harness (option A).
+- **D207 (CY3).** A cycle still produces one library per package (option A).
+- **D208 (RC4).** At a race loser's point (D188), a handler for both fulfilment and rejection is enough; the loser's effects are still checked under each order (D138) (option B).
+- **D209 (PG2).** The runtime's page table (U1f, D121) checks every unmap against the runs it mapped before calling the shim; the shim stays OS glue (option C).
+- **D210 (SH1, settled by D209).** The shim keeps no run table; D189's "no partial unmap anywhere" is enforced by the runtime's page table (D209), on every OS alike.
+- **D211 (LW1).** The runtime ABI table's rows use the intrinsics table's vocabulary (`MachineOrJs`, D163), converted to LIR signatures and checked against the compiled bodies (option B).
+- **D212 (LW2).** L10 also allows `f.generic` to tail-call its own `f.direct` when every argument is owned; the direct entry gains `newTarget: value borrowed` after `this` (option A).
+- **D213 (LW3).** A new LIR tag test `true` (`v == 0x7`) branches on a JS boolean in one compare (option B).
+- **D214 (LW4).** A LIR op `funcAddr f` returns a function's code address as `raw` (option A).
+- **D215 (MG2).** Same-named functions in one file are told apart by the FuncId inside the symbol's name part, not by a discriminator (part 1, option A); internal JS entries' symbols always end in `v` (part 2, option A).
+- **D216 (SC1).** Static arrays may hold holes (`empty` in an element slot), so literals with elisions can be static cells (option A).
+- **D217 (HB1).** As recommended: explicit conversion intrinsics for JS-to-machine conversions (option B), plus checker-typed literals becoming `machineInt` (option A).
+- **D218 (HB2).** HIR `branch` takes a `machine i1` condition in intrinsic modules (option B).
+- **D219 (HB3).** Functions in intrinsic-using modules get machine signatures from their TS parameter types (direct entries only) (option A).
+- **D220 (HB4).** A self- or mutually recursive function's binding has home `box`, and the closure captures the box; the resulting cycle is collected by the cycle collector (option A).
+- **D221 (HB5).** "CommonJS now." U1's e2e programs compile under the CommonJS goal (Node's wrapper-function body, D174), so CommonJS support moves forward from U10 into U1 (option C).
+- **D222 (SL1).** Script-level `let`, `const` and `class` bindings get a new home `globalLexical`, read and written through the realm's global lexical environment with TDZ checks (option A).
+- **D223 (NM1).** `SourceFile.path` is the package-relative path, and the top-level function has a fixed name, so its symbol carries the module path once (option A).
+- **D224 (HT1).** `{}`, `Object` and primitive-compatible interfaces hint "primitive or object" (option B).
+- **D225 (PM1).** Keep the hand-written AVL persistent map, shared (`packages/tsnc/src/persistent.ts`) and fully tested (option A).
+- **D226 (LIB1, BM1, LB2).** "Implement the condvar interface and move to the condvar implementation." On every target, hosted OSes included, the runtime's I/O loop is the user's condvar design (EL1): an asynchronous operation issues its I/O, and when no work is left the program sleeps until a completion wakes it. There is no Node-style event loop. One condvar interface in the shim, one implementation per target family. This supersedes D144's "one scheduler with arrival-order delivery, like Node" and the wasi/bare-metal libuv questions (LIB1, BM1, LB2). What it changes and what it reopens: docs/condvar.md.
+
 ## Open questions for the user
 
 None at the moment.
