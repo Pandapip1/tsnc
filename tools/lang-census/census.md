@@ -66,7 +66,7 @@ An upper bound on the places that can write shared state, without points-to: eve
 | group | async functions | awaits | Promise combinators | write targets | write targets in async functions | call sites | implicit-call sites | upper bound |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | compiler | 0 | 0 | 0 | 98 | 0 | 142 | 282 | 522 |
-| intrinsics | 0 | 2 | 0 | 193 | 0 | 505 | 539 | 1237 |
+| intrinsics | 0 | 2 | 0 | 193 | 0 | 516 | 548 | 1257 |
 | runtime | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | tsm | 16 | 27 | 0 | 182 | 51 | 398 | 571 | 1151 |
 | typescript | 5 | 6 | 3 | 39421 | 13 | 75169 | 98046 | 212636 |
@@ -93,7 +93,7 @@ This is U12's list. Uses resolved by the type checker, grouped by object, with e
 | Boolean | 90 |  |
 | Promise | 73 | all, catch, reject, resolve, then |
 | TypeError | 72 |  |
-| BigInt | 57 | asIntN, asUintN, toString |
+| BigInt | 59 | asIntN, asUintN, toString |
 | Date | 51 | getHours, getMilliseconds, getMinutes, getSeconds, getTime, now, parse, toISOString, toLocaleString, toLocaleTimeString |
 | Function | 47 | apply, bind, call, name, prototype, toString |
 | parseInt | 31 |  |
@@ -567,7 +567,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | spread | 20 | 18 |  | 12 | 614 | 257 | 43 |
 | super |  |  |  |  | 19 | 36 | 13 |
 | tagged template |  |  |  |  | 2 |  |  |
-| template literal | 19 | 54 |  | 42 | 739 | 646 | 188 |
+| template literal | 19 | 56 |  | 42 | 739 | 646 | 188 |
 | top-level await |  | 2 |  | 1 |  |  | 9 |
 | yield |  |  |  |  | 14 | 20 | 17 |
 | yield* |  |  |  |  | 2 |  | 110 |
@@ -609,9 +609,9 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | ArrayBuffer |  | 5 |  |  |  | 2 |  |
 | ArrayBuffer.isView |  |  |  |  |  | 1 |  |
 | Array[computed] |  | 4 |  |  | 110 | 151 |  |
-| BigInt |  | 37 |  |  |  |  | 8 |
+| BigInt |  | 38 |  |  |  |  | 8 |
 | BigInt.asIntN |  | 4 |  |  |  |  |  |
-| BigInt.asUintN |  | 11 |  |  |  |  |  |
+| BigInt.asUintN |  | 12 |  |  |  |  |  |
 | BigInt.toString |  | 5 |  |  |  |  |  |
 | Boolean |  |  |  | 1 |  | 89 | 1 |
 | DataView |  | 5 |  |  |  |  |  |
@@ -1055,8 +1055,8 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | AmpersandEqualsToken |  |  |  |  | 90 | 3 |  |
 | AmpersandToken |  | 12 |  |  | 3929 | 43 |  |
 | ArrayBindingPattern | 2 | 6 |  | 7 | 86 | 74 | 27 |
-| ArrayLiteralExpression | 37 | 63 |  | 29 | 3401 | 726 | 226 |
-| ArrowFunction | 44 | 133 |  | 100 | 9120 | 1077 | 344 |
+| ArrayLiteralExpression | 37 | 65 |  | 29 | 3401 | 726 | 226 |
+| ArrowFunction | 44 | 135 |  | 100 | 9120 | 1077 | 344 |
 | AsExpression | 2 | 20 |  | 4 |  |  | 38 |
 | AsteriskAsteriskToken |  | 1 |  |  | 2 | 11 |  |
 | AsteriskEqualsToken |  |  |  |  | 2 | 3 | 2 |
@@ -1068,14 +1068,14 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | BarEqualsToken |  |  |  |  | 590 | 7 |  |
 | BarToken |  | 12 |  |  | 1249 | 14 |  |
 | BigIntLiteral |  | 75 |  |  |  |  |  |
-| BinaryExpression | 86 | 272 |  | 192 | 56659 | 10526 | 3003 |
+| BinaryExpression | 86 | 274 |  | 192 | 56659 | 10526 | 3003 |
 | BindingElement | 11 | 12 |  | 23 | 2176 | 898 | 304 |
-| Block | 26 | 65 |  | 95 | 35014 | 3917 | 1006 |
+| Block | 26 | 66 |  | 95 | 35014 | 3917 | 1006 |
 | BreakStatement |  |  |  |  | 1211 | 115 | 114 |
-| CallExpression | 141 | 475 |  | 386 | 74276 | 6630 | 2431 |
+| CallExpression | 141 | 486 |  | 386 | 74276 | 6630 | 2431 |
 | CaretToken |  | 1 |  |  | 8 |  |  |
 | CaseBlock | 5 | 20 |  | 16 | 872 | 27 | 63 |
-| CaseClause | 20 | 132 |  | 67 | 7666 | 129 | 338 |
+| CaseClause | 20 | 134 |  | 67 | 7666 | 129 | 338 |
 | CatchClause | 1 |  |  | 4 | 38 | 58 | 15 |
 | ClassDeclaration |  | 2 |  | 1 | 3 | 29 | 19 |
 | ClassExpression |  |  |  |  | 45 | 36 |  |
@@ -1095,18 +1095,18 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | EndOfFileToken | 7 | 8 |  | 11 | 1 | 135 | 95 |
 | EqualsEqualsEqualsToken | 43 | 79 |  | 100 | 8667 | 1514 | 590 |
 | EqualsEqualsToken |  |  |  |  | 1653 | 86 | 12 |
-| EqualsGreaterThanToken | 44 | 133 |  | 100 | 9120 | 1077 | 344 |
+| EqualsGreaterThanToken | 44 | 135 |  | 100 | 9120 | 1077 | 344 |
 | ExclamationEqualsEqualsToken | 3 | 12 |  | 17 | 2736 | 621 | 147 |
 | ExclamationEqualsToken |  |  |  |  |  | 26 |  |
 | ExportDeclaration |  |  |  |  |  | 3 |  |
 | ExportKeyword | 13 | 50 |  | 28 |  | 22 | 37 |
 | ExportSpecifier |  |  |  |  |  | 3 |  |
-| ExpressionStatement | 6 | 22 |  | 23 | 26443 | 3350 | 1655 |
+| ExpressionStatement | 6 | 23 |  | 23 | 26443 | 3350 | 1655 |
 | FalseKeyword | 2 | 4 |  | 5 | 3262 | 411 | 160 |
 | FirstAssignment | 3 | 2 |  | 4 | 15070 | 2700 | 889 |
 | FirstBinaryOperator |  | 18 |  |  | 884 | 281 | 71 |
 | FirstCompoundAssignment |  |  |  |  | 429 | 139 | 137 |
-| FirstLiteralToken | 31 | 108 |  | 31 | 50209 | 3334 | 800 |
+| FirstLiteralToken | 31 | 113 |  | 31 | 50209 | 3334 | 800 |
 | FirstStatement | 91 | 189 |  | 173 | 22701 | 3208 | 1375 |
 | FirstTemplateToken | 1 |  |  | 1 | 88 | 268 | 4 |
 | ForInStatement |  |  |  |  | 37 | 18 |  |
@@ -1121,18 +1121,18 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | GreaterThanGreaterThanToken |  | 8 |  |  | 19 | 3 | 1 |
 | GreaterThanToken | 4 | 7 |  | 4 | 573 | 163 | 73 |
 | HeritageClause |  |  |  |  | 10 | 22 | 10 |
-| Identifier | 952 | 2236 |  | 2201 | 402021 | 45882 | 17604 |
+| Identifier | 952 | 2285 |  | 2201 | 402021 | 45882 | 17604 |
 | IfStatement | 20 | 28 |  | 68 | 19224 | 2434 | 964 |
-| ImportClause | 14 | 9 |  | 40 |  | 8 | 62 |
-| ImportDeclaration | 14 | 9 |  | 40 |  | 8 | 62 |
+| ImportClause | 14 | 10 |  | 40 |  | 8 | 62 |
+| ImportDeclaration | 14 | 10 |  | 40 |  | 8 | 62 |
 | ImportKeyword |  |  |  |  |  |  | 1 |
-| ImportSpecifier | 21 | 52 |  | 96 |  | 8 | 120 |
+| ImportSpecifier | 21 | 55 |  | 96 |  | 8 | 120 |
 | InKeyword | 1 |  |  | 2 | 15 | 12 | 28 |
 | InstanceOfKeyword | 1 |  |  | 2 | 12 | 56 | 29 |
 | LabeledStatement |  |  |  |  | 15 | 13 | 4 |
 | LastBinaryOperator |  |  |  |  | 6 |  |  |
 | LastStatement |  |  |  |  | 1 |  |  |
-| LastTemplateToken | 18 | 54 |  | 41 | 651 | 378 | 184 |
+| LastTemplateToken | 18 | 56 |  | 41 | 651 | 378 | 184 |
 | LessThanEqualsToken |  | 6 |  |  | 285 | 32 | 9 |
 | LessThanLessThanEqualsToken |  |  |  |  | 1 |  |  |
 | LessThanLessThanToken |  | 16 |  |  | 28 | 7 |  |
@@ -1141,23 +1141,23 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | MinusEqualsToken |  |  |  |  | 15 | 22 | 10 |
 | MinusToken | 2 | 14 |  | 1 | 839 | 187 | 108 |
 | NamedExports |  |  |  |  |  | 3 |  |
-| NamedImports | 10 | 9 |  | 33 |  | 8 | 60 |
+| NamedImports | 10 | 10 |  | 33 |  | 8 | 60 |
 | NewExpression | 1 | 30 |  | 12 | 891 | 732 | 157 |
 | NonNullExpression |  | 3 |  |  |  |  |  |
-| NullKeyword | 30 | 8 |  | 16 | 1684 | 295 | 170 |
+| NullKeyword | 30 | 9 |  | 16 | 1684 | 295 | 170 |
 | ObjectBindingPattern | 4 |  |  | 5 | 861 | 280 | 100 |
-| ObjectLiteralExpression | 55 | 97 |  | 122 | 3204 | 1102 | 439 |
+| ObjectLiteralExpression | 55 | 103 |  | 122 | 3204 | 1102 | 439 |
 | OmittedExpression |  |  |  |  | 7 | 4 | 2 |
-| Parameter | 58 | 204 |  | 144 | 28733 | 2878 | 947 |
+| Parameter | 58 | 207 |  | 144 | 28733 | 2878 | 947 |
 | ParenthesizedExpression | 10 | 46 |  | 13 | 5606 | 881 | 171 |
 | PercentToken |  | 5 |  |  | 19 | 3 | 3 |
-| PlusToken | 10 | 21 |  | 2 | 1222 | 755 | 203 |
+| PlusToken | 10 | 23 |  | 2 | 1222 | 755 | 203 |
 | PostfixUnaryExpression |  |  |  |  | 873 | 338 | 6 |
 | PrefixUnaryExpression | 2 | 21 |  | 12 | 10178 | 2027 | 396 |
 | PrivateIdentifier |  | 19 |  | 8 |  | 2183 |  |
 | PrivateKeyword |  |  |  | 3 |  |  |  |
-| PropertyAccessExpression | 211 | 300 |  | 453 | 73984 | 11615 | 4420 |
-| PropertyAssignment | 135 | 189 |  | 249 | 15088 | 2232 | 990 |
+| PropertyAccessExpression | 211 | 305 |  | 453 | 73984 | 11615 | 4420 |
+| PropertyAssignment | 135 | 201 |  | 249 | 15088 | 2232 | 990 |
 | PropertyDeclaration |  | 4 |  | 2 |  | 477 |  |
 | QuestionDotToken | 1 |  |  | 9 |  | 228 | 80 |
 | QuestionQuestionEqualsToken |  |  |  |  |  | 34 |  |
@@ -1165,7 +1165,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | QuestionToken | 26 | 50 |  | 37 | 7728 | 913 | 270 |
 | ReadonlyKeyword |  | 1 |  | 2 |  |  |  |
 | RegularExpressionLiteral | 1 |  |  |  | 132 | 297 | 77 |
-| ReturnStatement | 51 | 166 |  | 160 | 22358 | 2057 | 625 |
+| ReturnStatement | 51 | 168 |  | 160 | 22358 | 2057 | 625 |
 | SatisfiesExpression |  | 1 |  | 1 |  |  |  |
 | SetAccessor |  |  |  |  | 3 | 8 |  |
 | ShorthandPropertyAssignment | 23 | 28 |  | 35 | 4995 | 405 | 178 |
@@ -1174,14 +1174,14 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | SpreadAssignment | 6 | 6 |  | 1 | 176 | 111 | 12 |
 | SpreadElement | 14 | 12 |  | 11 | 438 | 146 | 31 |
 | StaticKeyword |  |  |  | 4 | 17 | 31 | 6 |
-| StringLiteral | 156 | 458 |  | 358 | 17373 | 5348 | 2336 |
+| StringLiteral | 156 | 469 |  | 358 | 17373 | 5348 | 2336 |
 | SuperKeyword |  |  |  |  | 19 | 36 | 13 |
 | SwitchStatement | 5 | 20 |  | 16 | 872 | 27 | 63 |
 | TaggedTemplateExpression |  |  |  |  | 2 |  |  |
-| TemplateExpression | 18 | 54 |  | 41 | 651 | 378 | 184 |
-| TemplateHead | 18 | 54 |  | 41 | 651 | 378 | 184 |
+| TemplateExpression | 18 | 56 |  | 41 | 651 | 378 | 184 |
+| TemplateHead | 18 | 56 |  | 41 | 651 | 378 | 184 |
 | TemplateMiddle | 12 | 27 |  | 13 | 375 | 329 | 78 |
-| TemplateSpan | 30 | 81 |  | 54 | 1026 | 707 | 262 |
+| TemplateSpan | 30 | 83 |  | 54 | 1026 | 707 | 262 |
 | ThisKeyword |  | 26 |  | 7 | 3967 | 3701 | 833 |
 | ThrowStatement | 1 | 16 |  | 6 | 34 | 220 | 48 |
 | TrueKeyword | 13 | 21 |  | 7 | 3231 | 319 | 224 |
@@ -1209,17 +1209,17 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | FirstTypeNode |  |  |  | 22 |  |  | 8 |
 | FunctionType | 2 | 2 |  | 17 |  |  | 6 |
 | HeritageClause |  |  |  |  |  |  | 1 |
-| Identifier | 257 | 374 |  | 789 | 10 | 28 | 495 |
-| ImportClause | 4 | 2 |  | 11 |  |  | 27 |
-| ImportDeclaration | 4 | 2 |  | 11 |  |  | 27 |
-| ImportSpecifier | 6 | 11 |  | 16 |  |  | 32 |
+| Identifier | 257 | 381 |  | 789 | 10 | 28 | 495 |
+| ImportClause | 4 | 1 |  | 11 |  |  | 27 |
+| ImportDeclaration | 4 | 1 |  | 11 |  |  | 27 |
+| ImportSpecifier | 6 | 10 |  | 16 |  |  | 32 |
 | IndexSignature |  |  |  | 6 |  |  |  |
 | IndexedAccessType |  | 10 |  | 6 |  |  | 3 |
 | InterfaceDeclaration |  |  |  |  |  |  | 16 |
 | IntersectionType |  | 5 |  | 14 |  |  |  |
-| LiteralType | 77 | 69 |  | 93 |  |  | 88 |
+| LiteralType | 77 | 71 |  | 93 |  |  | 88 |
 | MappedType |  |  |  | 5 |  |  |  |
-| NamedImports | 4 | 2 |  | 11 |  |  | 27 |
+| NamedImports | 4 | 1 |  | 11 |  |  | 27 |
 | NeverKeyword |  | 4 |  | 2 |  |  | 2 |
 | NullKeyword | 17 | 3 |  | 6 |  |  | 11 |
 | NumberKeyword | 19 | 45 |  | 2 |  |  | 22 |
@@ -1227,19 +1227,19 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | Parameter | 2 | 3 |  | 26 |  |  | 5 |
 | ParenthesizedType |  | 11 |  | 1 |  |  | 1 |
 | PropertyAccessExpression |  |  |  |  |  | 6 | 7 |
-| PropertySignature | 94 | 102 |  | 194 |  |  | 160 |
+| PropertySignature | 94 | 107 |  | 194 |  |  | 160 |
 | QuestionToken |  |  |  | 4 |  |  | 11 |
-| ReadonlyKeyword | 92 | 102 |  | 205 |  |  | 155 |
+| ReadonlyKeyword | 92 | 107 |  | 205 |  |  | 155 |
 | StringKeyword | 39 | 25 |  | 163 |  |  | 191 |
-| StringLiteral | 64 | 58 |  | 86 |  |  | 108 |
+| StringLiteral | 64 | 59 |  | 86 |  |  | 108 |
 | SymbolKeyword |  | 3 |  |  |  |  |  |
 | TupleType | 1 | 3 |  | 1 |  |  |  |
 | TypeAliasDeclaration | 28 | 32 |  | 60 |  |  | 16 |
-| TypeLiteral | 30 | 41 |  | 87 |  |  | 51 |
+| TypeLiteral | 30 | 43 |  | 87 |  |  | 51 |
 | TypeOperator | 29 | 35 |  | 46 |  |  | 57 |
 | TypeParameter | 7 |  |  | 46 |  |  | 3 |
 | TypeQuery |  | 10 |  |  |  |  | 1 |
-| TypeReference | 105 | 216 |  | 425 |  |  | 229 |
+| TypeReference | 105 | 219 |  | 425 |  |  | 229 |
 | UndefinedKeyword | 5 | 3 |  | 5 |  |  | 8 |
 | UnionType | 32 | 21 |  | 37 |  |  | 40 |
 | UnknownKeyword | 2 | 11 |  | 8 |  |  | 22 |

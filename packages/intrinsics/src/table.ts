@@ -1,4 +1,5 @@
 import {
+  CELL_KINDS,
   FARITH_BINARY_OPS,
   FCMP_OPS,
   FLOAT_BITS,
@@ -135,6 +136,7 @@ export const KIND_SETS = {
   StringRope: ["stringRope"],
   Object: ["object"],
   Shape: ["shape"],
+  Cell: CELL_KINDS,
 } as const satisfies Record<string, readonly CellKind[]>;
 
 const refRows = ([set, kinds]: readonly [string, readonly CellKind[]]): readonly Row[] => {
@@ -145,6 +147,8 @@ const refRows = ([set, kinds]: readonly [string, readonly CellKind[]]): readonly
     rowOf(`loadShape${set}`, [ref], m("ptr"), READS, { k: "lop", template: { op: "loadShape", a: a0 } }),
     rowOf(`loadRef${set}`, [m("ptr")], ref, READS, { k: "lop", template: { op: "loadRawOwned", ptr: a0, offset: 0, ty: { k: "ref", kinds } } }),
     rowOf(`storeRef${set}`, [m("ptr"), ref], null, WRITES, { k: "lop", template: { op: "storeRawOwned", ptr: a0, offset: 0, val: a1 } }),
+    rowOf(`loadRcword${set}`, [ref], m("i64"), READS, { k: "lop", template: { op: "loadRcword", a: a0 } }),
+    rowOf(`storeRcword${set}`, [ref, m("i64")], null, WRITES, { k: "lop", template: { op: "storeRcword", a: a0, val: a1 } }),
   ];
 };
 

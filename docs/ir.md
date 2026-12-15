@@ -765,6 +765,8 @@ type LOp =
   | { op: "loadSlot"; obj: ValueId; slot: ValueId }            // dynamic slot index (IC path); borrowed result
   | { op: "storeSlot"; obj: ValueId; slot: ValueId; val: ValueId }
   | { op: "loadShape"; a: ValueId }                            // → raw (shapes are static or immortal, never counted)
+  | { op: "loadRcword"; a: ValueId }                           // D204: intrinsic code only; the rcword (header word 0, section 3.2) of a ref → int 64
+  | { op: "storeRcword"; a: ValueId; val: ValueId }            // D204: intrinsic code only; val: int 64 written to the rcword
   | { op: "loadRaw"; ptr: ValueId; offset: number; ty: LType } // intrinsic code only; RC-typed result is borrowed
   | { op: "storeRaw"; ptr: ValueId; offset: number; val: ValueId }         // intrinsic code only; does not consume; never RC (L16)
   | { op: "loadRawOwned"; ptr: ValueId; offset: number; ty: LType }    // D199, D167: intrinsic code only; loadRaw then retain: the memory keeps its count, the result is a new owned reference
@@ -802,7 +804,8 @@ Effects (LIR has no J: every call that may run JS is a terminator, section 5.4):
 | initField, storeRaw | | | | | x |
 | loadRawOwned | owned: `loadRaw` then `retain` (D167); the memory keeps its count | | | x | x (count) |
 | storeRawOwned | consumes `val` into the memory | | | | x |
-| loadShape, icRead | unowned | | | x | |
+| loadShape, icRead, loadRcword | unowned | | | x | |
+| storeRcword | | | | | x (count) |
 | clearField, clearSlot | | | | | x (may free the old value) |
 | alloc, allocVar, allocReuse | owned | | x | | |
 | allocStack | unowned (stack) | | | | |
@@ -876,7 +879,7 @@ LIR has no frame states. HIR's `deopt` terminator is lowered to plain LIR code (
 | L8 | A cleanup or catch block, and everything reachable from it before `resume`/`catchRet`, contains no `suspend` and no `tailCall`. |
 | L9 | `suspend` appears only in `coroutine` functions. |
 | L10 | (D97) `tailCall`'s callee is a generic entry and the caller is a JS entry (both `tailcc`; prototypes may differ), all its RC arguments are owned, and the caller owns nothing else at that point. |
-| L11 | `loadRaw`, `storeRaw`, `loadRawOwned`, `storeRawOwned`, `raw`-typed arithmetic and `intrinsic` appear only in functions compiled from intrinsic-using modules. `raw`-typed arithmetic means a `conv` to or from `raw` (D162), which is `ptrToInt` or `intToPtr` (D196); `bitcast` never takes or makes `raw`. |
+| L11 | `loadRaw`, `storeRaw`, `loadRawOwned`, `storeRawOwned`, `loadRcword`, `storeRcword`, `raw`-typed arithmetic and `intrinsic` appear only in functions compiled from intrinsic-using modules. `raw`-typed arithmetic means a `conv` to or from `raw` (D162), which is `ptrToInt` or `intToPtr` (D196); `bitcast` never takes or makes `raw`. |
 | L12 | (D75, D85) A `twin` function is called only from cold blocks lowered from HIR `deopt`. Its params are the resume id (`int 32`) and the union of the live values of its used resume points (`LModule.resumePoints`), in `ValueId` order, all owned. Slots that the resume point does not use get `undefined` (RC types) or `0` (machine types). |
 | L13 | Refcount balance (section 10.4) holds. This rule runs only after Perceus; LIR-pre is checked with the other rules. |
 | L14 | (D99, section 21.14) A `float` constant whose bits are a NaN is the canonical quiet NaN of its width (`0x7FF8000000000000` for `f64`, `0x7FC00000` for `f32`). |

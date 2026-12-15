@@ -657,6 +657,15 @@ b3(): normal
     assert.deepStrictEqual(intrinsicModule(toRaw), []);
     assert.deepStrictEqual(intrinsicModule(fromRaw), []);
   });
+  test("L11 header word access is allowed only in intrinsic-using modules; the rcword is an i64 (D204)", () => {
+    const header = one(`b0(%0: value): normal\n  %1 = loadRcword %0${sp}\n  storeRcword %0, %1${sp}\n  %2 = retain %0${sp}\n  return %2`);
+    const narrow = one(`b0(%0: value): normal\n  %1 = int i32, 1${sp}\n  storeRcword %0, %1${sp}\n  %2 = retain %0${sp}\n  return %2`);
+    const intrinsicModule = (text: string) =>
+      verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, lctx([]));
+    expectRule(pre(header), "L11", "notIntrinsicModule");
+    assert.deepStrictEqual(intrinsicModule(header), []);
+    expectRule(intrinsicModule(narrow), "L4", "operandType");
+  });
   test("L4 bitcast never takes or makes raw; ptrToInt and intToPtr are 64-bit (D196)", () => {
     const intrinsicModule = (text: string) =>
       verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, lctx([]));

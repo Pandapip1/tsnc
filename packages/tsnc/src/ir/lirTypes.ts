@@ -202,6 +202,10 @@ export const typeLOp = (
       return { checks: [{ v: op.obj, ok: isCellLike }, { v: op.slot, ok: isInt }], result: null };
     case "loadShape":
       return { checks: [{ v: op.a, ok: isCellLike }], result: L_RAW };
+    case "loadRcword":
+      return { checks: [{ v: op.a, ok: isCellLike }], result: { k: "int", bits: 64 } };
+    case "storeRcword":
+      return { checks: [{ v: op.a, ok: isCellLike }, { v: op.val, ok: (t) => t.k === "int" && t.bits === 64 }], result: null };
     case "loadRaw":
       return { checks: [{ v: op.ptr, ok: isRaw }], result: op.ty.k === "tuple" ? "bad" : op.ty };
     case "storeRaw":
