@@ -375,6 +375,11 @@ Recommendations taken (the recommended option of each question as written in doc
 - **D238 (TC1).** The generic `jsEntry` kind carries an explicit `direct: FuncId` naming its own direct entry (option A).
 - **D239 (TC2).** Pass-through borrows at tail calls: an argument to an owned parameter must be owned, and an argument to a borrowed parameter must be one of the caller's own borrowed parameters, passed through (option B). This refines D212's "every argument owned".
 
+## Working calls recorded as applications of existing decisions (2026-12-15)
+
+- **BA1 (principle 8, D113 pattern).** llvm-bindings emission APIs that are missing go on a `feat/emission-api` branch of our fork, merged into `ours` by its single owner.
+- **RA1 (D122, D211).** The runtime ABI rows that emission needs live in U1f's table in `packages/runtime`.
+
 ## Open questions for the user
 
 None at the moment.

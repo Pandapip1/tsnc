@@ -6,6 +6,91 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### RC5. The type of the rcword in D204
+
+D204 says `storeRcword(ref, raw)`. U1f built `loadRcword(ref): i64` and `storeRcword(ref, i64)`, because the rcword is an integer bit field (count, site id, flags; 3.2) and `raw` is an address.
+
+- **A. Correct D204 to `i64`.** Cost: a change to the recorded decision's wording.
+- **B. Keep `raw`.** Cost: the rcword's bit operations need a conversion from `raw` to an integer at every use (D196's `ptrToInt`), on a word that is not an address.
+
+Recommendation: **A**.
+
+### EG1. When the e2e suite joins the merge gate (D202)
+
+The merge gate runs `npm test`. U1i's e2e programs fail until every stage exists (today 0 of 6 run natively; 6 of 6 under Node).
+
+- **A. Join the gate now.** Cost: nothing lands until the whole pipeline works.
+- **B. Keep it out of the gate,** record its pass counts in STATUS.md at each landing, and add it to the gate once every stage exists. Cost: regressions in the e2e counts are visible but not blocking until then.
+- **C. Gate on no regression in the per-stage counts.** Cost: a stored baseline of expected failures, close to a known-failure list (principle 3).
+
+Recommendation: **B**.
+
+### EM1. CLI names for the stage outputs
+
+The U1i e2e runner asks tsnc for each stage's output with `--emit=hir`, `--emit=lir` and `--emit=perceus`, so a failure can name its stage.
+
+- **A. Keep those names** as tsnc's `--emit` values (rustc-style flags, D33). Cost: three emit kinds to keep stable for tools.
+- **B. No emit flags for stages:** the failing stage comes from a field on the JSON diagnostic (D33). Cost: the runner cannot ask for an intermediate output when nothing failed.
+
+Recommendation: **A**.
+
+### WA1. wasm32 cannot follow D63 and D97 as written (llc 23.1.5)
+
+From U1e. x86_64 Linux, aarch64 Linux and windows-gnu are fine. On wasm32:
+- `addrspace(1)` is wasm's global-variable address space ("unlowerable store to the wasm_var address space").
+- With another address-space number and `p:64` in the datalayout, the wasm backend still lowers the pointer to i32, so `value` is not 64-bit (D31).
+- wasm rejects `tailcc`, and `ccc` with `musttail` needs matching prototypes, so D212 and D238's generic-to-direct tail calls fail.
+
+- **A. LLVM fork work (the D113 pattern):** 64-bit pointers in a tsnc address space on wasm, and `tailcc` on wasm. Cost: backend work in the fork, upstreamable.
+- **B. `value` and `ref` are i64 everywhere,** with `inttoptr` at each access. Cost: drops D63's pointer typing (and with it the frame-map tracking of D29, which keys on the address space); wasm tail calls are still blocked.
+- **C. Keep D63 with an address-space number no backend in tsnc's target set uses;** wasm waits on A. Cost: wasm is not usable until the fork work lands.
+
+Recommendation: **C plus A**.
+
+### AB1. Where a cell's allocation-site id comes from (D88)
+
+D88 packs a 24-bit allocation-site id into the rcword; nothing says where emission gets it.
+
+- **A. A `site` field on LIR `alloc`, `allocVar` and `allocReuse`** (a module `AllocSiteId`), passed to `rt_alloc` as an `i32`. Cost: one field on three ops and a module table of sites.
+- **B. Derive it from the shape.** Cost: wrong; one shape has many allocation sites, and 19.4 maps each site's fields to heap locations.
+
+Recommendation: **A**.
+
+### AB2. Allocation rows in the runtime ABI (D122, D211)
+
+- **A.** `rt_alloc(bytes i64, shape ptr, site i32) -> ref owned` sets the rcword to count 1 plus the site; `rt_allocVar` has the same signature, with emission computing the bytes. `releaseReuse` becomes an inline uniqueness test plus `rt_releaseReuse(ref owned, bytes i64) -> ptr`, which returns null when the cell is not unique. Cost: emission computes sizes from layouts at compile time.
+- **B. Pass a `LayoutId`;** the runtime reads the layout table at run time. Cost: an image table and a lookup on every allocation.
+
+Recommendation: **A**.
+
+### AB3. Barrier rows (19.3, always-on half)
+
+- **A. One `rt_barrier(old js, new js)`;** emission skips the call when both values are statically non-cells. The marking halves sit inside it and are off in U1. Cost: a call per store of a possible cell.
+- **B. `rt_heapCountAdd` and `rt_heapCountSub`,** two calls per `storeField`. Cost: twice the calls; the marking halves need a third place.
+
+Recommendation: **A**.
+
+### AB4. The shape cell's byte layout and CellKind numbering (6.1, D122)
+
+A data model, so the user's decision. The shape is a cell (3.2) read by generated code and by the runtime.
+
+- **A (proposed).** The kind number is the index in `CELL_KINDS`, stored as `i8`. The shape body, in order: `kind i8`, `flags i8` (acyclic, extensible, dictionary), `inlineSlots u16`, cell size `u32`, `proto` (value), `props` and `transitions` (ref), and the trace layout as a raw pointer to a static word list. It lives in the runtime layout table (D122); how runtime source reaches it is FA1. Cost: kind numbers change whenever `CELL_KINDS` is reordered, so the list is append-only.
+- **B. Explicit kind numbers** assigned in the layout table instead of list positions. Cost: a number column kept by hand; reordering the list is then free.
+- **C. The trace layout inline in the shape** (a trailing word list instead of a pointer). Cost: shapes vary in size, so shape cells need a tail (`allocVar`); one less indirection when the collector scans a cell.
+- **D. Separate cells for props and transitions per shape** (as proposed) **or one combined table** keyed by property. Cost of combining: lookups and transitions share one structure, which the weak transition entries (D79) complicate.
+
+Recommendation: **A**.
+
+### AB5. Count-overflow rows (D109)
+
+D109 moves the excess of a saturated 36-bit count into a side table keyed by the cell; decrements drain it first.
+
+- **A (proposed).** `rt_rcOverflowInc(ref)` and `rt_rcOverflowDec(ref) -> i1` (true when the count reaches zero), called by the inline retain and release paths when the count field is saturated. Cost: one test of the saturated value in each fast path.
+- **B. One `rt_rcSlow(ref, delta i32) -> i1`** covering overflow, underflow to zero and the static bit. Cost: one row, but a switch inside on every slow call.
+- **C. Overflow handled inside `rt_retainSlow`/`rt_releaseSlow`,** the general slow paths the fast path already calls. Cost: no dedicated rows; the general slow paths test for saturation themselves.
+
+Recommendation: **A**.
+
 ### GL1a. Who does Node's ESM syntax detection for a `.js` file with no package `type`? (D174, D230)
 
 From the TypeScript fork agent. D230 has the fork read the nearest `package.json` `type`; D174 adds Node 26's syntax detection when there is none.

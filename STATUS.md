@@ -1,12 +1,12 @@
 # Status
 
-Updated 2026-12-14.
+Updated 2026-12-15.
 
 ## Top priority (user, 2026-12-14)
 
 A working end-to-end compiler (TS -> HIR -> LIR -> LLVM IR -> object -> executable) with the memory machinery from the start: Perceus refcounts, cycle collector, `liveCells` intrinsics, zero leaked cells checked in every test. Then test262 and the Node test suite through the harness, pass rates here. See BACKLOG.md.
 
-Progress toward the first running program: 0%. Design settled to D133 (codegen slice answers D115 to D132; race freedom D133). U1a (intrinsics table) started; IR branch failed review, being fixed; slice being re-planned to end in self-hosting (D115).
+Progress toward the first running program: 0% (no compiled output yet). Design settled to D239. U1a (intrinsics) and the IR code have landed; U1b to U1i are in progress or ready (table below).
 
 ## Test pass rates
 
@@ -14,9 +14,33 @@ Not running yet: no compiled output.
 
 ## Waiting on the user
 
-- 45 questions in docs/questions-pending.md (merged b3b2d88), each with options and a recommendation. U1 parts are blocked on them as listed in docs/codegen-slice.md.
+Questions in docs/questions-pending.md, each with options and a recommendation:
+
+- MS1 machine signatures in HIR; NC1 nested direct-only functions that capture (fence); RS1 runtime machine state.
+- RW2 cell page, key and retire; FA1 cell fields, tails and allocation; NB1 runtime source under Node for tests.
+- GL1a, GL1b, GL1c how the TypeScript fork learns a file's goal.
+- CV7 Windows under the condvar interface; CV8 libc calls that block.
+- WA1 wasm32 against D63 and D97.
+- EM1 stage output names; EG1 when e2e joins the merge gate; RC5 the rcword's type in D204.
+- AB1 allocation-site ids; AB2 allocation rows; AB3 barrier rows; AB4 shape cell layout and CellKind numbering; AB5 count-overflow rows.
+
+## U1 parts (docs/codegen-slice.md)
+
+| Part | State | Waits on |
+| --- | --- | --- |
+| U1a intrinsics | landed; follow-ups for D204, D217, D227 rows | RW2, FA1, NB1 |
+| U1b frontend to HIR₀ | running | MS1, NC1, RS1 |
+| U1c HIR₀ to LIR-pre | on main in part; follow-ups running | MS1 part 3 |
+| U1d Perceus | running | nothing |
+| U1e LLVM emission | running | WA1 (wasm32 only), AB1 to AB5 (allocation, barrier, shapes) |
+| U1f runtime core | running; D204 commit e54514d passed 301/301, in review | RS1, RW2, FA1, NB1, AB2 to AB5 |
+| U1g collector | ready | RW2, FA1 |
+| U1h shim and link | running | CV7 (Windows), CV8 |
+| U1i e2e runner | built: 6 programs, 0/6 natively, 6/6 under Node | nothing |
 
 ## Landed on main (all reviewed)
+
+- 2026-12-15: decisions D204 to D239 (U1 questions, condvar I/O design D226 and its follow-ups D231 to D236, docs/condvar.md); the merge gate `tools/merge/merge.sh` (D202), landed through itself, with the qd-based test run; later landings through it: ir-d196 (with ir-d155), u1a-intrinsics, plan and docs branches.
 
 - IR code: HIR/LIR data structures, verifiers, text forms, isEmpty (D158); H18/H19 tracked gap (D137). Merge 88a8c58.
 
@@ -31,6 +55,8 @@ Not running yet: no compiled output.
 
 ## Running
 
-- Early-error pass (D100, branch `early-errors`): restoring Node, then continuing.
-- llvm-bindings fork `ours` c29bf17 (D108 experimental build): every branch green alone, Linux x86_64 proof 24/24 (llvm-proof f218289); macOS proof 21/24 (MAC1 question); dispose-loop growth traced to node-addon-api, fix in a fork running.
-- tsm-n20 (D69, D70): waits on the llvm-bindings `Triple` wrapper.
+- U1b frontend to HIR₀ (`u1b-hir-build`); U1c follow-ups; U1d Perceus; U1e LLVM emission; U1f runtime core; U1h shim and link (`u1h-shim-link`); U1i e2e runner.
+- TypeScript fork: the D147 strictness fixes (and GL1a to GL1c with the user).
+- llvm-proof jobs 2611 to 2614 on edamame's qd.
+- nix-llvm job 2603 (patched LLVM in the flake, D176, D177).
+- Early-error pass (D100, branch `early-errors`).
