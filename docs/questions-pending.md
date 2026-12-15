@@ -18,26 +18,36 @@ Recommendation: **A**.
 
 ### CY2. How tsm builds a cycle of packages (D195)
 
-- **A. One compilation unit per SCC:** the packages of a cycle are compiled together in one tsnc invocation, one HIR and LIR module set, then split into one library per package (D101). The fixed point is reached in one build by construction, and a second build checks it. Cost: the whole cycle recompiles when one package changes.
+- **A. One compilation unit per SCC:** the packages of a cycle are compiled together in one tsnc invocation, one HIR and LIR module set, then split into one library per package (D101). The fixed point is reached in one build by construction. A second build checks it; run on every build, that doubles the cycle's build time; run only in the fixed-point harness (`harness/fixed-point`) or CI, it costs nothing in normal builds but a non-converging cycle is found only there. Cost: the whole cycle recompiles when one package changes, plus the check's cost where it runs.
 - **B. Iterate to the fixed point:** build each package of the SCC in turn against the others' last outputs (starting from empty declarations), and repeat until a full round changes no output; a bounded number of rounds without convergence is a build error. Cost: several rounds per build, and the first round needs a starting point for packages not yet built.
 
-Recommendation: **A**.
+Recommendation: **A**, with the check build in the fixed-point harness, which already builds every stage twice.
 
 ### CY3. What a cycle produces
 
 D101 makes every package a library; D68 versions each package's symbols.
 
-- **A. One library per package, as without cycles,** each importing the others' symbols. Cost: shared libraries that depend on each other in a cycle, which ELF and Mach-O loaders accept but some static link orders need repeated archives for.
+- **A. One library per package, as without cycles,** each importing the others' symbols. Cost per format: on ELF nothing special (a shared library may leave symbols undefined for the loader); on Mach-O, ld64 needs the other dylib, or a `.tbd` stub of it, at link time, or `-undefined dynamic_lookup`, so the first library of a cycle links against a stub; on Windows (D65), each DLL needs the other's import library, so import libraries are made from `.def` files first. Static links of a cycle need the archives repeated or grouped (`--start-group`).
 - **B. One library per SCC,** holding every package of the cycle, with each package's symbols still versioned by D68. Cost: a library that does not match one package, against D101's one library per package.
 
 Recommendation: **A**.
+
+### RC4. What D186's explicit branch requires at a loser's point (D188)
+
+D188 makes a race loser's later settlement an order-dependent point, and D186 requires an explicit branch on every outcome. A loser's settlement often has no natural place to branch: the code that started the race has moved on. The common case is a timeout around a fetch that also fills a cache; when the timeout wins, the fetch completes later and writes the cache.
+
+- **A. The loser's own continuation is the branch:** the code that runs when the loser settles (its `.then`/`.catch`, or the rest of its async function) must test its outcome (fulfilled or rejected) explicitly, and D138 holds for its effects under each order relative to the code after the race. Cost: every loser needs an explicit outcome test, even one whose only effect is filling a cache.
+- **B. A handler for both outcomes is enough:** a loser whose settlement reaches a handler for both fulfilment and rejection needs no further branch; its effects are still checked under each order (D138). Cost: weaker than what D186 asks of winners; the cache case passes as written.
+- **C. The race's own branch covers the loser:** the winner's branch (for example `if (r === TIMEOUT)`) counts as handling the loser too, if the loser's effects commute with everything after that branch. Cost: the timeout-plus-cache pattern fails whenever the cache write does not commute with the code after the timeout.
+
+Recommendation: **B**: D188's purpose is that no loser goes unhandled, and a handler for both outcomes does that while keeping the common cache pattern.
 
 ### BM1. libuv on bare metal (D191)
 
 D191 implements wasi and bare metal now and leaves libuv on bare metal as a separate question. libuv has no bare-metal port; the runtime's event loop (D144) is built on it.
 
 - **A. A minimal event loop for bare metal** in the C shim, implementing the subset of libuv the runtime calls (timers, an idle loop, no file system or sockets). Cost: a second event-loop implementation under the runtime (principle 7 asks for one abstraction with one implementation per platform; this is that, but a large one).
-- **B. No event loop on bare metal:** programs run to completion without timers or I/O; any use is a compile error (D126 style). Cost: async code beyond promise jobs does not run there.
+- **B. No event loop on bare metal:** programs run to completion without timers or I/O; any use is a compile error. Cost: async code beyond promise jobs does not run there. This is a fence (principle 3) with no planned end, unlike D126, whose errors disappear as units land; it needs the user's OK as an extension of D126, as RT1 (D135) and MOD1 (D136) did.
 - **C. Port libuv** to bare metal in a fork. Cost: the largest of the three, and upstream libuv does not target bare metal.
 
 Recommendation: **B** until a bare-metal target with real use is scheduled, then A.

@@ -702,7 +702,7 @@ type LOp =
   | { op: "icmp"; o: "eq" | "ne" | "slt" | "sle" | "sgt" | "sge" | "ult" | "ule" | "ugt" | "uge"; a: ValueId; b: ValueId }
   | { op: "farith"; o: "add" | "sub" | "mul" | "div" | "rem" | "neg"; a: ValueId; b: ValueId | null }
   | { op: "fcmp"; o: "oeq" | "one" | "olt" | "ole" | "ogt" | "oge" | "ueq" | "une" | "uno"; a: ValueId; b: ValueId }
-  | { op: "conv"; o: "zext" | "sext" | "trunc" | "sitofp" | "uitofp" | "fptosi" | "fpext" | "fptrunc" | "bitcast" | "toInt32" | "ptrToInt" | "intToPtr"; a: ValueId; to: LType }  // ptrToInt/intToPtr: raw <-> int 64, intrinsic modules only (D196)
+  | { op: "conv"; o: "zext" | "sext" | "trunc" | "sitofp" | "uitofp" | "fptosi" | "fpext" | "fptrunc" | "bitcast" | "toInt32"; a: ValueId; to: LType }
   | { op: "select"; c: ValueId; a: ValueId; b: ValueId }
   // tagged values
   | { op: "boxInt32"; a: ValueId } | { op: "boxF64"; a: ValueId } | { op: "boxBool"; a: ValueId }
@@ -720,8 +720,6 @@ type LOp =
   | { op: "loadShape"; a: ValueId }                            // → raw (shapes are static or immortal, never counted)
   | { op: "loadRaw"; ptr: ValueId; offset: number; ty: LType } // intrinsic code only; RC-typed result is borrowed
   | { op: "storeRaw"; ptr: ValueId; offset: number; val: ValueId }         // intrinsic code only; does not consume
-  | { op: "loadRawOwned"; ptr: ValueId; offset: number; ty: LType }    // D199: intrinsic code only; RC-typed result is owned
-  | { op: "storeRawOwned"; ptr: ValueId; offset: number; val: ValueId }  // D199: intrinsic code only; consumes an RC value into memory that is not a cell
   | { op: "icRead"; site: IcSiteId; entry: number; field: "shape" | "slot" | "holder" | "accessor" } // IC data (section 6)
   | { op: "clearField"; base: ValueId; layout: LayoutId; field: number }   // D71: store empty, release the old value
   | { op: "clearSlot"; obj: ValueId; slot: ValueId }
@@ -831,7 +829,7 @@ LIR has no frame states. HIR's `deopt` terminator is lowered to plain LIR code (
 | L12 | (D75, D85) A `twin` function is called only from cold blocks lowered from HIR `deopt`. Its params are the resume id (`int 32`) and the union of the live values of its used resume points (`LModule.resumePoints`), in `ValueId` order, all owned. Slots that the resume point does not use get `undefined` (RC types) or `0` (machine types). |
 | L13 | Refcount balance (section 10.4) holds. This rule runs only after Perceus; LIR-pre is checked with the other rules. |
 | L15 | (D104) No interior pointers in tracked address spaces: every `value` and `ref` holds a cell's start address or an immediate. Producers of RC types are only: function and block params, `alloc`, `allocVar`, `allocReuse`, `staticCell`, `valueConst`, `retain`, `box*`/`unboxRef`, RC-typed `loadField`/`loadSlot`/`loadRaw` (which read stored references), call results, `extract` of an RC element, and `exnValue`. No op turns a `raw` or integer into a `ref` or `value`; addresses inside cells (element storage, slot arrays) are always `raw`. |
-| L16 | (D90, D199) References enter and leave the heap, meaning cells (19.1), only through the barriered stores (`initField`, `storeField`, `storeSlot`, `clearField`, `clearSlot`); `storeRaw` never stores an RC-typed value. `loadRawOwned` and `storeRawOwned` (intrinsic modules only) read and store counted references in memory that is not a cell. loadRawOwned and storeRawOwned require that the address is not inside a cell; this precondition cannot be checked. |
+| L16 | (D90) References enter and leave the heap only through the barriered stores (`initField`, `storeField`, `storeSlot`, `clearField`, `clearSlot`); `storeRaw` never stores an RC-typed value. |
 
 ### 5.8 Text form (LIR)
 
@@ -2025,4 +2023,4 @@ The outcome of a point is what differs: for a race, which input settled first an
   - no outcome leaves an unhandled rejection or an uncaught exception that another outcome does not also leave;
   - D138 holds under each outcome.
   Different states and outputs per outcome are allowed: a timeout may print "timed out".
-- **Losers are handled too (D188).** A loser keeps running and settles later. That settlement is itself an order-dependent point, so it must be handled by the same rule: its result reaches a branch that handles it, and its effects are checked under each order relative to the code after the race. A loser whose rejection would go unhandled is a compile error.
+- **Losers are handled too (D188).** A loser keeps running and settles later. That settlement is itself an order-dependent point. A loser whose rejection would go unhandled is a compile error. What D186's explicit branch requires at a loser's point is RC4.
