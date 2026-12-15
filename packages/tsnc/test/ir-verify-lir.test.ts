@@ -13,18 +13,21 @@ How the LIR verifier and the refcount-balance check can break, and what this fil
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { swap } from "./ir-swap.js";
-import { parseLir, verifyLirCountedModule, verifyLirModule } from "../src/ir/index.js";
-import type { IntrinsicDef, LirDiagnostic, LirRule, LirWhy } from "../src/ir/index.js";
+import { fileId, icSiteId, parseLir, ParseError, shapeId, stringId, verifyLirCountedModule, verifyLirModule } from "../src/ir/index.js";
+import type { IntrinsicDef, LirDiagnostic, LirRule, LirWhy, VerifyContext } from "../src/ir/index.js";
+
+const lctx = (intrinsics: readonly IntrinsicDef[]): VerifyContext => ({ strings: ["f"], intrinsics });
 
 const header = `lir
 strings [s"f"]
-files [(id=file0 path=s"f" importsIntrinsics=false)]
+files [(id=file0 path=s"f" importsIntrinsics=false package=s"f" version=s"f")]
 shapes []
 icSites []
 layouts [
   (id=layout0 kind=box fields=[(ty=value offset=16)] tail=none),
   (id=layout1 kind=stackObject fields=[(ty=value offset=0)] tail=none)
 ]
+staticCells []
 runtimeFns [
   (id=rt0 name=s"f" sig=(params=[(ty=value conv=borrowed), (ty=value conv=borrowed)] ret=(ty=value conv=owned)) mayThrow=true mayCallJs=true allocates=true reads=true writes=true),
   (id=rt1 name=s"f" sig=(params=[] ret=none) mayThrow=false mayCallJs=false allocates=false reads=false writes=false)
@@ -130,8 +133,8 @@ b2(): normal
 const CELLS = "object, array, function, boundFunction, proxy, arguments, stringFlat8, stringFlat16, stringRope, symbol, bigint, box, env, dynEnv, generator, asyncFunction, promise, iterRecord, forInIter, arrayBuffer, typedArray, regexp, code, shape";
 
 const lir = (...funcs: string[]): string => header + funcs.join("");
-const pre = (...funcs: string[]): readonly LirDiagnostic[] => verifyLirModule(parseLir(lir(...funcs)).module, []);
-const counted = (...funcs: string[]): readonly LirDiagnostic[] => verifyLirCountedModule(parseLir(lir(...funcs)).module, []);
+const pre = (...funcs: string[]): readonly LirDiagnostic[] => verifyLirModule(parseLir(lir(...funcs)).module, lctx([]));
+const counted = (...funcs: string[]): readonly LirDiagnostic[] => verifyLirCountedModule(parseLir(lir(...funcs)).module, lctx([]));
 
 const expectRule = <R extends LirRule>(diags: readonly LirDiagnostic[], rule: R, why: LirWhy[R]): void => {
   assert.ok(
@@ -390,11 +393,11 @@ b2(%6: value): normal
   });
   test("L14 float constant with a non-canonical NaN", () => {
     const m = parseLir(lir(one(`b0(%0: value): normal\n  %1 = float f64, NaN${sp}\n  %2 = retain %0${sp}\n  return %2`))).module;
-    assert.deepStrictEqual(verifyLirModule(m, []), []);
+    assert.deepStrictEqual(verifyLirModule(m, lctx([])), []);
     const f = m.funcs[0]!;
     const blk = f.graph.blocks[0]!;
     const bad = { ...f, graph: { blocks: [{ ...blk, insts: [{ ...blk.insts[0]!, op: { op: "float" as const, bits: 64 as const, raw: 0x7ff8_0000_0000_0001n } }, blk.insts[1]!] }] } };
-    expectRule(verifyLirModule({ ...m, funcs: [bad] }, []), "L14", "nanNotCanonical");
+    expectRule(verifyLirModule({ ...m, funcs: [bad] }, lctx([])), "L14", "nanNotCanonical");
   });
   test("L15 RC value produced by an op that is not a reference producer", () => {
     const text = one(`b0(%0: value): normal
@@ -423,38 +426,38 @@ b2(%6: value): normal
   test("L12 unused twin slot not filled with undefined", () => {
     const sigs = "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)]), (func=fn0 resume=r1 live=[])]";
     const text = swap(header, "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + swap(fib, "%5 = int i32, 0", "%5 = int i32, 1") + twin;
-    expectRule(verifyLirModule(parseLir(text).module, []), "L12", "twinUnusedSlot");
+    expectRule(verifyLirModule(parseLir(text).module, lctx([])), "L12", "twinUnusedSlot");
     const filled = swap(text, `  %4 = retain %0${sp}`, `  %4 = valueConst 10${sp}`);
     assert.deepStrictEqual(
-      verifyLirModule(parseLir(filled).module, []).filter((d) => d.rule === "L12"),
+      verifyLirModule(parseLir(filled).module, lctx([])).filter((d) => d.rule === "L12"),
       [],
     );
   });
   test("L12 resume points out of order: reported once, at the module", () => {
     const sigs = "resumePoints [(func=fn0 resume=r1 live=[]), (func=fn0 resume=r0 live=[(v=%0 ty=value)])]";
     const text = swap(header, "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + fib + twin;
-    const diags = verifyLirModule(parseLir(text).module, []).filter((d) => d.why === "resumeSigOrder");
+    const diags = verifyLirModule(parseLir(text).module, lctx([])).filter((d) => d.why === "resumeSigOrder");
     assert.deepStrictEqual(diags, [{ rule: "L12", why: "resumeSigOrder", at: { k: "module", table: "resumePoints", index: 1 }, values: [] }]);
-    assert.deepStrictEqual(verifyLirCountedModule(parseLir(text).module, []).filter((d) => d.why === "resumeSigOrder").length, 1);
+    assert.deepStrictEqual(verifyLirCountedModule(parseLir(text).module, lctx([])).filter((d) => d.why === "resumeSigOrder").length, 1);
   });
   test("L12 resume table checked in a module with no functions", () => {
     const sigs = "resumePoints [(func=fn0 resume=r1 live=[]), (func=fn0 resume=r0 live=[])]";
     const m = parseLir(swap(header, "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs)).module;
     assert.deepStrictEqual(m.funcs.length, 0);
-    assert.deepStrictEqual(verifyLirModule(m, []).map((d) => d.why), ["resumeSigOrder"]);
-    assert.deepStrictEqual(verifyLirModule(parseLir(header).module, []), []);
+    assert.deepStrictEqual(verifyLirModule(m, lctx([])).map((d) => d.why), ["resumeSigOrder"]);
+    assert.deepStrictEqual(verifyLirModule(parseLir(header).module, lctx([])), []);
   });
   test("L12 one value given two types in the resume table: reported once, at the module", () => {
     const sigs = "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)]), (func=fn0 resume=r1 live=[(v=%0 ty=raw)])]";
     const text = swap(header, "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + fib + twin;
-    const diags = verifyLirModule(parseLir(text).module, []).filter((d) => d.why === "resumeSigConflict");
+    const diags = verifyLirModule(parseLir(text).module, lctx([])).filter((d) => d.why === "resumeSigConflict");
     assert.deepStrictEqual(diags, [{ rule: "L12", why: "resumeSigConflict", at: { k: "module", table: "resumePoints", index: 1 }, values: [0] }]);
   });
   test("L12 a resume-table conflict does not hide independent twin errors", () => {
     const sigs = "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)]), (func=fn0 resume=r1 live=[(v=%0 ty=raw)])]";
     const borrowedTwin = swap(twin, "(ty=value conv=owned)] ret", "(ty=value conv=borrowed)] ret");
     const text = swap(header, "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + swap(fib, "%5 = int i32, 0", "%5 = int i32, 7") + borrowedTwin;
-    const whys = verifyLirModule(parseLir(text).module, []).filter((d) => d.rule === "L12").map((d) => d.why);
+    const whys = verifyLirModule(parseLir(text).module, lctx([])).filter((d) => d.rule === "L12").map((d) => d.why);
     assert.ok(whys.includes("resumeSigConflict"));
     assert.ok(whys.includes("twinParams"));
     assert.ok(whys.includes("twinResume"));
@@ -463,12 +466,12 @@ b2(%6: value): normal
     const sigs =
       "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)]), (func=fn0 resume=r1 live=[(v=%0 ty=raw)]), (func=fn0 resume=r2 live=[])]";
     const text = swap(header, "resumePoints [(func=fn0 resume=r0 live=[(v=%0 ty=value)])]", sigs) + swap(fib, "%5 = int i32, 0", "%5 = int i32, 2") + twin;
-    const whys = verifyLirModule(parseLir(text).module, []).filter((d) => d.rule === "L12").map((d) => d.why);
+    const whys = verifyLirModule(parseLir(text).module, lctx([])).filter((d) => d.rule === "L12").map((d) => d.why);
     assert.ok(whys.includes("resumeSigConflict"));
     assert.ok(!whys.includes("twinUnusedSlot"));
     assert.ok(!whys.includes("twinResume"));
     const consistent = swap(text, "(func=fn0 resume=r1 live=[(v=%0 ty=raw)])", "(func=fn0 resume=r1 live=[(v=%0 ty=value)])");
-    assert.ok(verifyLirModule(parseLir(consistent).module, []).some((d) => d.why === "twinUnusedSlot"));
+    assert.ok(verifyLirModule(parseLir(consistent).module, lctx([])).some((d) => d.why === "twinUnusedSlot"));
   });
   test("L5 unboxRef with kinds that no kindTest proved", () => {
     const text = one(`b0(%0: value): normal
@@ -585,7 +588,7 @@ b2(): normal
   %1 = intrinsic intr0 args=[]${sp}
   %2 = boxRef %1${sp}
   return %2`);
-    expectRule(verifyLirCountedModule(parseLir(lir(text)).module, [intr]), "L13", "consumedNotOwned");
+    expectRule(verifyLirCountedModule(parseLir(lir(text)).module, lctx([intr])), "L13", "consumedNotOwned");
   });
   test("L4 select needs an i1 condition and operands of one type", () => {
     const ok = one(`b0(%0: value): normal
@@ -638,9 +641,9 @@ b3(): normal
     });
     const text = one(`b0(%0: value): normal\n  %1 = intrinsic intr0 args=[]${sp}\n  %2 = retain %0${sp}\n  return %2`);
     const m = parseLir(lir(text)).module;
-    expectRule(verifyLirModule(m, [def({ k: "js" })]), "L4", "rcResult");
-    expectRule(verifyLirModule(m, [def({ k: "ref", kinds: ["box"] })]), "L4", "rcResult");
-    assert.ok(!verifyLirModule(m, [def({ k: "machine", m: "i64" })]).some((d) => d.why === "rcResult"));
+    expectRule(verifyLirModule(m, lctx([def({ k: "js" })])), "L4", "rcResult");
+    expectRule(verifyLirModule(m, lctx([def({ k: "ref", kinds: ["box"] })])), "L4", "rcResult");
+    assert.ok(!verifyLirModule(m, lctx([def({ k: "machine", m: "i64" })])).some((d) => d.why === "rcResult"));
   });
   test("L11 a conv to or from raw is raw arithmetic, allowed only in intrinsic-using modules (D162)", () => {
     const toRaw = one(`b0(%0: value): normal\n  %1 = int i64, 16${sp}\n  %2 = conv intToPtr, %1 to=raw${sp}\n  %3 = retain %0${sp}\n  return %3`);
@@ -650,13 +653,13 @@ b3(): normal
     expectRule(pre(fromRaw), "L11", "notIntrinsicModule");
     assert.deepStrictEqual(pre(intToInt), []);
     const intrinsicModule = (text: string) =>
-      verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, []);
+      verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, lctx([]));
     assert.deepStrictEqual(intrinsicModule(toRaw), []);
     assert.deepStrictEqual(intrinsicModule(fromRaw), []);
   });
   test("L4 bitcast never takes or makes raw; ptrToInt and intToPtr are 64-bit (D196)", () => {
     const intrinsicModule = (text: string) =>
-      verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, []);
+      verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, lctx([]));
     const conv = (body: string, next: number) =>
       one(`b0(%0: value): normal\n  %1 = loadShape %0${sp}\n${body}\n  %${next} = retain %0${sp}\n  return %${next}`);
     expectRule(intrinsicModule(conv(`  %2 = conv bitcast, %1 to=i64${sp}`, 3)), "L4", "operandType");
@@ -693,7 +696,7 @@ b1(): normal
   });
   test("loadRawOwned and storeRawOwned: intrinsic code only, RC-typed, owned in the balance check (D199)", () => {
     const im = (text: string, check = verifyLirCountedModule) =>
-      check(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, []);
+      check(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, lctx([]));
     const roundTrip = one(`b0(%0: value): normal
   %1 = loadShape %0${sp}
   %2 = loadRawOwned %1, 0 ty=value${sp}
@@ -722,10 +725,80 @@ b1(): normal
       effects: { throws: false, allocates: false, reads: false, writes: false },
       lower: { k: "llvm", name: "x" },
     };
-    const im = (text: string) => verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, [never]);
+    const im = (text: string) => verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, lctx([never]));
     const ok = one(`b0(%0: value): normal\n  intrinsic intr0 args=[]${sp}\n  trap internal`);
     assert.deepStrictEqual(im(ok), []);
     expectRule(im(swap(ok, "  intrinsic intr0", "  %1 = intrinsic intr0")), "L4", "resultPresence");
-    expectRule(im(swap(ok, "  trap internal", "  %1 = retain %0${sp}\n  return %1".replace("${sp}", sp))), "L4", "neverFollow");
+    expectRule(im(swap(ok, "  trap internal", `  %1 = retain %0${sp}\n  return %1`)), "L4", "neverFollow");
+  });
+  test("L17 the static-cell table is checked once per module (D150)", () => {
+    const cells = (table: string) => verifyLirModule(parseLir(swap(header, "staticCells []", `staticCells [${table}]`)).module, lctx([]));
+    assert.deepStrictEqual(cells('string(s=s"f"), templateObject(cooked=[string(cell=static0), undefined] raw=[static0])'), []);
+    assert.throws(() => cells('string(s=s"f"), templateObject(cooked=[immediate(raw=6)] raw=[])'), ParseError);
+    const only = (table: string) => cells(table).map((d) => [d.rule, d.why, d.at.k === "module" ? d.at.index : -1]);
+    assert.deepStrictEqual(only('shape(shape=shape0), templateObject(cooked=[string(cell=static0)] raw=[])'), [["L17", "badRef", 0], ["L17", "notString", 1]]);
+    assert.deepStrictEqual(only('string(s=s"f"), string(s=s"f")'), [["L17", "duplicateString", 1]]);
+    assert.deepStrictEqual(only("shape(shape=shape3)"), [["L17", "badRef", 0]]);
+    assert.deepStrictEqual(only('string(s=s"f"), templateObject(cooked=[string(cell=static5)] raw=[])'), [["L17", "badRef", 1]]);
+    const outOfTable = parseLir(swap(header, "staticCells []", 'staticCells [string(s=s"f")]')).module;
+    const badString = { ...outOfTable, staticCells: [{ k: "string" as const, s: stringId(4) }] };
+    assert.deepStrictEqual(
+      verifyLirModule(badString, lctx([])).map((d) => [d.rule, d.why, d.at.k === "module" ? d.at.table : ""]),
+      [["L18", "badString", "staticCells"]],
+    );
+    assert.deepStrictEqual(only("templateObject(cooked=[] raw=[static1]), templateObject(cooked=[] raw=[])"), [["L17", "notString", 0]]);
+    const withShape = (table: string) =>
+      verifyLirModule(parseLir(
+          swap(
+            swap(header, "staticCells []", `staticCells [${table}]`),
+            "shapes []",
+            "shapes [(id=shape0 kind=object proto=null props=[] inlineSlots=0 extensible=true dictionary=false acyclic=false trace=(words=[] tail=none) origin=builtin(name=s\"f\"))]",
+          ),
+        ).module, lctx([])).map((d) => [d.rule, d.why]);
+    assert.deepStrictEqual(withShape("function(shape=shape0 runs=rt0 slots=[immediate(raw=10)])"), []);
+    assert.deepStrictEqual(withShape("function(shape=shape0 runs=rt9 slots=[])"), [["L17", "badRef"]]);
+    const D = 1n << 49n;
+    const valid = [0x2n, 0x6n, 0x7n, 0xan, 0xfffe_0000_0000_0005n, 0xfffe_0000_ffff_ffffn, 0x3ff0_0000_0000_0000n + D, 0x7ff8_0000_0000_0000n + D, D];
+    const invalid = [0x0n, 0x4n, 4096n, 0xfff2_0000_0000_0001n, 0xfffd_ffff_ffff_ffffn, 0xfffe_0001_0000_0000n, 0xffff_ffff_ffff_ffffn, 0x7ff8_0000_0000_0001n + D, 0x7ff0_0000_0000_0001n + D];
+    for (const raw of valid) assert.deepStrictEqual(withShape(`object(shape=shape0 slots=[immediate(raw=${raw})])`), [], `valid ${raw.toString(16)}`);
+    for (const raw of invalid)
+      assert.deepStrictEqual(withShape(`object(shape=shape0 slots=[immediate(raw=${raw})])`), [["L17", "notImmediate"]], `invalid ${raw.toString(16)}`);
+    assert.deepStrictEqual(withShape("array(shape=shape0 elems=[cell(cell=static4)])"), [["L17", "badRef"]]);
+  });
+  test("L4 a staticCell op names an existing entry (D150)", () => {
+    const text = one(`b0(%0: value): normal\n  %1 = staticCell static0${sp}\n  %2 = retain %1${sp}\n  return %2`);
+    const m = (table: string) => parseLir(swap(lir(text), "staticCells []", `staticCells [${table}]`)).module;
+    assert.deepStrictEqual(verifyLirModule(m('string(s=s"f")'), lctx([])), []);
+    expectRule(verifyLirModule(parseLir(lir(text)).module, lctx([])), "L4", "badRef");
+  });
+  test("L18 every StringId in the LIR tables is in the string table (D128)", () => {
+    const base = parseLir(lir(one(`b0(%0: value): normal\n  %1 = retain %0${sp}\n  return %1`))).module;
+    const bad = stringId(9);
+    const tables = (m: typeof base) => verifyLirModule(m, lctx([])).filter((d) => d.rule === "L18").map((d) => (d.at.k === "module" ? d.at.table : ""));
+    assert.deepStrictEqual(tables(base), []);
+    const file = base.files[0]!;
+    assert.deepStrictEqual(tables({ ...base, files: [{ ...file, path: bad }] }), ["files"]);
+    assert.deepStrictEqual(tables({ ...base, files: [{ ...file, package: bad }] }), ["files"]);
+    assert.deepStrictEqual(tables({ ...base, files: [{ ...file, version: bad }] }), ["files"]);
+    assert.deepStrictEqual(tables({ ...base, runtimeFns: [{ ...base.runtimeFns[0]!, name: bad }] }), ["runtimeFns"]);
+    const shape = {
+      id: shapeId(0),
+      kind: "object" as const,
+      proto: { k: "builtin" as const, name: stringId(0) },
+      props: [],
+      inlineSlots: 0,
+      extensible: true,
+      dictionary: false,
+      acyclic: false,
+      trace: { words: [], tail: "none" as const },
+      origin: { k: "builtin" as const, name: stringId(0) },
+    };
+    assert.deepStrictEqual(tables({ ...base, shapes: [shape] }), []);
+    assert.deepStrictEqual(tables({ ...base, shapes: [{ ...shape, proto: { k: "builtin", name: bad } }] }), ["shapes"]);
+    assert.deepStrictEqual(tables({ ...base, shapes: [{ ...shape, origin: { k: "builtin", name: bad } }] }), ["shapes"]);
+    const prop = { key: { k: "string" as const, s: bad }, slot: 0, attrs: { writable: true, enumerable: true, configurable: true, accessor: false } };
+    assert.deepStrictEqual(tables({ ...base, shapes: [{ ...shape, props: [prop] }] }), ["shapes"]);
+    const ic = { id: icSiteId(0), access: "get" as const, key: { k: "string" as const, s: bad }, capacity: 4 as const, span: { file: fileId(0), start: 0, end: 1 } };
+    assert.deepStrictEqual(tables({ ...base, icSites: [ic] }), ["icSites"]);
   });
 });

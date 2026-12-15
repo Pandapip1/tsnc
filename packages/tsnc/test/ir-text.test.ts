@@ -26,6 +26,7 @@ import {
   parseHir,
   parseLir,
   makeInstS,
+  staticCellId,
   ParseError,
   primSet,
   printHir,
@@ -246,7 +247,7 @@ const hModule = (): HModule => {
     span: sp,
   };
   return {
-    files: [{ id: fileId(0), path: s(0), importsIntrinsics: true }],
+    files: [{ id: fileId(0), path: s(0), importsIntrinsics: true, package: s(1), version: s(2) }],
     envLayouts: [{ id: envLayoutId(0), slots: [{ binding: bindingId(0), name: s(1) }] }],
     generic: [generic],
     funcs: [speculated, generic],
@@ -295,7 +296,7 @@ const lOps: LOpSamples = {
   int: { op: "int", bits: 64, v: -(2n ** 63n) },
   float: { op: "float", bits: 32, raw: 0x3fc0_0000n },
   valueConst: { op: "valueConst", raw: 0xfffe_0000_ffff_ffffn },
-  staticCell: { op: "staticCell", sym: { mangled: "_ZN3app4lit0E" } },
+  staticCell: { op: "staticCell", cell: staticCellId(3) },
   iarith: { op: "iarith", o: "lshr", a: v(0), b: v(1) },
   iarithOvf: { op: "iarithOvf", o: "smul", a: v(0), b: v(1) },
   extract: { op: "extract", t: v(0), index: 1 },
@@ -369,7 +370,15 @@ const lTypes: readonly LType[] = [
 ];
 
 const lModule = (): LModule => ({
-  files: [{ id: fileId(0), path: s(0), importsIntrinsics: false }],
+  files: [{ id: fileId(0), path: s(0), importsIntrinsics: false, package: s(0), version: s(0) }],
+  staticCells: [
+    { k: "string", s: s(0) },
+    { k: "shape", shape: shapeId(0) },
+    { k: "templateObject", cooked: [{ k: "string", cell: staticCellId(0) }, { k: "undefined" }], raw: [staticCellId(0)] },
+    { k: "object", shape: shapeId(0), slots: [{ k: "immediate", raw: 0xan }, { k: "cell", cell: staticCellId(0) }] },
+    { k: "function", shape: shapeId(0), runs: runtimeFnId(0), slots: [] },
+    { k: "array", shape: shapeId(0), elems: [{ k: "immediate", raw: 0xfffe_0000_0000_0007n }] },
+  ],
   resumePoints: [
     { func: funcId(0), resume: resumeId(0), live: [{ v: v(0), ty: { k: "value" } }, { v: v(3), ty: { k: "int", bits: 32 } }] },
     { func: funcId(0), resume: resumeId(2), live: [] },
@@ -451,7 +460,7 @@ strings [
   s"f"
 ]
 files [
-  (id=file0 path=s"f" importsIntrinsics=false)
+  (id=file0 path=s"f" importsIntrinsics=false package=s"f" version=s"f")
 ]
 bindings []
 shapes []

@@ -18,6 +18,7 @@ export type AssumptionId = Brand<number, "AssumptionId">;
 export type HeapLocId = Brand<number, "HeapLocId">;
 export type BindingId = Brand<number, "BindingId">;
 export type LayoutId = Brand<number, "LayoutId">;
+export type StaticCellId = Brand<number, "StaticCellId">;
 
 export const funcId = (n: number): FuncId => n as FuncId;
 export const blockId = (n: number): BlockId => n as BlockId;
@@ -37,6 +38,7 @@ export const assumptionId = (n: number): AssumptionId => n as AssumptionId;
 export const heapLocId = (n: number): HeapLocId => n as HeapLocId;
 export const bindingId = (n: number): BindingId => n as BindingId;
 export const layoutId = (n: number): LayoutId => n as LayoutId;
+export const staticCellId = (n: number): StaticCellId => n as StaticCellId;
 
 export const intFits = (bits: number, v: bigint): boolean =>
   bits === 1 ? v === 0n || v === 1n : v >= -(1n << BigInt(bits - 1)) && v < 1n << BigInt(bits - 1);

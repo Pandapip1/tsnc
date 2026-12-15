@@ -96,8 +96,9 @@ export const typeLOp = (
     case "float":
       return { checks: [], result: { k: "float", bits: op.bits } };
     case "valueConst":
-    case "staticCell":
       return { checks: [], result: L_VALUE };
+    case "staticCell":
+      return { checks: [], result: module.staticCells[op.cell] === undefined ? "bad" : L_VALUE };
     case "iarith":
       return { checks: same(op.a, op.b, isInt), result: typeOf(op.a) ?? "bad" };
     case "iarithOvf": {

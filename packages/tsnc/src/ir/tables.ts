@@ -207,7 +207,13 @@ export type IntrinsicDef = {
 };
 
 
-export type SourceFile = { readonly id: FileId; readonly path: StringId; readonly importsIntrinsics: boolean };
+export type SourceFile = {
+  readonly id: FileId;
+  readonly path: StringId;
+  readonly importsIntrinsics: boolean;
+  readonly package: StringId;
+  readonly version: StringId;
+};
 
 export type EnvLayout = {
   readonly id: EnvLayoutId;
