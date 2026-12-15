@@ -48,6 +48,7 @@ Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U
 - HIR verifier: an L18-equivalent range check of every StringId in the HIR tables (files, bindings, shapes, contracts, env layouts); today only string and bigint ops are checked. IR agent.
 - U1b copies `Goal`/`SourceKind` and `hasUseStrict` from early-errors (goal.ts, containsUseStrict): delete the copies and import from early-errors when it lands.
 - Reviewed and waiting for the merge tool, in landing order: ir-d196 e58384a, u1a-intrinsics 2557071, ir-d150 218169f (rebased on main+ir-d196, section 24 resolved), u1c-strings (rebasing onto ir-d150), ir-hir-strings 174e920. Merge tool fdf0bcf failed final review on three exit-path holes; fixing.
+- hir-build (U1b) joins its `Made` lists by array spread each fold step (quadratic): switch to a persistent list before self-hosting.
 - D110: specify the combined colour state of cycle collection during a full trace in docs/ir.md (every combination of the two scopes' states). Not needed by the slice (trace runs to completion there) but needed before the incremental tracer (D90).
 - Done: LLVM frame maps, Pandapip1/llvm-project `ours` = `coro-frame-maps` e603d6083d (tag 23.1.5 + patch), `coro-frame-maps-main` 2b22520aa2; all suites green on both (Coroutines 166/177, Transforms, Bitcode, Verifier, X86, AArch64, 0 failures). Nix packaging question pending from the LLVM agent.
 - Upstream the CoroSplit frame-map patch (needs approval to send).
