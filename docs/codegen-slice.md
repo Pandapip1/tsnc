@@ -70,6 +70,23 @@ Two answers reshape U1. **D221 (HB5): the e2e programs are CommonJS**, so the Co
 | U1i e2e runner | programs are CommonJS `.ts` (D221) | can start | nothing |
 
 
+
+#### U1 after D227 to D239 (2026-12-15, second batch)
+
+The I/O loop is now settled: plain libc under the condvar interface (D231), arrival order (D232), one job queue and one task FIFO (D234), re-issued one-shot sources (D235); docs/condvar.md has the per-OS mechanism. libuv is gone (D181 superseded), so the link step drops it. Externals carry effect fields and `callNT` (D227); HIR checks tag proofs (D228); the bindings proof counts live objects (D229); the linker comes from the target table (D237); tail calls take an explicit `direct` link and pass-through borrows (D238, D239).
+
+| Part | Now unblocked on | Still waits on |
+| --- | --- | --- |
+| U1a intrinsics | D227 (`c` rows declare their effects), D228 | RW2 (cell page, key, retire rows), FA1 (layout rows), NB1 (running the Node implementation in runtime tests) |
+| U1b frontend to HIR₀ | D228 (H rule for unbox intrinsics), D230 for `.js` goals once its fit with D174/D194 is settled | MS1 (machine signatures, `callDirect`), NC1 (nested direct-only functions), RS1 (module-level machine state) |
+| U1c HIR₀ to LIR-pre | D227 (`callNT`, effect fields), D238, D239 | MS1 part 3 (how direct-only calls lower) |
+| U1d Perceus | D239 (pass-through borrows at tail calls) | nothing |
+| U1e LLVM emission | D227 (external calls), D229 (the bindings proof it builds on), D237 | nothing |
+| U1f runtime core | D231 to D235 (the run step and the condvar loop), D227 | RS1 (where its state lives), RW2, FA1, NB1 |
+| U1g collector | (as before) | RW2 (cell key and page for side tables), FA1 (walking fields by layout) |
+| U1h shim and link | D231 (libc shim, libuv removed from the link), D235, D237 (linker from the target table) | CV7 (Windows), CV8 (blocking calls) |
+| U1i e2e runner | (as before) | nothing |
+
 ### U2. Functions, numbers and control flow for JS values
 
 Owns: additions in `hir-build/`, `lir-build/`, `ownership/` (borrow inference), `packages/runtime/src/ops/` (abstract operations: ToNumber, ToPrimitive, ToString, numeric `+ - * / % **`, comparisons, equality, `typeof`), Number-to-string with Dragonbox (D125).
@@ -184,14 +201,11 @@ The incremental tracer (D90, D112) once D110's combined colour state is written 
 
 | Question | Blocks |
 | --- | --- |
-| CV1 backend under the condvar interface | U1f (I/O loop), U1h (I/O loop), U13 |
-| CV2 completion order | U1f (run step), U13; decides docs/ir.md 19.5 for async programs |
-| CV3 the hang (only if CV2 is issue order) | U13 |
-| CV4 Node's phases | U1f (run step), U13, the Node test-suite path |
-| CV5 endless sources and timers | U1f, U1h, U13, U14 |
-| CV6 D133's scope under a fixed order | U17 (after self-hosting) |
-| EX1 externals that cannot call JS | U1c, U1e, U1h |
-| TP1 tag proofs before unbox intrinsics in HIR | U1b (unbox intrinsics only) |
-| LB1 the bindings proof's leak check | U1e (prerequisite) |
-| GL1 how the TypeScript fork learns a `.js` goal | U1b for `.js` inputs, U10 |
-| LK1 finding the linker for D65's triple spelling | U1h |
+| CV7 Windows under the condvar interface | U1h on Windows, U13, U14 on Windows |
+| CV8 libc calls that block | U1h, U14 (fs, dns) |
+| MS1 machine signatures in HIR | U1b, U1c |
+| NC1 nested direct-only functions that capture | U1b |
+| RS1 runtime machine state | U1b, U1f |
+| RW2 cell page, key and retire | U1a, U1f, U1g |
+| FA1 cell fields, tails and allocation | U1a, U1f, U1g |
+| NB1 runtime source under Node for tests | U1a, U1f |
