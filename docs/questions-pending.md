@@ -6,6 +6,17 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### HT2. The object hint for interface and class types until U3 (7.3, 4.1)
+
+From U1b. 7.3 maps interface and class types to `obj: shapes [predicted]`, but shape prediction is U3's, and 4.1 requires `shapes` to have at least one entry.
+
+- **A. `obj: anyObject` until U3,** plus 4.1's `array` and `callable` facts where the TS type says so, with a line added to 7.3. Cost: no shape fast path until U3.
+- **B. Allow `shapes: []`.** Cost: breaks 4.1's non-empty rule, which the verifier checks.
+- **C. No hint for these types until U3.** Cost: loses the "is an object" fact that later passes could use.
+- **D. `anyObject` for arrays and functions too,** without 4.1's `array` and `callable` facts. Cost: drops facts the checker does know.
+
+Recommendation: **A**.
+
 ### RA2. How runtime rows express per-parameter ownership (D211, D61)
 
 From U1c. D211 writes runtime ABI rows in the intrinsics vocabulary (`MachineOrJs`), which has no ownership mark. Most runtime parameters are borrowed, but `rt_call`'s `rest` is owned (D61, 9.3).
