@@ -413,7 +413,7 @@ export const lTypeSch: Sch<LType> = {
 export const LOP_NAMES = [
   "int", "float", "valueConst", "staticCell", "iarith", "iarithOvf", "extract", "icmp", "farith", "fcmp", "conv", "select",
   "boxInt32", "boxF64", "boxBool", "boxRef", "unboxInt32", "unboxF64", "unboxBool", "unboxRef", "tagTest", "kindTest",
-  "loadField", "storeField", "initField", "loadSlot", "storeSlot", "loadShape", "loadRaw", "storeRaw", "loadRawOwned", "storeRawOwned", "icRead", "clearField",
+  "loadField", "storeField", "initField", "loadSlot", "storeSlot", "loadShape", "loadRcword", "storeRcword", "loadRaw", "storeRaw", "loadRawOwned", "storeRawOwned", "icRead", "clearField",
   "clearSlot", "alloc", "allocVar", "allocStack", "retain", "release", "releaseReuse", "allocReuse", "callRuntimeNT",
   "intrinsic", "coroResume", "coroDone", "coroPromise", "exnValue",
 ] as const;
@@ -449,6 +449,8 @@ export const lOpSch: SumSch<LOp> = S.sum(
   c("loadSlot", f("obj", V), f("slot", V)),
   c("storeSlot", f("obj", V), f("slot", V), f("val", V)),
   c("loadShape", f("a", V)),
+  c("loadRcword", f("a", V)),
+  c("storeRcword", f("a", V), f("val", V)),
   c("loadRaw", f("ptr", V), f("offset", int), f("ty", lTypeSch)),
   c("storeRaw", f("ptr", V), f("offset", int), f("val", V)),
   c("loadRawOwned", f("ptr", V), f("offset", int), f("ty", lTypeSch)),

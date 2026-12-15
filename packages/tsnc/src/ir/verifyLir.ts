@@ -46,6 +46,7 @@ export const opOperands = (op: LOp): readonly ValueId[] => {
     case "tagTest":
     case "kindTest":
     case "loadShape":
+    case "loadRcword":
     case "retain":
     case "release":
     case "releaseReuse":
@@ -69,6 +70,8 @@ export const opOperands = (op: LOp): readonly ValueId[] => {
     case "storeRaw":
     case "storeRawOwned":
       return [op.ptr, op.val];
+    case "storeRcword":
+      return [op.a, op.val];
     case "alloc":
       return [op.shape];
     case "allocVar":
@@ -282,7 +285,7 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
       }
       if (inst.op.op === "storeRaw" && isRcType(typeOf(inst.op.val))) report("L16", "storeRawRc", where, [inst.op.val]);
       const rawConv = inst.op.op === "conv" && (inst.op.o === "ptrToInt" || inst.op.o === "intToPtr");
-      const intrinsicOnly = ["loadRaw", "storeRaw", "loadRawOwned", "storeRawOwned", "intrinsic"].includes(inst.op.op);
+      const intrinsicOnly = ["loadRaw", "storeRaw", "loadRawOwned", "storeRawOwned", "loadRcword", "storeRcword", "intrinsic"].includes(inst.op.op);
       if ((intrinsicOnly || rawConv) && !intrinsicModule)
         report("L11", "notIntrinsicModule", where);
       if (inst.op.op === "float" && !canonicalFloat(inst.op.bits, inst.op.raw)) report("L14", "nanNotCanonical", where);

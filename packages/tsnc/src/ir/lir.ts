@@ -82,6 +82,8 @@ export type LOp =
   | { readonly op: "loadSlot"; readonly obj: ValueId; readonly slot: ValueId }
   | { readonly op: "storeSlot"; readonly obj: ValueId; readonly slot: ValueId; readonly val: ValueId }
   | { readonly op: "loadShape"; readonly a: ValueId }
+  | { readonly op: "loadRcword"; readonly a: ValueId }
+  | { readonly op: "storeRcword"; readonly a: ValueId; readonly val: ValueId }
   | { readonly op: "loadRaw"; readonly ptr: ValueId; readonly offset: number; readonly ty: LType }
   | { readonly op: "storeRaw"; readonly ptr: ValueId; readonly offset: number; readonly val: ValueId }
   | { readonly op: "loadRawOwned"; readonly ptr: ValueId; readonly offset: number; readonly ty: LType }

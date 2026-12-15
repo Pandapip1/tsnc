@@ -657,6 +657,20 @@ b3(): normal
     assert.deepStrictEqual(intrinsicModule(toRaw), []);
     assert.deepStrictEqual(intrinsicModule(fromRaw), []);
   });
+  test("L11 and L4 header word access: intrinsic-using modules only, on a ref only, the rcword an i64 (D204)", () => {
+    const SIG_REF = "sig=(params=[(ty=ref(kinds=[object]) conv=borrowed)] ret=(ty=i64 conv=owned))";
+    const onRef = (body: string) => one(`b0(%0: ref(kinds=[object])): normal\n${body}`, SIG_REF, "plain");
+    const header = onRef(`  %1 = loadRcword %0${sp}\n  storeRcword %0, %1${sp}\n  return %1`);
+    const intrinsicModule = (text: string) =>
+      verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, lctx([]));
+    expectRule(pre(header), "L11", "notIntrinsicModule");
+    assert.deepStrictEqual(intrinsicModule(header), []);
+    expectRule(intrinsicModule(onRef(`  %1 = int i32, 1${sp}\n  storeRcword %0, %1${sp}\n  %2 = int i64, 0${sp}\n  return %2`)), "L4", "operandType");
+    expectRule(intrinsicModule(one(`b0(%0: value): normal\n  %1 = loadRcword %0${sp}\n  %2 = retain %0${sp}\n  return %2`)), "L4", "operandType");
+    expectRule(intrinsicModule(one(`b0(%0: value): normal\n  %1 = int i64, 0${sp}\n  storeRcword %0, %1${sp}\n  %2 = retain %0${sp}\n  return %2`)), "L4", "operandType");
+    expectRule(intrinsicModule(onRef(`  loadRcword %0${sp}\n  %1 = int i64, 0${sp}\n  return %1`)), "L4", "resultPresence");
+    expectRule(intrinsicModule(onRef(`  %1 = int i64, 0${sp}\n  %2 = storeRcword %0, %1${sp}\n  return %1`)), "L4", "resultPresence");
+  });
   test("L4 bitcast never takes or makes raw; ptrToInt and intToPtr are 64-bit (D196)", () => {
     const intrinsicModule = (text: string) =>
       verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, lctx([]));
