@@ -415,10 +415,20 @@ b2: handler=none
     expectRule(diagnose(typed, { intrinsics, importsIntrinsics: true }), "H13", "cellIntoJs");
     assert.ok(!diagnose(typed, { intrinsics, importsIntrinsics: true }).some((d) => d.rule === "H4"));
   });
-  test("H4 an i1 machine constant is 0 or 1 (D197)", () => {
-    const k = (v: string) => body(`b0: handler=none\n  %4 = machineInt i1, ${v}${sp}\n  return %1`);
-    assert.ok(!diagnose(k("1"), { importsIntrinsics: true }).some((d) => d.rule === "H4"));
-    expectRule(diagnose(k("2"), { importsIntrinsics: true }), "H4", "constRange");
+  test("H4 machine constants fit their width: i1 is 0 or 1, i8 and up are signed (D166, D197)", () => {
+    const k = (m: string, v: string) => body(`b0: handler=none\n  %4 = machineInt ${m}, ${v}${sp}\n  return %1`);
+    const opts = { importsIntrinsics: true };
+    const cases: readonly (readonly [string, readonly string[], readonly string[]])[] = [
+      ["i1", ["0", "1"], ["2", "-1"]],
+      ["i8", ["-128", "127"], ["128", "255", "-129"]],
+      ["i16", ["-32768", "32767"], ["32768", "-32769"]],
+      ["i32", ["-2147483648", "2147483647"], ["2147483648", "-2147483649"]],
+      ["i64", ["-9223372036854775808", "9223372036854775807"], ["9223372036854775808", "-9223372036854775809"]],
+    ];
+    for (const [m, good, bad] of cases) {
+      for (const v of good) assert.ok(!diagnose(k(m, v), opts).some((d) => d.rule === "H4"), `${m} ${v}`);
+      for (const v of bad) expectRule(diagnose(k(m, v), opts), "H4", "constRange");
+    }
   });
   test("H4 a never intrinsic has no result and ends its block before unreachable (D201)", () => {
     const never: IntrinsicDef = {

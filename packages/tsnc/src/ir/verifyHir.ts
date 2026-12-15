@@ -4,7 +4,7 @@ import type { IntrinsicDef } from "./tables.js";
 import { effectsOf, hasEmpty, isSubtype, isValidType, operandUses, resultType, satisfies, T_BOOLEAN } from "./hirTypes.js";
 import { PRIM_EMPTY } from "./hir.js";
 import type { Use } from "./hirTypes.js";
-import { blockId, cfgOf, dominates } from "./skeleton.js";
+import { blockId, cfgOf, dominates, intFits } from "./skeleton.js";
 import type { BlockId, Cfg, FrameStateId, ValueId } from "./skeleton.js";
 
 type Def =
@@ -340,7 +340,7 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
       if (inst.op.op === "number" && isNanBits(inst.op.bits) && inst.op.bits !== CANONICAL_NAN) report("H20", "nanNotCanonical", where);
       if (inst.op.op === "intrinsic" && intrinsics[inst.op.id]?.result?.k === "never" && !(i === blk.insts.length - 1 && blk.term.t === "unreachable"))
         report("H4", "neverFollow", where);
-      if (inst.op.op === "machineInt" && inst.op.m === "i1" && inst.op.v !== 0n && inst.op.v !== 1n) report("H4", "constRange", where);
+      if (inst.op.op === "machineInt" && !intFits(Number(inst.op.m.slice(1)), inst.op.v)) report("H4", "constRange", where);
       if (inst.op.op === "envLoad" || inst.op.op === "envStore") {
         const t = typeOf(inst.op.env);
         const layout = t?.k === "env" ? module.envLayouts[t.layout] : undefined;

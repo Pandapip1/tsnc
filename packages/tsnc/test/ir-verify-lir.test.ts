@@ -665,20 +665,31 @@ b3(): normal
     expectRule(intrinsicModule(conv(`  %2 = int i32, 8${sp}\n  %3 = conv intToPtr, %2 to=raw${sp}`, 4)), "L4", "operandType");
     assert.deepStrictEqual(intrinsicModule(conv(`  %2 = conv ptrToInt, %1 to=i64${sp}\n  %3 = conv intToPtr, %2 to=raw${sp}`, 4)), []);
   });
-  test("L4 an i1 constant or i1 switch case is 0 or 1 (D197)", () => {
-    const k = (v: string) => one(`b0(%0: value): normal\n  %1 = int i1, ${v}${sp}\n  %2 = retain %0${sp}\n  return %2`);
-    assert.deepStrictEqual(pre(k("1")), []);
-    expectRule(pre(k("2")), "L4", "constRange");
-    expectRule(pre(k("-1")), "L4", "constRange");
-    const sw = (c: string) =>
+  test("L4 integer constants and switch cases fit their width: i1 is 0 or 1, i8 and up are signed (D166, D197)", () => {
+    const k = (bits: number, v: string) => one(`b0(%0: value): normal\n  %1 = int i${bits}, ${v}${sp}\n  %2 = retain %0${sp}\n  return %2`);
+    const cases: readonly (readonly [number, readonly string[], readonly string[]])[] = [
+      [1, ["0", "1"], ["2", "-1"]],
+      [8, ["-128", "127"], ["128", "255", "-129", "300"]],
+      [16, ["-32768", "32767"], ["32768", "65535", "-32769"]],
+      [32, ["-2147483648", "2147483647"], ["2147483648", "4294967295", "-2147483649"]],
+      [64, ["-9223372036854775808", "9223372036854775807"], ["9223372036854775808", "18446744073709551615", "-9223372036854775809"]],
+    ];
+    for (const [bits, good, bad] of cases) {
+      for (const v of good) assert.deepStrictEqual(pre(k(bits, v)), [], `i${bits} ${v}`);
+      for (const v of bad) expectRule(pre(k(bits, v)), "L4", "constRange");
+    }
+    const sw = (bits: number, c: string) =>
       one(`b0(%0: value): normal
-  %1 = int i1, 1${sp}
+  %1 = int i${bits}, 1${sp}
   switchInt %1 cases=[(v=${c} edge=b1())] dflt=b1()
 b1(): normal
   %2 = retain %0${sp}
   return %2`);
-    assert.deepStrictEqual(pre(sw("0")), []);
-    expectRule(pre(sw("2")), "L4", "constRange");
+    assert.deepStrictEqual(pre(sw(1, "0")), []);
+    expectRule(pre(sw(1, "2")), "L4", "constRange");
+    assert.deepStrictEqual(pre(sw(8, "-128")), []);
+    expectRule(pre(sw(8, "255")), "L4", "constRange");
+    expectRule(pre(sw(32, "4294967295")), "L4", "constRange");
   });
   test("loadRawOwned and storeRawOwned: intrinsic code only, RC-typed, owned in the balance check (D199)", () => {
     const im = (text: string, check = verifyLirCountedModule) =>

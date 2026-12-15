@@ -864,7 +864,7 @@ LIR has no frame states. HIR's `deopt` terminator is lowered to plain LIR code (
 | L2 | Every use is dominated by its definition; block params dominate their block; edge args are uses at the end of the predecessor. |
 | L3 | Every edge passes exactly as many args as the target has params, each a subtype of the param type. |
 | L3a | (D48) A `tuple` value is used only by `extract` with an index in range; it is never an edge arg, call arg, frame-state slot or return value. |
-| L4 | An `int` constant of width 1, and a `switchInt` case on an `int 1`, is 0 or 1 (D197). Operand and result types per the op table; `boxRef`/`unboxRef` change type, never count. An RC-typed `select` is a type error (lowering uses a branch with an owned block parameter), and no `intrinsic` has an RC result (D155). |
+| L4 | An `int` constant, and a `switchInt` case on an `int n`, fits its width: 0 or 1 for `int 1` (D197), the signed range −2ⁿ⁻¹ … 2ⁿ⁻¹ − 1 for `int 8` and up (D166), so each value has one encoding. Operand and result types per the op table; `boxRef`/`unboxRef` change type, never count. An RC-typed `select` is a type error (lowering uses a branch with an owned block parameter), and no `intrinsic` has an RC result (D155). |
 | L5 | `unboxRef`, `unboxInt32`, `unboxF64`, `unboxBool`, `loadField` on a `value` are dominated by a `tagTest`/`kindTest` branch that proves the operand's tag and kind on every path (the "proven tag" dataflow), or the operand's type already proves it. |
 | L6 | A value of type `stack` is never stored (`storeField`, `storeSlot`, `initField`, `storeRaw`), returned, passed to an owned parameter, passed to `jsGeneric` or `external` callees, captured, or live across `suspend`. |
 | L7 | Block kinds: `cleanup` and `catch` blocks are reached only by unwind edges (from `invoke.unwind`, `throw.unwind`) or by jumps from other cleanup blocks; their first param is `exn`; cleanup ends in `resume` or a jump to a cleanup/catch; catch leaves only by `catchRet`; normal blocks never contain `exnValue`. |
@@ -1905,7 +1905,7 @@ type BindingId = Brand<number, "BindingId">;
 type SourceFile = { id: FileId; path: StringId; importsIntrinsics: boolean };
 ```
 
-H13 and L11 check the function's `span.file`. A new HIR op, `{ op: "machineInt"; m: "i1" | "i8" | "i16" | "i32" | "i64"; v: bigint }`, makes machine constants, including the `finally` tag. It is pure. An `i1` constant is 0 or 1 (D197, checked under H4). An intrinsic whose result is `{ k: "never" }` does not return (D201): its call has no result value, and it is the last instruction of its block, followed by `unreachable` in HIR and `trap` in LIR (checked under H4 and L4).
+H13 and L11 check the function's `span.file`. A new HIR op, `{ op: "machineInt"; m: "i1" | "i8" | "i16" | "i32" | "i64"; v: bigint }`, makes machine constants, including the `finally` tag. It is pure. A `machineInt` fits its width: 0 or 1 for `i1` (D197), the signed range for `i8` and up (D166); checked under H4 `constRange`. An intrinsic whose result is `{ k: "never" }` does not return (D201): its call has no result value, and it is the last instruction of its block, followed by `unreachable` in HIR and `trap` in LIR (checked under H4 and L4).
 
 ### 21.7 Effects relative to HIR₀ (D99, D129, D160)
 

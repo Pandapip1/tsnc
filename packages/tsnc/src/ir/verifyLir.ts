@@ -5,7 +5,7 @@ import { CELL_KINDS } from "./tables.js";
 import { calleeArgChecks, calleeDecl, convOf, GENERIC_CLOSURE, isRc, lEqual, lSubtype, lSuccs, typeLOp } from "./lirTypes.js";
 import type { Check } from "./lirTypes.js";
 import { checkBalance } from "./balance.js";
-import { blockId, cfgOf, dominates } from "./skeleton.js";
+import { blockId, cfgOf, dominates, intFits } from "./skeleton.js";
 import type { BlockId, Cfg, ValueId } from "./skeleton.js";
 
 type Def =
@@ -286,7 +286,7 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
       if (inst.op.op === "float" && !canonicalFloat(inst.op.bits, inst.op.raw)) report("L14", "nanNotCanonical", where);
       if (inst.op.op === "intrinsic" && intrinsics[inst.op.id]?.result?.k === "never" && !(i === blk.insts.length - 1 && blk.term.t === "trap"))
         report("L4", "neverFollow", where);
-      if (inst.op.op === "int" && inst.op.bits === 1 && inst.op.v !== 0n && inst.op.v !== 1n) report("L4", "constRange", where);
+      if (inst.op.op === "int" && !intFits(inst.op.bits, inst.op.v)) report("L4", "constRange", where);
       if (inst.result !== null && isRcType(types.get(inst.result)) && !RC_PRODUCERS.has(inst.op.op))
         report("L15", "rcProducer", where, [inst.result]);
       if (inst.op.op === "intrinsic" && inst.result !== null && isRcType(types.get(inst.result))) report("L4", "rcResult", where);
@@ -307,7 +307,7 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
     if (term.t === "switchInt") {
       runChecks([{ v: term.on, ok: (t) => t.k === "int" }], tw);
       const on = typeOf(term.on);
-      if (on?.k === "int" && on.bits === 1 && term.cases.some((c) => c.v !== 0n && c.v !== 1n)) report("L4", "constRange", tw);
+      if (on?.k === "int" && term.cases.some((c) => !intFits(on.bits, c.v))) report("L4", "constRange", tw);
     }
     if (term.t === "throw") runChecks([{ v: term.v, ok: (t) => t.k === "value" }], tw);
     if (term.t === "resume") runChecks([{ v: term.e, ok: (t) => t.k === "exn" }], tw);
