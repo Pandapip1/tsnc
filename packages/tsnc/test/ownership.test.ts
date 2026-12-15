@@ -54,7 +54,7 @@ const SIG_O = `sig=(params=[${O}] ${RET})`;
 const SIG_OO = `sig=(params=[${O}, ${O}] ${RET})`;
 const SIG_BOX = `sig=(params=[${BOX}] ${RET})`;
 const SIG_DIRECT = `sig=(params=[${CLOSURE}, ${O}, ${B}, ${O}] ${RET})`;
-const SIG_GENERIC = `sig=(params=[${CLOSURE}, ${B}, ${B}, (ty=i32 conv=borrowed), ${B}, ${B}, ${B}, ${B}, ${O}] ${RET})`;
+const SIG_GENERIC = `sig=(params=[${CLOSURE}, ${O}, ${B}, (ty=i32 conv=borrowed), ${O}, ${O}, ${O}, ${O}, ${O}] ${RET})`;
 
 const fn = (id: number, body: string, sig: string, kind = "jsEntry(entry=direct)"): string =>
   `\nfunc fn${id} name=(mangled="f${id}") linkage=internal ${sig} kind=${kind} span=@0:0..1 {\n${body}\n}\n`;
@@ -69,7 +69,15 @@ const LOAD_RCWORD: IntrinsicDef = {
   effects: { throws: false, callsJs: false, allocates: false, reads: true, writes: false },
   lower: { k: "llvm", name: "loadRcword" },
 };
-const intrinsicCtx: VerifyContext = { strings: ["f"], intrinsics: [LOAD_RCWORD] };
+const CONSUME_BOX: IntrinsicDef = {
+  id: 1 as IntrinsicId,
+  name: "consumeBox",
+  params: [{ k: "owned", of: { k: "ref", kinds: ["box"] } }],
+  result: null,
+  effects: { throws: false, callsJs: false, allocates: false, reads: false, writes: true },
+  lower: { k: "llvm", name: "consumeBox" },
+};
+const intrinsicCtx: VerifyContext = { strings: ["f"], intrinsics: [LOAD_RCWORD, CONSUME_BOX] };
 
 const countedIn = (head: string, c: VerifyContext, funcs: readonly string[]): LModule => {
   const pre = parseLir(head + funcs.join("")).module;
@@ -168,6 +176,16 @@ describe("Perceus: borrowed producers (D131, D150, D167, D204)", () => {
       ops(m).map((o) => o.op),
       ["intrinsic", "release", "valueConst", "retain"],
     );
+  });
+});
+
+describe("Perceus: intrinsic arguments at owned-marked params (RA2)", () => {
+  test("an owned value moves into an owned-marked intrinsic param; a borrowed one is retained first", () => {
+    const BOX_B = "(ty=ref(kinds=[box]) conv=borrowed)";
+    const moved = countedIntrinsic(fn(0, `b0(%0: ref(kinds=[box])): normal\n  intrinsic intr1 args=[%0]${sp}\n  %1 = valueConst 10${sp}\n  return %1`, SIG_BOX));
+    assert.deepStrictEqual(ops(moved).map((o) => o.op), ["intrinsic", "valueConst", "retain"]);
+    const retained = countedIntrinsic(fn(0, `b0(%0: ref(kinds=[box])): normal\n  intrinsic intr1 args=[%0]${sp}\n  %1 = valueConst 10${sp}\n  return %1`, `sig=(params=[${BOX_B}] ${RET})`));
+    assert.deepStrictEqual(ops(retained).map((o) => o.op), ["retain", "intrinsic", "valueConst", "retain"]);
   });
 });
 
@@ -306,7 +324,7 @@ b2(%3: value): normal
 });
 
 describe("Perceus: tail calls (D97, D212, D239)", () => {
-  test("a generic entry tail-calls its own direct entry: borrowed parameters pass through, owned ones are retained", () => {
+  test("a generic entry tail-calls its own direct entry: owned registers move, borrowed ones pass through, unused owned ones are released (TC3)", () => {
     const direct = fn(0, `b0(%0: ref(kinds=[${CELLS}]), %1: value, %2: value, %3: value): normal\n  return %3`, SIG_DIRECT);
     const generic = fn(
       1,
@@ -318,22 +336,25 @@ describe("Perceus: tail calls (D97, D212, D239)", () => {
     const m = counted(direct, generic);
     const t = terms(m, 1).find((x) => x.t === "tailCall");
     assert.ok(t !== undefined, "the call stays a tail call");
-    assert.equal(count(m, "retain", 1), 2);
-    assert.equal(count(m, "release", 1), 1);
+    assert.equal(count(m, "retain", 1), 0);
+    assert.equal(count(m, "release", 1), 4);
   });
-  test("a tail call through a borrowed closure parameter consumes its owned arguments", () => {
+  test("a tail call through a borrowed closure parameter consumes computed owned arguments and retains borrowed ones", () => {
     const m = counted(
       fn(
         0,
         `b0(%0: ref(kinds=[${CELLS}]), %1: value, %2: value, %3: i32, %4: value, %5: value, %6: value, %7: value, %8: value): normal
   %9 = valueConst 10${sp}
-  tailCall callee=jsGeneric(closure=%0) args=[%1, %2, %3, %4, %5, %6, %7, %9]`,
+  %10 = callNT callee=runtime(fn=rt2) args=[%4]${sp}
+  tailCall callee=jsGeneric(closure=%0) args=[%1, %2, %3, %10, %5, %6, %7, %9]`,
         SIG_GENERIC,
         "jsEntry(entry=generic(direct=fn1))",
       ),
       fn(1, `b0(%0: ref(kinds=[${CELLS}]), %1: value, %2: value, %3: value): normal\n  return %3`, SIG_DIRECT),
     );
     assert.ok(terms(m).some((x) => x.t === "tailCall"));
+    assert.equal(count(m, "retain"), 1);
+    assert.equal(count(m, "release"), 2);
   });
 });
 

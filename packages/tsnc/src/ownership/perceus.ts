@@ -3,6 +3,7 @@ import type { BlockId, IntrinsicDef, LayoutId, LBlock, LEdge, LFunc, LInst, LMod
 import { calleeDecl, convOf, isRc, L_EXN, lSuccs, typeLOp } from "../ir/lirTypes.js";
 import type { Callee } from "../ir/index.js";
 import { renameBlock } from "../lir-build/renumber.js";
+import { paramConv } from "tsnc-intrinsics/def";
 
 type Mode = "consume" | "borrow" | "move";
 type Visit = (v: ValueId, mode: Mode) => ValueId;
@@ -89,7 +90,7 @@ const resultOrigin = (op: LOp, operand: (v: ValueId) => Origin | undefined, rc: 
   }
 };
 
-const visitOp = (op: LOp, module: LModule, f: Visit): LOp => {
+const visitOp = (op: LOp, module: LModule, intrinsics: readonly IntrinsicDef[], f: Visit): LOp => {
   const b = (v: ValueId): ValueId => f(v, "borrow");
   switch (op.op) {
     case "int":
@@ -157,8 +158,10 @@ const visitOp = (op: LOp, module: LModule, f: Visit): LOp => {
       const decl = calleeDecl(op.callee, module);
       return { ...op, args: op.args.map((v, i) => f(v, decl !== undefined && convOf(decl.sig, i) === "owned" ? "consume" : "borrow")) };
     }
-    case "intrinsic":
-      return { ...op, args: op.args.map(b) };
+    case "intrinsic": {
+      const def = intrinsics[op.id];
+      return { ...op, args: op.args.map((v, i) => f(v, def?.params[i] !== undefined && paramConv(def.params[i]) === "owned" ? "consume" : "borrow")) };
+    }
     case "coroResume":
     case "coroDone":
     case "coroPromise":
@@ -308,7 +311,7 @@ export const perceusFunc = (module: LModule, func: LFunc, intrinsics: readonly I
       const ok = d.block === bi && d.index < index && blk.insts.slice(d.index + 1, index).every((x) => !INVALIDATES_LOADS.has(x.op.op));
       if (!ok) promoted.add(l);
     };
-    blk.insts.forEach((inst, i) => collect((f) => visitOp(inst.op, module, f)).forEach((o) => useAt(o.v, i)));
+    blk.insts.forEach((inst, i) => collect((f) => visitOp(inst.op, module, intrinsics, f)).forEach((o) => useAt(o.v, i)));
     const n = blk.insts.length;
     collect((f) => visitTerm(blk.term, module, f)).forEach((o) => useAt(o.v, n));
     edgesOf(blk.term).forEach((e) => e.args.forEach((v) => useAt(v, n)));
@@ -371,7 +374,7 @@ export const perceusFunc = (module: LModule, func: LFunc, intrinsics: readonly I
   const nOrig = blocks.length;
   const usesOf = (occ: readonly { v: ValueId }[]): ValueId[] => occ.filter((o) => rc(o.v)).flatMap((o) => chainOwned(o.v));
   const termOcc = (b: number) => collect((f) => visitTerm(blocks[b]!.term, module, f));
-  const instOcc = (inst: LInst) => collect((f) => visitOp(inst.op, module, f));
+  const instOcc = (inst: LInst) => collect((f) => visitOp(inst.op, module, intrinsics, f));
   const liveIn: Set<ValueId>[] = blocks.map(() => new Set());
   const liveOutOf = (b: number): Set<ValueId> => {
     const out = new Set<ValueId>();
@@ -508,7 +511,7 @@ export const perceusFunc = (module: LModule, func: LFunc, intrinsics: readonly I
       const occ = instOcc(inst);
       const after = live;
       const tr = transfer(occ, (v) => after.has(v));
-      const op = replay((f) => visitOp(inst.op, module, f), tr.repl);
+      const op = replay((f) => visitOp(inst.op, module, intrinsics, f), tr.repl);
       const post = [...tr.used].filter((u) => !tr.moved.has(u) && !after.has(u));
       if (inst.result !== null && owned(inst.result) && !after.has(inst.result)) post.push(inst.result);
       out.unshift([...tr.pre, { ...inst, op }, ...post.sort((x, y) => x - y).map(release)]);
