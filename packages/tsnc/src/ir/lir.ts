@@ -50,7 +50,7 @@ export type ICmpOp = "eq" | "ne" | "slt" | "sle" | "sgt" | "sge" | "ult" | "ule"
 export type FArithOp = "add" | "sub" | "mul" | "div" | "rem" | "neg";
 export type FCmpOp = "oeq" | "one" | "olt" | "ole" | "ogt" | "oge" | "ueq" | "une" | "uno";
 export type ConvOp = "zext" | "sext" | "trunc" | "sitofp" | "uitofp" | "fptosi" | "fpext" | "fptrunc" | "bitcast" | "toInt32" | "ptrToInt" | "intToPtr";
-export type TagTest = "int32" | "double" | "number" | "cell" | "undefined" | "null" | "undefinedOrNull" | "bool" | "empty";
+export type TagTest = "int32" | "double" | "number" | "cell" | "undefined" | "null" | "undefinedOrNull" | "bool" | "true" | "empty";
 export type IcField = "shape" | "slot" | "holder" | "accessor";
 
 export type LOp =
@@ -92,6 +92,7 @@ export type LOp =
   | { readonly op: "alloc"; readonly layout: LayoutId; readonly shape: ValueId }
   | { readonly op: "allocVar"; readonly layout: LayoutId; readonly shape: ValueId; readonly extra: ValueId }
   | { readonly op: "allocStack"; readonly layout: LayoutId }
+  | { readonly op: "funcAddr"; readonly func: FuncId }
   | { readonly op: "retain"; readonly a: ValueId }
   | { readonly op: "release"; readonly a: ValueId }
   | { readonly op: "releaseReuse"; readonly a: ValueId; readonly layout: LayoutId }
@@ -184,6 +185,8 @@ export type External = { readonly sym: Symbol_; readonly sig: LSig; readonly may
 
 export type StaticSlot = { readonly k: "immediate"; readonly raw: bigint } | { readonly k: "cell"; readonly cell: StaticCellId };
 
+export type StaticElem = StaticSlot | { readonly k: "hole" };
+
 export type CookedEntry = { readonly k: "string"; readonly cell: StaticCellId } | { readonly k: "undefined" };
 
 export type StaticCell =
@@ -192,7 +195,7 @@ export type StaticCell =
   | { readonly k: "templateObject"; readonly cooked: readonly CookedEntry[]; readonly raw: readonly StaticCellId[] }
   | { readonly k: "object"; readonly shape: ShapeId; readonly slots: readonly StaticSlot[] }
   | { readonly k: "function"; readonly shape: ShapeId; readonly runs: RuntimeFnId; readonly slots: readonly StaticSlot[] }
-  | { readonly k: "array"; readonly shape: ShapeId; readonly elems: readonly StaticSlot[] };
+  | { readonly k: "array"; readonly shape: ShapeId; readonly elems: readonly StaticElem[] };
 
 export type ResumeSig = {
   readonly func: FuncId;

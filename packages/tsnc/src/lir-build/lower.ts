@@ -1,4 +1,4 @@
-import { blockId, funcId, operandUses, runtimeFnId, staticCellId, stringId, valueId } from "../ir/index.js";
+import { blockId, funcId, runtimeFnId, staticCellId, stringId, valueId } from "../ir/index.js";
 import type {
   BlockId,
   BlockKind,
@@ -21,6 +21,7 @@ import type {
   LTerm,
   LType,
   MachineIntType,
+  MachineOrJs,
   Param,
   RuntimeFn,
   RuntimeFnId,
@@ -28,6 +29,7 @@ import type {
   StaticCell,
   StaticCellId,
   StringId,
+  SourceFile,
   Symbol_,
   ValueId,
   WithStrings,
@@ -41,10 +43,33 @@ import { fillLop } from "./lop.js";
 import type { LopTemplate } from "tsnc-intrinsics/def";
 import type { RtArg } from "./generic.js";
 import { renameBlock } from "./renumber.js";
+import { entrySymbol } from "./symbols.js";
 
 export type RuntimeDecl = Omit<RuntimeFn, "id" | "name">;
 
-export type EntryKind = "direct";
+export type RuntimeRow = {
+  readonly params: readonly MachineOrJs[];
+  readonly result: MachineOrJs | null;
+  readonly effects: {
+    readonly throws: boolean;
+    readonly callsJs: boolean;
+    readonly allocates: boolean;
+    readonly reads: boolean;
+    readonly writes: boolean;
+  };
+};
+
+export const runtimeDecl = (row: RuntimeRow): RuntimeDecl => ({
+  sig: {
+    params: row.params.map((p) => ({ ty: fromMachineOrJsL(p), conv: "borrowed" as const })),
+    ret: row.result === null ? null : { ty: fromMachineOrJsL(row.result), conv: "owned" },
+  },
+  mayThrow: row.effects.throws,
+  mayCallJs: row.effects.callsJs,
+  allocates: row.effects.allocates,
+  reads: row.effects.reads,
+  writes: row.effects.writes,
+});
 
 export type LowerError =
   | { readonly k: "notYetImplemented"; readonly construct: string; readonly span: Span }
@@ -54,9 +79,8 @@ export type LowerError =
 export type LowerInput = {
   readonly strings: readonly string[];
   readonly module: HModule;
-  readonly runtime: ReadonlyMap<string, RuntimeDecl>;
+  readonly runtime: ReadonlyMap<string, RuntimeRow>;
   readonly intrinsics: readonly IntrinsicDef[];
-  readonly symbolOf: (func: HFunc0, entry: EntryKind) => Symbol_;
 };
 
 const ref = (kind: "box" | "env" | "dynEnv" | "iterRecord" | "forInIter"): LType => ({ k: "ref", kinds: [kind] });
@@ -153,37 +177,16 @@ const UNBOX_TEMPLATES: ReadonlySet<LopTemplate["op"]> = new Set(["unboxInt32", "
 
 const MACHINE_INT_BITS: Readonly<Record<MachineIntType, IntBits>> = { i1: 1, i8: 8, i16: 16, i32: 32, i64: 64 };
 
-const termUses = (t: HTerm0): readonly ValueId[] => {
-  switch (t.t) {
-    case "jump":
-    case "unreachable":
-      return [];
-    case "branch":
-      return [t.cond];
-    case "switch":
-      return [t.on, ...t.cases.map((c) => c.lit)];
-    case "return":
-    case "throw":
-    case "yield":
-    case "await":
-      return [t.v];
-    case "tailCall":
-      return [t.callee, t.thisArg, ...t.args.map((a) => a.v)];
-  }
-};
-
-const usesValue = (func: HFunc0, v: ValueId, intrinsics: readonly IntrinsicDef[]): boolean =>
-  func.graph.blocks.some(
-    (b) =>
-      b.join.some((phi) => phi.incoming.some((x) => x.v === v)) ||
-      b.insts.some((i) => operandUses(i.op, intrinsics).some((u) => u.v === v)) ||
-      termUses(b.term).includes(v),
-  );
-
 const lookup = <K, V>(map: ReadonlyMap<K, V>, what: string) => (k: K): V => {
   const found = map.get(k);
   if (found === undefined) throw new Error(`lir-build internal error: no ${what} for ${String(k)}`);
   return found;
+};
+
+const fileOf = (module: HModule, func: HFunc0): SourceFile => {
+  const file = module.files[func.span.file];
+  if (file === undefined) throw new Error(`lir-build internal error: function ${func.id} names file ${func.span.file}`);
+  return file;
 };
 
 const directSig = (func: HFunc0): LSig => {
@@ -192,6 +195,7 @@ const directSig = (func: HFunc0): LSig => {
     params: [
       { ty: GENERIC_CLOSURE, conv: "borrowed" },
       { ty: lType(func.params[1]!.ty), conv: "owned" },
+      { ty: lType(func.params[2]!.ty), conv: "borrowed" },
       ...declared.map((p) => ({ ty: lType(p.ty), conv: "owned" as const })),
     ],
     ret: { ty: L_VALUE, conv: "owned" },
@@ -234,7 +238,6 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
   if (kindProblem !== null) notYet(kindProblem, func.span);
   if (func.captures.length > 0) notYet("closure captures", func.span);
   if (func.restParam) notYet("rest parameter", func.span);
-  if (usesValue(func, func.params[2]!.id, input.intrinsics)) notYet("new.target in the direct entry", func.span);
 
   const blocks: PreBlock[] = [];
   const newBlock = (join: Param<LType>[], group: number): number => {
@@ -250,7 +253,8 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
     [
       { id: closure, ty: sig.params[0]!.ty },
       { id: func.params[1]!.id, ty: sig.params[1]!.ty },
-      ...declared.map((p, i) => ({ id: p.id, ty: sig.params[i + 2]!.ty })),
+      { id: func.params[2]!.id, ty: sig.params[2]!.ty },
+      ...declared.map((p, i) => ({ id: p.id, ty: sig.params[i + 3]!.ty })),
     ],
     PROLOGUE_GROUP,
   );
@@ -297,11 +301,12 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
       cur = blockId(cont);
     };
     const callRuntime = (name: string, args: readonly RtArg[], result: ValueId | null, span: Span): void => {
-      const decl = input.runtime.get(name);
-      if (decl === undefined) {
+      const row = input.runtime.get(name);
+      if (row === undefined) {
         errors.push({ k: "runtimeMissing", name, span });
         return;
       }
+      const decl = runtimeDecl(row);
       const ret = decl.sig.ret;
       if (result !== null && ret === null) {
         errors.push({ k: "runtimeResult", name, span });
@@ -370,7 +375,11 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
           return { t: "throw", v: t.v, unwind: null };
         case "unreachable":
           return { t: "trap", reason: "unreachable" };
-        case "branch":
+        case "branch": {
+          const truth = constant(func.span, { op: "tagTest", a: t.cond, test: "true" });
+          const second = t.else.to === t.then.to ? 1 : 0;
+          return { t: "branch", cond: truth, then: edgeTo(b, t.then.to, 0), else: edgeTo(b, t.else.to, second), weight: "none" };
+        }
         case "switch":
         case "tailCall":
         case "yield":
@@ -396,7 +405,7 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
   const renaming = { v: lookup(valueMap, "value"), b: lookup(blockMap, "block") };
   return {
     id: funcId(func.id),
-    name: input.symbolOf(func, "direct"),
+    name: entrySymbol(input.strings, fileOf(input.module, func), input.strings[func.name] ?? "", "direct", func.id),
     linkage: "internal",
     sig,
     kind: { k: "jsEntry", generic: false },

@@ -414,7 +414,7 @@ export const LOP_NAMES = [
   "int", "float", "valueConst", "staticCell", "iarith", "iarithOvf", "extract", "icmp", "farith", "fcmp", "conv", "select",
   "boxInt32", "boxF64", "boxBool", "boxRef", "unboxInt32", "unboxF64", "unboxBool", "unboxRef", "tagTest", "kindTest",
   "loadField", "storeField", "initField", "loadSlot", "storeSlot", "loadShape", "loadRaw", "storeRaw", "loadRawOwned", "storeRawOwned", "icRead", "clearField",
-  "clearSlot", "alloc", "allocVar", "allocStack", "retain", "release", "releaseReuse", "allocReuse", "callRuntimeNT",
+  "clearSlot", "alloc", "allocVar", "allocStack", "funcAddr", "retain", "release", "releaseReuse", "allocReuse", "callRuntimeNT",
   "intrinsic", "coroResume", "coroDone", "coroPromise", "exnValue",
 ] as const;
 
@@ -441,7 +441,7 @@ export const lOpSch: SumSch<LOp> = S.sum(
   c("unboxF64", f("a", V)),
   c("unboxBool", f("a", V)),
   c("unboxRef", f("a", V), f("kinds", S.list(cellKind))),
-  c("tagTest", f("a", V), f("test", S.enum("int32", "double", "number", "cell", "undefined", "null", "undefinedOrNull", "bool", "empty"))),
+  c("tagTest", f("a", V), f("test", S.enum("int32", "double", "number", "cell", "undefined", "null", "undefinedOrNull", "bool", "true", "empty"))),
   c("kindTest", f("a", V), f("kinds", S.list(cellKind))),
   c("loadField", f("base", V), f("layout", layout), f("field", int)),
   c("storeField", f("base", V), f("layout", layout), f("field", int), f("val", V)),
@@ -459,6 +459,7 @@ export const lOpSch: SumSch<LOp> = S.sum(
   c("alloc", f("layout", layout), f("shape", V)),
   c("allocVar", f("layout", layout), f("shape", V), f("extra", V)),
   c("allocStack", f("layout", layout)),
+  c("funcAddr", f("func", func)),
   c("retain", f("a", V)),
   c("release", f("a", V)),
   c("releaseReuse", f("a", V), f("layout", layout)),
@@ -528,6 +529,7 @@ export const layoutSch = S.rec(
   f("tail", S.sum("k", c("none"), c("array", f("elem", lTypeSch), f("lengthField", int)))),
 );
 const staticSlot = S.sum("k", c("immediate", f("raw", S.bigint)), c("cell", f("cell", S.id("static", staticCellId))));
+const staticElem = S.sum("k", c("immediate", f("raw", S.bigint)), c("cell", f("cell", S.id("static", staticCellId))), c("hole"));
 const staticCellRef = S.id("static", staticCellId);
 export const staticCellSch = S.sum(
   "k",
@@ -536,7 +538,7 @@ export const staticCellSch = S.sum(
   c("templateObject", f("cooked", S.list(S.sum("k", c("string", f("cell", staticCellRef)), c("undefined")))), f("raw", S.list(staticCellRef))),
   c("object", f("shape", shape), f("slots", S.list(staticSlot))),
   c("function", f("shape", shape), f("runs", S.id("rt", runtimeFnId)), f("slots", S.list(staticSlot))),
-  c("array", f("shape", shape), f("elems", S.list(staticSlot))),
+  c("array", f("shape", shape), f("elems", S.list(staticElem))),
 );
 export const runtimeFnSch = S.rec(
   f("id", S.id("rt", runtimeFnId)),
