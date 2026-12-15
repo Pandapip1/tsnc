@@ -403,6 +403,26 @@ b2(%6: value): normal
     const text = one(`b0(%0: value): normal\n  invoke callee=runtime(fn=rt1) args=[] normal=b1() unwind=none\nb1(): normal\n  %1 = retain %0${sp}\n  return %1`);
     expectRule(pre(text), "L4", "callForm");
   });
+  test("L13 an intrinsic argument at an owned-marked param is consumed, at an unmarked one borrowed (RA2)", () => {
+    const row = (owned: boolean): IntrinsicDef => ({
+      id: intrinsicId(0),
+      name: "x",
+      params: [owned ? { k: "owned", of: { k: "js" } } : { k: "js" }],
+      result: { k: "machine", m: "i32" },
+      effects: { throws: false, callsJs: false, allocates: false, reads: false, writes: false },
+      lower: { k: "llvm", name: "x" },
+    });
+    const l13 = (body: string, owned: boolean) =>
+      verifyLirCountedModule(parseLir(lir(one(body))).module, lctx([row(owned)]))
+        .filter((d) => d.rule === "L13")
+        .map((d) => d.why);
+    const retained = `b0(%0: value): normal\n  %1 = retain %0${sp}\n  %2 = intrinsic intr0 args=[%1]${sp}\n  %3 = valueConst 10${sp}\n  return %3`;
+    const passed = `b0(%0: value): normal\n  %1 = intrinsic intr0 args=[%0]${sp}\n  %2 = valueConst 10${sp}\n  return %2`;
+    assert.deepStrictEqual(l13(retained, true), []);
+    assert.deepStrictEqual(l13(retained, false), ["leakAtExit"]);
+    assert.deepStrictEqual(l13(passed, false), []);
+    assert.deepStrictEqual(l13(passed, true), ["consumedNotOwned"]);
+  });
   test("L4 an intrinsic op whose row may call JS is rejected (EX1)", () => {
     const row = (callsJs: boolean): IntrinsicDef => ({
       id: intrinsicId(0),
