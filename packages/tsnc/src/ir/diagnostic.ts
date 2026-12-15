@@ -77,6 +77,16 @@ export type LirModuleDiagnostic =
       readonly values: readonly ValueId[];
     }
   | {
+      readonly rule: "L18";
+      readonly why: "badString";
+      readonly at: {
+        readonly k: "module";
+        readonly table: "files" | "shapes" | "icSites" | "staticCells" | "runtimeFns";
+        readonly index: number;
+      };
+      readonly values: readonly ValueId[];
+    }
+  | {
       readonly rule: "L17";
       readonly why: "duplicateString" | "badRef" | "notString" | "notImmediate";
       readonly at: { readonly k: "module"; readonly table: "staticCells"; readonly index: number };

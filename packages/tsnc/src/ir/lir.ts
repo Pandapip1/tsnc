@@ -184,10 +184,12 @@ export type External = { readonly sym: Symbol_; readonly sig: LSig; readonly may
 
 export type StaticSlot = { readonly k: "immediate"; readonly raw: bigint } | { readonly k: "cell"; readonly cell: StaticCellId };
 
+export type CookedEntry = { readonly k: "string"; readonly cell: StaticCellId } | { readonly k: "undefined" };
+
 export type StaticCell =
   | { readonly k: "string"; readonly s: StringId }
   | { readonly k: "shape"; readonly shape: ShapeId }
-  | { readonly k: "templateObject"; readonly cooked: readonly StaticSlot[]; readonly raw: readonly StaticCellId[] }
+  | { readonly k: "templateObject"; readonly cooked: readonly CookedEntry[]; readonly raw: readonly StaticCellId[] }
   | { readonly k: "object"; readonly shape: ShapeId; readonly slots: readonly StaticSlot[] }
   | { readonly k: "function"; readonly shape: ShapeId; readonly runs: RuntimeFnId; readonly slots: readonly StaticSlot[] }
   | { readonly k: "array"; readonly shape: ShapeId; readonly elems: readonly StaticSlot[] };

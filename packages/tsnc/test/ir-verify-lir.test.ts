@@ -13,7 +13,7 @@ How the LIR verifier and the refcount-balance check can break, and what this fil
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { swap } from "./ir-swap.js";
-import { parseLir, stringId, verifyLirCountedModule, verifyLirModule } from "../src/ir/index.js";
+import { fileId, icSiteId, parseLir, ParseError, shapeId, stringId, verifyLirCountedModule, verifyLirModule } from "../src/ir/index.js";
 import type { IntrinsicDef, LirDiagnostic, LirRule, LirWhy, VerifyContext } from "../src/ir/index.js";
 
 const lctx = (intrinsics: readonly IntrinsicDef[]): VerifyContext => ({ strings: ["f"], intrinsics });
@@ -733,17 +733,18 @@ b1(): normal
   });
   test("L17 the static-cell table is checked once per module (D150)", () => {
     const cells = (table: string) => verifyLirModule(parseLir(swap(header, "staticCells []", `staticCells [${table}]`)).module, lctx([]));
-    assert.deepStrictEqual(cells('string(s=s"f"), templateObject(cooked=[cell(cell=static0), immediate(raw=10)] raw=[static0])'), []);
+    assert.deepStrictEqual(cells('string(s=s"f"), templateObject(cooked=[string(cell=static0), undefined] raw=[static0])'), []);
+    assert.throws(() => cells('string(s=s"f"), templateObject(cooked=[immediate(raw=6)] raw=[])'), ParseError);
     const only = (table: string) => cells(table).map((d) => [d.rule, d.why, d.at.k === "module" ? d.at.index : -1]);
-    assert.deepStrictEqual(only('string(s=s"f"), templateObject(cooked=[immediate(raw=6)] raw=[])'), [["L17", "notString", 1]]);
+    assert.deepStrictEqual(only('shape(shape=shape0), templateObject(cooked=[string(cell=static0)] raw=[])'), [["L17", "badRef", 0], ["L17", "notString", 1]]);
     assert.deepStrictEqual(only('string(s=s"f"), string(s=s"f")'), [["L17", "duplicateString", 1]]);
     assert.deepStrictEqual(only("shape(shape=shape3)"), [["L17", "badRef", 0]]);
-    assert.deepStrictEqual(only('string(s=s"f"), templateObject(cooked=[cell(cell=static5)] raw=[])'), [["L17", "badRef", 1]]);
+    assert.deepStrictEqual(only('string(s=s"f"), templateObject(cooked=[string(cell=static5)] raw=[])'), [["L17", "badRef", 1]]);
     const outOfTable = parseLir(swap(header, "staticCells []", 'staticCells [string(s=s"f")]')).module;
     const badString = { ...outOfTable, staticCells: [{ k: "string" as const, s: stringId(4) }] };
     assert.deepStrictEqual(
-      verifyLirModule(badString, lctx([])).map((d) => [d.rule, d.why]),
-      [["L17", "badRef"]],
+      verifyLirModule(badString, lctx([])).map((d) => [d.rule, d.why, d.at.k === "module" ? d.at.table : ""]),
+      [["L18", "badString", "staticCells"]],
     );
     assert.deepStrictEqual(only("templateObject(cooked=[] raw=[static1]), templateObject(cooked=[] raw=[])"), [["L17", "notString", 0]]);
     const withShape = (table: string) =>
@@ -756,7 +757,12 @@ b1(): normal
         ).module, lctx([])).map((d) => [d.rule, d.why]);
     assert.deepStrictEqual(withShape("function(shape=shape0 runs=rt0 slots=[immediate(raw=10)])"), []);
     assert.deepStrictEqual(withShape("function(shape=shape0 runs=rt9 slots=[])"), [["L17", "badRef"]]);
-    assert.deepStrictEqual(withShape("object(shape=shape0 slots=[immediate(raw=4096)])"), [["L17", "notImmediate"]]);
+    const D = 1n << 49n;
+    const valid = [0x2n, 0x6n, 0x7n, 0xan, 0xfffe_0000_0000_0005n, 0xfffe_0000_ffff_ffffn, 0x3ff0_0000_0000_0000n + D, 0x7ff8_0000_0000_0000n + D, D];
+    const invalid = [0x0n, 0x4n, 4096n, 0xfff2_0000_0000_0001n, 0xfffd_ffff_ffff_ffffn, 0xfffe_0001_0000_0000n, 0xffff_ffff_ffff_ffffn, 0x7ff8_0000_0000_0001n + D, 0x7ff0_0000_0000_0001n + D];
+    for (const raw of valid) assert.deepStrictEqual(withShape(`object(shape=shape0 slots=[immediate(raw=${raw})])`), [], `valid ${raw.toString(16)}`);
+    for (const raw of invalid)
+      assert.deepStrictEqual(withShape(`object(shape=shape0 slots=[immediate(raw=${raw})])`), [["L17", "notImmediate"]], `invalid ${raw.toString(16)}`);
     assert.deepStrictEqual(withShape("array(shape=shape0 elems=[cell(cell=static4)])"), [["L17", "badRef"]]);
   });
   test("L4 a staticCell op names an existing entry (D150)", () => {
@@ -764,5 +770,35 @@ b1(): normal
     const m = (table: string) => parseLir(swap(lir(text), "staticCells []", `staticCells [${table}]`)).module;
     assert.deepStrictEqual(verifyLirModule(m('string(s=s"f")'), lctx([])), []);
     expectRule(verifyLirModule(parseLir(lir(text)).module, lctx([])), "L4", "badRef");
+  });
+  test("L18 every StringId in the LIR tables is in the string table (D128)", () => {
+    const base = parseLir(lir(one(`b0(%0: value): normal\n  %1 = retain %0${sp}\n  return %1`))).module;
+    const bad = stringId(9);
+    const tables = (m: typeof base) => verifyLirModule(m, lctx([])).filter((d) => d.rule === "L18").map((d) => (d.at.k === "module" ? d.at.table : ""));
+    assert.deepStrictEqual(tables(base), []);
+    const file = base.files[0]!;
+    assert.deepStrictEqual(tables({ ...base, files: [{ ...file, path: bad }] }), ["files"]);
+    assert.deepStrictEqual(tables({ ...base, files: [{ ...file, package: bad }] }), ["files"]);
+    assert.deepStrictEqual(tables({ ...base, files: [{ ...file, version: bad }] }), ["files"]);
+    assert.deepStrictEqual(tables({ ...base, runtimeFns: [{ ...base.runtimeFns[0]!, name: bad }] }), ["runtimeFns"]);
+    const shape = {
+      id: shapeId(0),
+      kind: "object" as const,
+      proto: { k: "builtin" as const, name: stringId(0) },
+      props: [],
+      inlineSlots: 0,
+      extensible: true,
+      dictionary: false,
+      acyclic: false,
+      trace: { words: [], tail: "none" as const },
+      origin: { k: "builtin" as const, name: stringId(0) },
+    };
+    assert.deepStrictEqual(tables({ ...base, shapes: [shape] }), []);
+    assert.deepStrictEqual(tables({ ...base, shapes: [{ ...shape, proto: { k: "builtin", name: bad } }] }), ["shapes"]);
+    assert.deepStrictEqual(tables({ ...base, shapes: [{ ...shape, origin: { k: "builtin", name: bad } }] }), ["shapes"]);
+    const prop = { key: { k: "string" as const, s: bad }, slot: 0, attrs: { writable: true, enumerable: true, configurable: true, accessor: false } };
+    assert.deepStrictEqual(tables({ ...base, shapes: [{ ...shape, props: [prop] }] }), ["shapes"]);
+    const ic = { id: icSiteId(0), access: "get" as const, key: { k: "string" as const, s: bad }, capacity: 4 as const, span: { file: fileId(0), start: 0, end: 1 } };
+    assert.deepStrictEqual(tables({ ...base, icSites: [ic] }), ["icSites"]);
   });
 });

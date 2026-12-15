@@ -1,13 +1,13 @@
 import type { LirDiagnostic, LirFuncDiagnostic, LirModuleDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
 import type { VerifyContext } from "./verifyHir.js";
 import type { LBlock, LFunc, LModule, LOp, LTerm, LType, StaticSlot, TagTest } from "./lir.js";
-import type { CellKind, IntrinsicDef } from "./tables.js";
+import type { CellKind, IntrinsicDef, PropKey, Shape } from "./tables.js";
 import { CELL_KINDS } from "./tables.js";
 import { calleeArgChecks, calleeDecl, convOf, GENERIC_CLOSURE, isRc, lEqual, lSubtype, lSuccs, typeLOp } from "./lirTypes.js";
 import type { Check } from "./lirTypes.js";
 import { checkBalance } from "./balance.js";
 import { blockId, cfgOf, dominates, intFits } from "./skeleton.js";
-import type { BlockId, Cfg, ValueId } from "./skeleton.js";
+import type { BlockId, Cfg, StringId, ValueId } from "./skeleton.js";
 
 type Def =
   | { readonly k: "param"; readonly block: BlockId }
@@ -565,37 +565,42 @@ export const verifyResumeTable = (module: LModule): readonly LirModuleDiagnostic
   return [...order, ...conflicts];
 };
 
-export const verifyStaticCells = (module: LModule, strings: readonly string[]): readonly LirModuleDiagnostic[] => {
+const isValidImmediate = (raw: bigint): boolean => {
+  if (raw === 0x2n || raw === 0x6n || raw === 0x7n || raw === UNDEFINED_BITS) return true;
+  if (raw >> 32n === 0xfffe_0000n) return true;
+  if (raw < 0x0002_0000_0000_0000n || raw > 0xfff2_0000_0000_0000n) return false;
+  const bits = raw - 0x0002_0000_0000_0000n;
+  const nan = (bits & 0x7ff0_0000_0000_0000n) === 0x7ff0_0000_0000_0000n && (bits & 0x000f_ffff_ffff_ffffn) !== 0n;
+  return !nan || bits === 0x7ff8_0000_0000_0000n;
+};
+
+export const verifyStaticCells = (module: LModule): readonly LirModuleDiagnostic[] => {
   const cells = module.staticCells;
-  const at = (index: number) => ({ k: "module", table: "staticCells", index }) as const;
   type StaticWhy = "duplicateString" | "badRef" | "notString" | "notImmediate";
   const diag = (index: number, why: StaticWhy): LirModuleDiagnostic => ({
     rule: "L17",
     why,
-    at: at(index),
+    at: { k: "module", table: "staticCells", index },
     values: [],
   });
   const cellOk = (id: number): boolean => id >= 0 && id < cells.length;
   const isString = (id: number): boolean => cells[id]?.k === "string";
   const shapeOk = (s: number): boolean => s >= 0 && s < module.shapes.length;
-  const immediate = (raw: bigint): boolean => !((raw & 0xfffe_0000_0000_0002n) === 0n && raw !== 0n);
   const slotsBad = (slots: readonly StaticSlot[]): StaticWhy | null => {
     for (const slot of slots) {
       if (slot.k === "cell" && !cellOk(slot.cell)) return "badRef";
-      if (slot.k === "immediate" && !immediate(slot.raw)) return "notImmediate";
+      if (slot.k === "immediate" && !isValidImmediate(slot.raw)) return "notImmediate";
     }
     return null;
   };
   return cells.flatMap((cell, i): LirModuleDiagnostic[] => {
     switch (cell.k) {
       case "string":
-        if (cell.s < 0 || cell.s >= strings.length) return [diag(i, "badRef")];
         return cells.slice(0, i).some((c) => c.k === "string" && c.s === cell.s) ? [diag(i, "duplicateString")] : [];
       case "shape":
         return shapeOk(cell.shape) ? [] : [diag(i, "badRef")];
       case "templateObject": {
-        if (cell.cooked.some((c) => c.k === "immediate" && c.raw !== UNDEFINED_BITS)) return [diag(i, "notString")];
-        const ids = [...cell.cooked.flatMap((c) => (c.k === "cell" ? [c.cell] : [])), ...cell.raw];
+        const ids = [...cell.cooked.flatMap((c) => (c.k === "string" ? [c.cell] : [])), ...cell.raw];
         if (!ids.every(cellOk)) return [diag(i, "badRef")];
         return ids.every(isString) ? [] : [diag(i, "notString")];
       }
@@ -614,9 +619,33 @@ export const verifyStaticCells = (module: LModule, strings: readonly string[]): 
   });
 };
 
+const propKeyStrings = (k: PropKey): readonly StringId[] => (k.k === "string" ? [k.s] : []);
+const shapeStrings = (s: Shape): readonly StringId[] => [
+  ...(s.proto.k === "builtin" ? [s.proto.name] : []),
+  ...s.props.flatMap((p) => propKeyStrings(p.key)),
+  ...(s.origin.k === "tsType" ? [s.origin.typeName] : s.origin.k === "transition" ? [s.origin.key] : s.origin.k === "builtin" ? [s.origin.name] : []),
+];
+
+export const verifyStringRefs = (module: LModule, strings: readonly string[]): readonly LirModuleDiagnostic[] => {
+  type Table = "files" | "shapes" | "icSites" | "staticCells" | "runtimeFns";
+  const ok = (s: StringId): boolean => s >= 0 && s < strings.length;
+  const check = (table: Table, rows: readonly (readonly StringId[])[]): LirModuleDiagnostic[] =>
+    rows.flatMap((ids, index): LirModuleDiagnostic[] =>
+      ids.every(ok) ? [] : [{ rule: "L18", why: "badString", at: { k: "module", table, index }, values: [] }],
+    );
+  return [
+    ...check("files", module.files.map((f) => [f.path, f.package, f.version])),
+    ...check("shapes", module.shapes.map(shapeStrings)),
+    ...check("icSites", module.icSites.map((ic) => (ic.key === null ? [] : propKeyStrings(ic.key)))),
+    ...check("staticCells", module.staticCells.map((c) => (c.k === "string" ? [c.s] : []))),
+    ...check("runtimeFns", module.runtimeFns.map((r) => [r.name])),
+  ];
+};
+
 export const verifyLirModule = (module: LModule, ctx: VerifyContext): readonly LirDiagnostic[] => [
   ...verifyResumeTable(module),
-  ...verifyStaticCells(module, ctx.strings),
+  ...verifyStaticCells(module),
+  ...verifyStringRefs(module, ctx.strings),
   ...module.funcs.flatMap((f) => verifyLir(module, f, ctx.intrinsics)),
 ];
 
@@ -627,7 +656,8 @@ export const verifyLirCounted = (module: LModule, func: LFunc, intrinsics: reado
 
 export const verifyLirCountedModule = (module: LModule, ctx: VerifyContext): readonly LirDiagnostic[] => [
   ...verifyResumeTable(module),
-  ...verifyStaticCells(module, ctx.strings),
+  ...verifyStaticCells(module),
+  ...verifyStringRefs(module, ctx.strings),
   ...module.funcs.flatMap((f) => verifyLirCounted(module, f, ctx.intrinsics)),
 ];
 

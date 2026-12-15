@@ -533,7 +533,7 @@ export const staticCellSch = S.sum(
   "k",
   c("string", f("s", str)),
   c("shape", f("shape", shape)),
-  c("templateObject", f("cooked", S.list(staticSlot)), f("raw", S.list(staticCellRef))),
+  c("templateObject", f("cooked", S.list(S.sum("k", c("string", f("cell", staticCellRef)), c("undefined")))), f("raw", S.list(staticCellRef))),
   c("object", f("shape", shape), f("slots", S.list(staticSlot))),
   c("function", f("shape", shape), f("runs", S.id("rt", runtimeFnId)), f("slots", S.list(staticSlot))),
   c("array", f("shape", shape), f("elems", S.list(staticSlot))),
