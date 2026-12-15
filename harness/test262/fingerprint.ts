@@ -24,9 +24,9 @@ const fixedFiles: readonly string[] = [
 ];
 
 export const sourceFiles = async (root: string): Promise<readonly string[]> => {
-  const pass = (await readdir(join(root, 'packages/tsnc/src/early-errors')))
+  const pass = (await readdir(join(root, 'packages/tsnc/src/early-errors'), { recursive: true }))
     .filter((name) => name.endsWith('.ts'))
-    .map((name) => `packages/tsnc/src/early-errors/${name}`);
+    .map((name) => `packages/tsnc/src/early-errors/${name.split('\\').join('/')}`);
   return [...pass, ...fixedFiles].sort();
 };
 
