@@ -20,6 +20,7 @@ import {
   resumeId,
   runtimeFnId,
   shapeId,
+  staticCellId,
   valueId,
 } from "./skeleton.js";
 
@@ -423,7 +424,7 @@ export const lOpSch: SumSch<LOp> = S.sum(
   c("int", f("bits", intBits), f("v", S.bigint)),
   c("float", f("bits", floatBits), f("raw", S.dep((r) => (r["bits"] === 32 ? S.f32bits : S.f64bits)))),
   c("valueConst", f("raw", S.bigint)),
-  c("staticCell", f("sym", symbolSch)),
+  c("staticCell", f("cell", S.id("static", staticCellId))),
   c("iarith", f("o", S.enum("add", "sub", "mul", "sdiv", "udiv", "srem", "urem", "and", "or", "xor", "shl", "ashr", "lshr")), f("a", V), f("b", V)),
   c("iarithOvf", f("o", S.enum("sadd", "ssub", "smul")), f("a", V), f("b", V)),
   c("extract", f("t", V), f("index", int)),
@@ -509,7 +510,13 @@ export const lFuncKindSch = S.sum(
 
 export const blockKindSch = S.sum("k", c("normal"), c("cleanup"), c("catch"));
 
-export const sourceFileSch = S.rec(f("id", S.id("file", fileId)), f("path", str), f("importsIntrinsics", bool));
+export const sourceFileSch = S.rec(
+  f("id", S.id("file", fileId)),
+  f("path", str),
+  f("importsIntrinsics", bool),
+  f("package", str),
+  f("version", str),
+);
 export const envLayoutSch = S.rec(f("id", S.id("envl", envLayoutId)), f("slots", S.list(S.rec(f("binding", S.id("bind", bindingId)), f("name", str)))));
 export const blockOriginSch = S.opt(S.rec(f("func", S.id("fn", funcId)), f("block", S.id("b", blockId))));
 export const resumeLinkSch = S.rec(f("func", func), f("resume", S.id("r", resumeId)));
@@ -519,6 +526,17 @@ export const layoutSch = S.rec(
   f("kind", S.enum(...CELL_KINDS, "stackObject")),
   f("fields", S.list(S.rec(f("ty", lTypeSch), f("offset", int)))),
   f("tail", S.sum("k", c("none"), c("array", f("elem", lTypeSch), f("lengthField", int)))),
+);
+const staticSlot = S.sum("k", c("immediate", f("raw", S.bigint)), c("cell", f("cell", S.id("static", staticCellId))));
+const staticCellRef = S.id("static", staticCellId);
+export const staticCellSch = S.sum(
+  "k",
+  c("string", f("s", str)),
+  c("shape", f("shape", shape)),
+  c("templateObject", f("cooked", S.list(staticSlot)), f("raw", S.list(staticCellRef))),
+  c("object", f("shape", shape), f("slots", S.list(staticSlot))),
+  c("function", f("shape", shape), f("runs", S.id("rt", runtimeFnId)), f("slots", S.list(staticSlot))),
+  c("array", f("shape", shape), f("elems", S.list(staticSlot))),
 );
 export const runtimeFnSch = S.rec(
   f("id", S.id("rt", runtimeFnId)),

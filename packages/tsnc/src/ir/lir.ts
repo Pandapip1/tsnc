@@ -8,7 +8,9 @@ import type {
   LayoutId,
   ResumeId,
   RuntimeFnId,
+  ShapeId,
   Span,
+  StaticCellId,
   StringId,
   ValueId,
 } from "./skeleton.js";
@@ -55,7 +57,7 @@ export type LOp =
   | { readonly op: "int"; readonly bits: IntBits; readonly v: bigint }
   | { readonly op: "float"; readonly bits: FloatBits; readonly raw: bigint }
   | { readonly op: "valueConst"; readonly raw: bigint }
-  | { readonly op: "staticCell"; readonly sym: Symbol_ }
+  | { readonly op: "staticCell"; readonly cell: StaticCellId }
   | { readonly op: "iarith"; readonly o: IArithOp; readonly a: ValueId; readonly b: ValueId }
   | { readonly op: "iarithOvf"; readonly o: "sadd" | "ssub" | "smul"; readonly a: ValueId; readonly b: ValueId }
   | { readonly op: "extract"; readonly t: ValueId; readonly index: number }
@@ -180,6 +182,16 @@ export type RuntimeFn = {
 
 export type External = { readonly sym: Symbol_; readonly sig: LSig; readonly mayThrow: boolean };
 
+export type StaticSlot = { readonly k: "immediate"; readonly raw: bigint } | { readonly k: "cell"; readonly cell: StaticCellId };
+
+export type StaticCell =
+  | { readonly k: "string"; readonly s: StringId }
+  | { readonly k: "shape"; readonly shape: ShapeId }
+  | { readonly k: "templateObject"; readonly cooked: readonly StaticSlot[]; readonly raw: readonly StaticCellId[] }
+  | { readonly k: "object"; readonly shape: ShapeId; readonly slots: readonly StaticSlot[] }
+  | { readonly k: "function"; readonly shape: ShapeId; readonly runs: RuntimeFnId; readonly slots: readonly StaticSlot[] }
+  | { readonly k: "array"; readonly shape: ShapeId; readonly elems: readonly StaticSlot[] };
+
 export type ResumeSig = {
   readonly func: FuncId;
   readonly resume: ResumeId;
@@ -191,6 +203,7 @@ export type LModule = {
   readonly shapes: readonly Shape[];
   readonly icSites: readonly IcSite[];
   readonly layouts: readonly Layout[];
+  readonly staticCells: readonly StaticCell[];
   readonly runtimeFns: readonly RuntimeFn[];
   readonly externals: readonly External[];
   readonly resumePoints: readonly ResumeSig[];

@@ -69,11 +69,18 @@ export type LirFuncDiagnostic = {
   };
 }[LirRule];
 
-export type LirModuleDiagnostic = {
-  readonly rule: "L12";
-  readonly why: "resumeSigOrder" | "resumeSigConflict";
-  readonly at: { readonly k: "module"; readonly table: "resumePoints"; readonly index: number };
-  readonly values: readonly ValueId[];
-};
+export type LirModuleDiagnostic =
+  | {
+      readonly rule: "L12";
+      readonly why: "resumeSigOrder" | "resumeSigConflict";
+      readonly at: { readonly k: "module"; readonly table: "resumePoints"; readonly index: number };
+      readonly values: readonly ValueId[];
+    }
+  | {
+      readonly rule: "L17";
+      readonly why: "duplicateString" | "badRef" | "notString" | "notImmediate";
+      readonly at: { readonly k: "module"; readonly table: "staticCells"; readonly index: number };
+      readonly values: readonly ValueId[];
+    };
 
 export type LirDiagnostic = LirFuncDiagnostic | LirModuleDiagnostic;

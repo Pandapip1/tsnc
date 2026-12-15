@@ -1,5 +1,6 @@
 import type { LirDiagnostic, LirFuncDiagnostic, LirModuleDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
-import type { LBlock, LFunc, LModule, LOp, LTerm, LType, TagTest } from "./lir.js";
+import type { VerifyContext } from "./verifyHir.js";
+import type { LBlock, LFunc, LModule, LOp, LTerm, LType, StaticSlot, TagTest } from "./lir.js";
 import type { CellKind, IntrinsicDef } from "./tables.js";
 import { CELL_KINDS } from "./tables.js";
 import { calleeArgChecks, calleeDecl, convOf, GENERIC_CLOSURE, isRc, lEqual, lSubtype, lSuccs, typeLOp } from "./lirTypes.js";
@@ -564,9 +565,59 @@ export const verifyResumeTable = (module: LModule): readonly LirModuleDiagnostic
   return [...order, ...conflicts];
 };
 
-export const verifyLirModule = (module: LModule, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] => [
+export const verifyStaticCells = (module: LModule, strings: readonly string[]): readonly LirModuleDiagnostic[] => {
+  const cells = module.staticCells;
+  const at = (index: number) => ({ k: "module", table: "staticCells", index }) as const;
+  type StaticWhy = "duplicateString" | "badRef" | "notString" | "notImmediate";
+  const diag = (index: number, why: StaticWhy): LirModuleDiagnostic => ({
+    rule: "L17",
+    why,
+    at: at(index),
+    values: [],
+  });
+  const cellOk = (id: number): boolean => id >= 0 && id < cells.length;
+  const isString = (id: number): boolean => cells[id]?.k === "string";
+  const shapeOk = (s: number): boolean => s >= 0 && s < module.shapes.length;
+  const immediate = (raw: bigint): boolean => !((raw & 0xfffe_0000_0000_0002n) === 0n && raw !== 0n);
+  const slotsBad = (slots: readonly StaticSlot[]): StaticWhy | null => {
+    for (const slot of slots) {
+      if (slot.k === "cell" && !cellOk(slot.cell)) return "badRef";
+      if (slot.k === "immediate" && !immediate(slot.raw)) return "notImmediate";
+    }
+    return null;
+  };
+  return cells.flatMap((cell, i): LirModuleDiagnostic[] => {
+    switch (cell.k) {
+      case "string":
+        if (cell.s < 0 || cell.s >= strings.length) return [diag(i, "badRef")];
+        return cells.slice(0, i).some((c) => c.k === "string" && c.s === cell.s) ? [diag(i, "duplicateString")] : [];
+      case "shape":
+        return shapeOk(cell.shape) ? [] : [diag(i, "badRef")];
+      case "templateObject": {
+        if (cell.cooked.some((c) => c.k === "immediate" && c.raw !== UNDEFINED_BITS)) return [diag(i, "notString")];
+        const ids = [...cell.cooked.flatMap((c) => (c.k === "cell" ? [c.cell] : [])), ...cell.raw];
+        if (!ids.every(cellOk)) return [diag(i, "badRef")];
+        return ids.every(isString) ? [] : [diag(i, "notString")];
+      }
+      case "object":
+      case "array": {
+        if (!shapeOk(cell.shape)) return [diag(i, "badRef")];
+        const bad = slotsBad(cell.k === "object" ? cell.slots : cell.elems);
+        return bad === null ? [] : [diag(i, bad)];
+      }
+      case "function": {
+        if (!shapeOk(cell.shape) || module.runtimeFns[cell.runs] === undefined) return [diag(i, "badRef")];
+        const bad = slotsBad(cell.slots);
+        return bad === null ? [] : [diag(i, bad)];
+      }
+    }
+  });
+};
+
+export const verifyLirModule = (module: LModule, ctx: VerifyContext): readonly LirDiagnostic[] => [
   ...verifyResumeTable(module),
-  ...module.funcs.flatMap((f) => verifyLir(module, f, intrinsics)),
+  ...verifyStaticCells(module, ctx.strings),
+  ...module.funcs.flatMap((f) => verifyLir(module, f, ctx.intrinsics)),
 ];
 
 export const verifyLirCounted = (module: LModule, func: LFunc, intrinsics: readonly IntrinsicDef[]): readonly LirFuncDiagnostic[] => [
@@ -574,8 +625,9 @@ export const verifyLirCounted = (module: LModule, func: LFunc, intrinsics: reado
   ...checkBalance(module, func, intrinsics),
 ];
 
-export const verifyLirCountedModule = (module: LModule, intrinsics: readonly IntrinsicDef[]): readonly LirDiagnostic[] => [
+export const verifyLirCountedModule = (module: LModule, ctx: VerifyContext): readonly LirDiagnostic[] => [
   ...verifyResumeTable(module),
-  ...module.funcs.flatMap((f) => verifyLirCounted(module, f, intrinsics)),
+  ...verifyStaticCells(module, ctx.strings),
+  ...module.funcs.flatMap((f) => verifyLirCounted(module, f, ctx.intrinsics)),
 ];
 

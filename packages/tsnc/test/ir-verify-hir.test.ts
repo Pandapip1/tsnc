@@ -28,7 +28,7 @@ const parseIntrinsic = (): IntrinsicDef => ({
 const BOXED = '(id=bind0 name=s"x" kind=let home=box)';
 const header = (importsIntrinsics = false, bindings = BOXED): string => `hir
 strings [s"f", s"x"]
-files [(id=file0 path=s"f" importsIntrinsics=${importsIntrinsics})]
+files [(id=file0 path=s"f" importsIntrinsics=${importsIntrinsics} package=s"f" version=s"x")]
 bindings [${bindings}]
 shapes [
   (id=shape0 kind=object proto=null props=[] inlineSlots=0 extensible=true dictionary=false acyclic=false trace=(words=[] tail=none) origin=builtin(name=s"f"))

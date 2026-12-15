@@ -33,6 +33,7 @@ import {
   runtimeFnSch,
   shapeSch,
   sourceFileSch,
+  staticCellSch,
   symbolSch,
   virtualObjectSch,
 } from "./schemas.js";
@@ -317,6 +318,7 @@ export const printLir = (strings: readonly string[], m: LModule): string => {
     table("shapes", shapeSch, m.shapes, c) +
     table("icSites", icSiteSch, m.icSites, c) +
     table("layouts", layoutSch, m.layouts, c) +
+    table("staticCells", staticCellSch, m.staticCells, c) +
     table("runtimeFns", runtimeFnSch, m.runtimeFns, c) +
     table("externals", externalSch, m.externals, c) +
     table("resumePoints", resumeSigSch, m.resumePoints, c);
@@ -360,10 +362,11 @@ export const parseLir = (text: string): WithStrings<LModule> => {
   const shapes = parseTable(p, "shapes", shapeSch);
   const icSites = parseTable(p, "icSites", icSiteSch);
   const layouts = parseTable(p, "layouts", layoutSch);
+  const staticCells = parseTable(p, "staticCells", staticCellSch);
   const runtimeFns = parseTable(p, "runtimeFns", runtimeFnSch);
   const externals = parseTable(p, "externals", externalSch);
   const resumePoints = parseTable(p, "resumePoints", resumeSigSch);
   const funcs: LFunc[] = [];
   while (!p.done()) funcs.push(parseLFunc(p));
-  return { strings, module: { files, shapes, icSites, layouts, runtimeFns, externals, resumePoints, funcs } };
+  return { strings, module: { files, shapes, icSites, layouts, staticCells, runtimeFns, externals, resumePoints, funcs } };
 };
