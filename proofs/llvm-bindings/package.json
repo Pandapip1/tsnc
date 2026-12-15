@@ -1,0 +1,16 @@
+{
+  "name": "tsnc-proof-llvm-bindings",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "proof": "node --expose-gc proof.ts"
+  },
+  "dependencies": {
+    "@designliquido/llvm-bindings": "git+https://github.com/Pandapip1/llvm-bindings.git#fe28ab0be5ed175ef707b678f9b3ccb38abb2dde"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "6.0.3"
+  }
+}
