@@ -127,3 +127,4 @@ Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U
 - Upstream the LLVM CoroSplit frame-map patch (needs user approval to send).
 - Addon bitcode analysis for native-call read sets (D80).
 - Done: GNU ld default-version fix, Pandapip1/binutils-gdb `fix-default-version-ref` 1ead46a58f2, `ours` 0693b5bafd9; `make check-ld` 12 to 11 failures, only the new vers33c test changed. Upstream the ld fix (sourceware bugzilla report plus patch; needs approval to send).
+- Path-wide drop-reuse (U8): pair a release with an allocation of the same layout along a path across blocks, passing the memory token through block params and freeing it on paths that do not allocate; U1 reuses within one block only (PC1 = A, docs/ir.md 10.3).

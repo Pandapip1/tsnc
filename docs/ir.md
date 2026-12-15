@@ -1251,8 +1251,8 @@ How U1d builds this:
 - A load used in a block other than its own, or after an instruction that may write its field or free its base, is retained right after the load (conservative: some cross-block borrows the checker accepts are retained too).
 - A value passed to one call both at an owned and at a borrowed parameter is retained for the owned position and released after the call, so the callee cannot free it while borrowing it.
 - Tail calls: valid LIR-pre already passes only the caller's own borrowed parameters at borrowed positions (L10, D239), so Perceus keeps every `tailCall` and only retains arguments at owned positions.
-- Drop-reuse scope (pending PC1): a release pairs only with a later `alloc` of the same layout in the same block, and only when the released cell's layout is proven by its origin (`alloc`/`allocReuse` of a fixed-size layout, through `retain`, `boxRef`, `unboxRef` and block params).
-- Edge-argument copies (pending PC2): a borrowed value, or an owned value still needed, passed to an owned block parameter is retained in the predecessor before the terminator; edges that do not consume the copy release it.
+- Drop-reuse scope (PC1, option A): a release pairs only with a later `alloc` of the same layout in the same block, and only when the released cell's layout is proven by its origin (`alloc`/`allocReuse` of a fixed-size layout, through `retain`, `boxRef`, `unboxRef` and block params). Reuse along a path across blocks waits for U8.
+- Edge-argument copies (PC2, option A): a borrowed value, or an owned value still needed, passed to an owned block parameter is retained in the predecessor before the terminator; edges that do not consume the copy release it.
 
 Stack-allocated objects (`allocStack`, type `stack`) are never counted; L6 guarantees they cannot escape.
 
