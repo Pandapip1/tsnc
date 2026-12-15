@@ -322,3 +322,13 @@ From U1c and the IR agent. 21.3 declares externals as `{ sym; sig; mayThrow }   
 - **C. A separate `callExternalNT` op** alongside `callRuntimeNT`, plus A's effect fields. Cost: a near-duplicate op pair.
 
 Recommendation: **A**.
+
+### TP1. Should HIR require a tag proof before an unbox intrinsic? (L5)
+
+From the U1c review. LIR's L5 requires an unbox (`unboxInt32`, `unboxF64`, `unboxBool`, `unboxRef`) to be preceded by a branch on a tag test proving the tag (and kind). HIR has no such rule, so runtime source can call an unbox intrinsic with no proof: it passes the HIR verifier and then fails L5 after lowering (a compiler bug under section 1). Until LW3/HB2 give runtime code a way to branch, unbox rows are a D126 error.
+
+- **A. An H rule mirroring L5:** an unbox intrinsic must be dominated by a branch on the matching tag test, checked in HIR, so the mistake is reported against the runtime source. Cost: the proof analysis exists in both IRs.
+- **B. Only L5:** a missing proof is reported after lowering, mapped back to the HIR call's span. Cost: the error surfaces one stage late, through lowering.
+- **C. Unbox intrinsics take the tag test themselves** (a checked unbox that branches to a failure path). Cost: a different intrinsic shape; the check costs a branch at every unbox.
+
+Recommendation: **A**, since the user writes HIR-level runtime code and principle 6 says catch it where it is written.
