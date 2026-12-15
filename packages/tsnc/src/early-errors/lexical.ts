@@ -1,17 +1,19 @@
 import ts from "typescript";
+import { isIdentifierPartChar, isIdentifierStartChar } from "./regexp/identifiers.js";
+import { regularExpressionLiteralErrors } from "./regexp/index.js";
 import { clause, error, type Context, type EarlyError } from "./types.js";
 
 const identifierNames = clause("sec-identifier-names-static-semantics-early-errors", "Identifier Names: Early Errors");
 const numericLiterals = clause("sec-numeric-literals-early-errors", "Numeric Literals: Early Errors");
 const numericGrammar = clause("sec-literals-numeric-literals", "Numeric Literals");
 const stringLiterals = clause("sec-string-literals-early-errors", "String Literals: Early Errors");
-const regularExpressionLiterals = clause(
-  "sec-primary-expression-regular-expression-literals-static-semantics-early-errors",
-  "Regular Expression Literals: Early Errors",
-);
 const templateLiterals = clause("sec-static-semantics-template-early-errors", "Template Literals: Early Errors");
 
-const identifierPattern = /^[\p{ID_Start}$_][\p{ID_Continue}$‌‍]*$/u;
+const isIdentifierName = (name: string): boolean =>
+  [...name].every((character, index) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    return index === 0 ? isIdentifierStartChar(codePoint) : isIdentifierPartChar(codePoint);
+  });
 
 const rawText = (file: ts.SourceFile, node: ts.Node): string => file.text.slice(node.getStart(file), node.getEnd());
 
@@ -19,7 +21,7 @@ const checkIdentifierName = (node: ts.Identifier | ts.PrivateIdentifier, ctx: Co
   const raw = rawText(ctx.file, node);
   if (!raw.includes("\\")) return [];
   const name = ts.isPrivateIdentifier(node) ? node.text.slice(1) : node.text;
-  return identifierPattern.test(name)
+  return isIdentifierName(name)
     ? []
     : [error(identifierNames, ctx.file, node, "a Unicode escape sequence in an identifier names a code point that cannot appear there")];
 };
@@ -97,32 +99,14 @@ const checkTemplate = (node: ts.TemplateLiteral, ctx: Context): readonly EarlyEr
   return invalid ? [error(templateLiterals, ctx.file, node, "an untagged template literal contains an invalid escape sequence")] : [];
 };
 
-const regularExpressionFlags = new Set(["d", "g", "i", "m", "s", "u", "v", "y"]);
-
-export type PatternParser = (pattern: string, flags: string) => string | null;
-
-export const hostPatternParser: PatternParser = (pattern, flags) => {
-  try {
-    new RegExp(pattern, flags);
-    return null;
-  } catch (failure) {
-    return failure instanceof Error ? failure.message : String(failure);
-  }
-};
-
 const checkRegularExpression = (node: ts.RegularExpressionLiteral, ctx: Context): readonly EarlyError[] => {
-  const raw = rawText(ctx.file, node);
-  const slash = raw.lastIndexOf("/");
-  const body = raw.slice(1, slash);
-  const flags = raw.slice(slash + 1);
-  const letters = [...flags];
-  const flagsValid =
-    letters.every((letter) => regularExpressionFlags.has(letter)) &&
-    new Set(letters).size === letters.length &&
-    !(letters.includes("u") && letters.includes("v"));
-  if (!flagsValid) return [error(regularExpressionLiterals, ctx.file, node, `invalid regular expression flags '${flags}'`)];
-  const failure = hostPatternParser(body, flags);
-  return failure === null ? [] : [error(regularExpressionLiterals, ctx.file, node, `invalid regular expression: ${failure}`)];
+  const start = node.getStart(ctx.file);
+  return regularExpressionLiteralErrors(rawText(ctx.file, node)).map((failure) => ({
+    clause: failure.clause,
+    message: failure.message,
+    start: start + failure.span.start,
+    end: start + failure.span.end,
+  }));
 };
 
 export const checkLexical = (node: ts.Node, ctx: Context): readonly EarlyError[] => {
