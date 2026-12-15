@@ -6,6 +6,16 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### NIX3. Linking executables for the host on NixOS
+
+On NixOS there is no global `/usr/lib` or `/lib`: the C runtime, crt files and libraries live in the nix store, and the system `c++` driver finds them only through nix's wrapper environment. tsnc's link step (U1h, D118) must find them the same way on NixOS and elsewhere.
+
+- **A. One mechanism: a nix host sysroot.** The flake provides the host toolchain's sysroot (libc, crt, compiler runtime) as a path, and `link()` uses it exactly as it uses a cross sysroot (D192), on NixOS and on other hosts alike. Cost: the flake carries a host sysroot; links outside the dev shell need the path passed in.
+- **B. Rely on nix's cc-wrapper environment** (`NIX_CFLAGS_COMPILE`, `NIX_LDFLAGS`) when running inside `nix develop`. Cost: links work only inside the dev shell, and the environment is implicit.
+- **C. Detect NixOS and add its paths.** Cost: a platform branch in shared code (principle 7) and a special case for one distribution.
+
+Recommendation: **A**.
+
 ### XR1. Tuple elements that are RC types: 5.1 against L15
 
 5.1 says a `tuple`'s elements "are unowned, never tuples" (D48), so a tuple cannot carry a counted reference. L15's list of producers of RC types includes "`extract` of an RC element", which presumes one can. The two rules contradict each other.
