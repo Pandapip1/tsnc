@@ -382,6 +382,12 @@ Recommendations taken (the recommended option of each question as written in doc
 - **FA4 (D122, D205).** The layout table stays in `packages/runtime`, and `packages/intrinsics` imports it to generate the D244 rows.
 - **NIX1 (D192).** Cross links use an unwrapped clang with `--target` and `--sysroot`.
 - **MS1a (D240).** Direct-only functions take no closure, `this` or `newTarget` parameters: they are never JS values (H15), so nothing supplies those.
+- **MB1 (D285).** The cell kind is `mbox`: one 64-bit raw word, never traced. Its HIR type is `{ k: "mbox"; m: MachineType }`, checked by H4. A JS-valued assigned capture uses the existing `box`.
+- **SW1 to SW7 (D242, D277 to D279).** Static words are private `tsnc.static.<id>` globals in writable data (6.2's precedent); one table per HModule, with ES live-binding semantics (principle 3); a missing initialiser is an error (D277); the binding's Node build value is the Node word (D245); a module machine `const` with a non-constant initialiser is an error; `init` is encoded signed for integers, as IEEE bits for floats, unsigned for `ptr` (L4, D166); the hir-build wiring lands on a stacked branch.
+- **LE2 (D244).** `loadElem` and `storeElem` accept the same bases as `loadField` and `storeField` (`ref`, `value` under L5, `stack`).
+- **CS1 (D201).** Emission truncates `i64` `size_t` arguments to the target's C `size_t` width and zero-extends results back; that width is the address-space-0 pointer size.
+- **WW1 (D252).** Windows `tsm_write` calls `WriteFile` directly; `GetLastError` maps to errno with the UCRT's own table, cited in docs/shim.md.
+- **KT1 (D269).** `kindTest` reads the shape's `kind i8` (D269); `SHAPE_KIND_OFFSET` lives in tsnc-intrinsics' definitions until U1f's layout table owns it.
 - **CVa (D126).** Where no condvar backend exists for a target, the compiler raises the D126 not-yet-implemented error when a program needs the loop; `link()` still links programs without I/O, and it exports which targets have a condvar backend.
 - **WA1a (D253).** The tracked address space is number 64, free on every backend in tsnc's target set.
 - **AB1a (D266).** U1c adds the `site` field to LIR `alloc`, `allocVar` and `allocReuse`.
@@ -448,6 +454,13 @@ Recommendations taken (the recommended option of each question as written in doc
 - **D279 (RS4).** Static words may be `i1` to `i64`, `f32`, `f64` or `ptr`; never `ref` or `js` (option A).
 - **D280 (FA3).** One `loadElem`/`storeElem` pair, barriered by the element type; L16 lists `storeElem` among the barriered stores (option B).
 - **D281 (LE1a).** Exported symbols get default visibility, so D154's libraries can import the executable's realm symbols (option A).
+
+## Decisions of round 8 (user, 2026-12-15)
+
+- **D282 (DL2).** `ni:` is stripped from the module's layout right before `addPassesToEmitFile`, after the whole IR pipeline including CoroSplit and CoroCleanup; that is where D63's non-integral semantics end (option A).
+- **D283 (TC3a).** `f.generic` keeps `newTarget` borrowed, an exception within D249; a JS tail call's `new.target` is `undefined`, an immediate (option B).
+- **D284 (TC3b).** The closure is owned in both entries, and the callee releases it (option A).
+- **D285 (NC2).** A machine-typed box, not the recommendation (the user chose option C over A): a new cell kind holding a raw word, shared by reference, so a direct-only function can assign a captured binding.
 
 ## Open questions for the user
 

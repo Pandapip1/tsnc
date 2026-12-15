@@ -6,44 +6,43 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
-### DL2. How D63's non-integral address spaces reach code generation
+### IE1. Initialising array tails with RC elements (D280)
 
-D63 declares tsnc's tracked address space non-integral in the datalayout (`ni:`). The TargetMachine's datalayout has no `ni:` entries, and LLVM refuses to emit a module whose layout differs from the target's.
+`alloc` and `allocVar` leave a tail uninitialised, and `storeElem` releases the old element, so the first store into a fresh tail would release garbage.
 
-- **A. Strip `ni:` from the module's layout right before `addPassesToEmitFile`,** after the full IR pipeline, including CoroSplit and CoroCleanup. Sound because only the coroutine frame-map fork reads the address space, at CoroSplit (D29), and refcounting is explicit in the IR; Julia's RemoveNI pass does the same. No fork needed. Cost: the IR emitted to the backend no longer carries the non-integral marking.
-- **B. Fork the TargetMachine** to carry the `ni:` specs. Cost: a fork change in every target's TargetMachine.
-- **C. Fork the compatibility check** to ignore `ni:`. Cost: a fork change that weakens a check LLVM relies on.
-
-Recommendation: **A**.
-
-### NC2. Assigning to a lifted capture inside a direct-only function (D241)
-
-D241 lambda-lifts a nested direct-only function's captures into extra parameters. A parameter is a copy, so an assignment to the captured variable inside the function would not reach the enclosing scope.
-
-- **A. A language rule:** captures are read-only inside direct-only functions; an assignment is an error naming the binding. Cost: runtime code that needs to update enclosing state returns the new value instead.
-- **B. Write-back through extra results:** the function returns updated captures, and the caller stores them. Cost: multi-result direct calls, which HIR has only as LIR tuples (D48).
-- **C. A machine-typed box cell kind** captured by reference. Cost: a new cell kind and an allocation per captured, assigned variable in runtime code.
+- **A. An `initElem` op,** like `initField`: consumes the value, no old value. Cost: one op, and the verifier checks that a fresh tail element is initialised before use.
+- **B. `allocVar` zeroes RC tails,** so releasing the old (empty) element is a no-op. Cost: a memset per allocation of an RC tail.
+- **C. Both.** Cost: both.
 
 Recommendation: **A**.
 
-### TC3a. `newTarget` between the generic and direct entries (D249, D212)
+### CW1. Marking C `size_t` slots (D201, CS1)
 
-D249 makes `f.generic`'s `newTarget` owned, while D212 gave `f.direct` a borrowed `newTarget`. Under D239 an owned value cannot pass into a borrowed parameter at a tail call, so every generic-to-direct tail call fails L10.
+D201 passes `size_t` as `i64`, and CS1 narrows it at the call on 32-bit targets. Emission must know which `i64` slots are `size_t`.
 
-- **A. `f.direct`'s `newTarget` is owned too.** Cost: every direct call passes an owned `newTarget` (a retain where the caller keeps it; usually `undefined`, which costs nothing).
-- **B. `f.generic` keeps `newTarget` borrowed** (an exception within D249). A JS tail call's `new.target` is always `undefined`, an immediate, so passing it through costs nothing. Cost: the generic entry's parameters are no longer uniformly owned.
-- **C. D239 lets an owned value pass into a borrowed parameter.** Cost: the owned value is never released, a leak.
+- **A. Every `i64` in a `c` row means `size_t`.** Cost: a C function taking a real 64-bit integer cannot be described.
+- **B. A new MachineType `size`** (an `i64` in LIR) that keeps the mark on External signatures. Cost: one more machine type.
+- **C. A second C signature per External.** Cost: two signatures kept in step.
 
 Recommendation: **B**.
 
-### TC3b. The closure operand of a JS tail call (D249, D239)
+### CW2. `size_t` passed through memory (D201)
 
-The `jsGeneric` callee's closure stays borrowed in both entries (9.3), so `return f(n - 1)` with `f` loaded from a variable cannot be `musttail` under D239: the loaded closure is not one of the caller's own borrowed parameters.
+Out-parameters such as `tsm_write`'s `size_t *written` hold a `size_t` in memory, whose width differs by target.
 
-- **A. The closure is owned in both entries,** and the callee releases it. Cost: a retain of the closure on every call through a closure, and a release in the callee.
-- **B. Exempt the tail-call closure from D239,** with the callee keeping it alive. Cost: a special case in L10; something must still own the closure while the callee runs.
+- **A. Shim out-parameters become `uint64_t *`.** Cost: the shim converts once per call.
+- **B. A `loadSize` intrinsic lowered per target.** Cost: one more intrinsic, and runtime code must remember to use it.
 
 Recommendation: **A**.
+
+### MB1d. A direct-only function assigning a captured `Cell<K>` reference (D285, MB1)
+
+MB1's `mbox` holds one raw word and is never traced, so it cannot hold a counted reference.
+
+- **A. A traced `mbox` variant** whose stores are barriered. Cost: a second cell kind with collector support.
+- **B. A compile error by language rule:** a captured `Cell<K>` is read-only inside direct-only functions. Cost: runtime code returns the new reference instead.
+
+Recommendation: **B**.
 
 ### BI1. Generating `tsnc-intrinsics.d.ts` when intrinsics and runtime are one tsc project (FA4, D205)
 
@@ -321,3 +320,7 @@ The question texts, options and costs of these are in git history (this file bef
 | RS4. Static word types (D242) | D279 |
 | FA3. Tails whose elements are RC types (D244, L16) | D280 |
 | LE1a. Visibility of exported symbols in LLVM (13.6, D154) | D281 |
+| DL2. How D63's non-integral address spaces reach code generation | D282 |
+| TC3a. `newTarget` between the generic and direct entries (D249, D212) | D283 |
+| TC3b. The closure operand of a JS tail call (D249, D239) | D284 |
+| NC2. Assigning to a lifted capture inside a direct-only function (D241) | D285 (C, not the recommendation) |
