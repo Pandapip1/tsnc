@@ -2,7 +2,9 @@ import type { Arg, BinOp, HOp0, Key, StringId, UnaryOp, ValueId } from "../ir/in
 
 export type RtArg =
   | { readonly k: "operand"; readonly v: ValueId }
+  | { readonly k: "undefined" }
   | { readonly k: "number"; readonly n: number }
+  | { readonly k: "i32"; readonly n: number }
   | { readonly k: "i1"; readonly b: boolean }
   | { readonly k: "string"; readonly s: StringId };
 
@@ -11,8 +13,6 @@ export type GenericLowering =
   | { readonly k: "notYet"; readonly construct: string };
 
 export const GENERIC_ARG_REGISTERS = 4;
-
-export const CALL_HELD = "call (rt_call's owned rest parameter, RA2)";
 
 const BINARY_NAMES: Readonly<Record<BinOp, string>> = {
   "+": "add",
@@ -70,8 +70,15 @@ const withKey = (name: string, before: readonly RtArg[], key: Key, after: readon
   return typeof k === "string" ? notYet(k) : rt(name, [...before, k, ...after]);
 };
 
-const callProblem = (args: readonly Arg[]): string =>
-  args.some((a) => a.spread) ? "spread arguments" : args.length > GENERIC_ARG_REGISTERS ? "more than 4 call arguments" : CALL_HELD;
+const callArgs = (args: readonly Arg[]): readonly RtArg[] | string => {
+  if (args.some((a) => a.spread)) return "spread arguments";
+  if (args.length > GENERIC_ARG_REGISTERS) return "more than 4 call arguments";
+  const regs = Array.from({ length: GENERIC_ARG_REGISTERS }, (_, i): RtArg => {
+    const a = args[i];
+    return a === undefined ? { k: "undefined" } : operand(a.v);
+  });
+  return [{ k: "i32", n: args.length }, ...regs, { k: "undefined" }];
+};
 
 export const genericLowering = (op: HOp0): GenericLowering | null => {
   switch (op.op) {
@@ -100,7 +107,8 @@ export const genericLowering = (op: HOp0): GenericLowering | null => {
     case "globalStore":
       return rt(op.op, [string(op.name), operand(op.val), i1(op.strict)]);
     case "call": {
-      return notYet(callProblem(op.args));
+      const packed = callArgs(op.args);
+      return typeof packed === "string" ? notYet(packed) : rt(op.op, [operand(op.callee), operand(op.thisArg), ...packed]);
     }
     default:
       return null;

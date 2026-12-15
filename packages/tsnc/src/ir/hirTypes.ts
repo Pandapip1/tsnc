@@ -1,3 +1,4 @@
+import { paramType } from "tsnc-intrinsics/def";
 import type { ElemKind, HOp, HType, ObjFact, PrimSet, PropDef, StaticRef } from "./hir.js";
 import { PRIM_EMPTY, PRIM_NONEMPTY, primSet } from "./hir.js";
 import type { IntrinsicDef, MachineOrJs, MachineType } from "./tables.js";
@@ -329,7 +330,8 @@ export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[]): reado
     case "intrinsic": {
       const def = intrinsics[op.id];
       return op.args.map((v, i) => {
-        const p = def?.params[i];
+        const raw = def?.params[i];
+        const p = raw === undefined ? undefined : paramType(raw);
         return { v, req: p === undefined || p.k === "js" ? J : p.k === "machine" ? { k: "machine", m: p.m } : is({ k: "cell", kinds: p.kinds }) };
       });
     }

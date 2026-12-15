@@ -1,6 +1,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type { IntrinsicDef, IntrinsicResult, LTypeTemplate } from "../src/def.js";
+import { paramConv, paramType } from "../src/def.js";
 import { SimHeap } from "../src/heap.js";
 import { SimMemory } from "../src/memory.js";
 import { count, siteId } from "../src/rcword.js";
@@ -84,7 +85,11 @@ describe("lop rows", () => {
       if (t.op === "loadRaw") assert.ok(lTypeMatches(t.ty, d.result), d.name);
       if (t.op === "loadRawOwned") assert.deepEqual(t.ty, d.result, d.name);
       if (t.op === "unboxRef") assert.deepEqual({ k: "ref", kinds: t.kinds }, d.result, d.name);
-      if (t.op === "storeRawOwned") assert.equal(d.params[t.val]?.k, "ref", d.name);
+      if (t.op === "storeRawOwned") {
+        const p = d.params[t.val]!;
+        assert.equal(paramType(p).k, "ref", d.name);
+        assert.equal(paramConv(p), "owned", d.name);
+      }
       if (t.op === "storeRaw") assert.equal(d.result, null, d.name);
       if (t.op === "icmp" || t.op === "fcmp" || t.op === "tagTest") assert.deepEqual(d.result, { k: "machine", m: "i1" }, d.name);
       if (t.op === "iarith" || t.op === "farith") d.params.forEach((p) => assert.deepEqual(p, d.result, d.name));

@@ -135,7 +135,7 @@ const implied = (t: TagTest): readonly TagTest[] =>
 
 const RC_PRODUCERS: ReadonlySet<LOp["op"]> = new Set([
   "alloc", "allocVar", "allocReuse", "staticCell", "valueConst", "retain", "boxInt32", "boxF64", "boxBool", "boxRef",
-  "unboxRef", "loadField", "loadSlot", "loadRaw", "loadRawOwned", "callNT", "extract", "exnValue",
+  "unboxRef", "loadField", "loadSlot", "loadRaw", "loadRawOwned", "callNT", "exnValue",
 ]);
 const isRcType = (t: LType | undefined): boolean => t !== undefined && isRc(t);
 const canonicalFloat = (bits: 32 | 64, raw: bigint): boolean => {
@@ -189,6 +189,7 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
     blk.join.forEach((p, i) => {
       define(p.id, { k: "param", block: b }, { k: "join", block: b, index: i });
       types.set(p.id, p.ty);
+      if (p.ty.k === "tuple" && !p.ty.elems.every((e) => e.k !== "tuple" && !isRc(e))) report("L3a", "tupleElem", { k: "join", block: b, index: i }, [p.id]);
     });
     blk.insts.forEach((inst, i) => {
       if (inst.result !== null) define(inst.result, { k: "inst", block: b, index: i, op: inst.op }, { k: "inst", block: b, index: i });
