@@ -1,3 +1,4 @@
+import { dirname, join, resolve } from "node:path";
 import ts from "typescript";
 import { earlyErrors, type EarlyError } from "./early-errors/index.js";
 import { sourceKindOf, type PackageType, type SourceKind } from "./goal.js";
@@ -80,16 +81,20 @@ export const nestUnderEarlyErrors = (
   return [...nested, ...typescript.filter((_, at) => owners[at] === -1)];
 };
 
-const packageTypeOf = (fileName: string, host: ts.CompilerHost): PackageType => {
-  const directory = fileName.slice(0, Math.max(fileName.lastIndexOf("/"), 0));
-  const manifest = `${directory}/package.json`;
+const packageTypeIn = (directory: string, host: ts.CompilerHost): PackageType => {
+  const manifest = join(directory, "package.json");
   if (host.fileExists(manifest)) {
     const parsed: unknown = JSON.parse(host.readFile(manifest) ?? "{}");
     const type = typeof parsed === "object" && parsed !== null && "type" in parsed ? parsed.type : undefined;
     return type === "module" ? "module" : type === "commonjs" ? "commonjs" : "none";
   }
-  return directory === "" || directory === fileName ? "none" : packageTypeOf(directory, host);
+  const parent = dirname(directory);
+  return parent === directory ? "none" : packageTypeIn(parent, host);
 };
+
+const absolute = (fileName: string, host: ts.CompilerHost): string => resolve(host.getCurrentDirectory(), fileName);
+
+const packageTypeOf = (fileName: string, host: ts.CompilerHost): PackageType => packageTypeIn(dirname(absolute(fileName, host)), host);
 
 const staticSpecifiers = (file: ts.SourceFile): readonly string[] =>
   file.statements.flatMap((statement) => {
@@ -108,7 +113,7 @@ const staticallyReached = (program: ts.Program, host: ts.CompilerHost, options: 
       file === undefined
         ? []
         : staticSpecifiers(file).flatMap((specifier) => {
-            const resolved = ts.resolveModuleName(specifier, file.fileName, options, host).resolvedModule;
+            const resolved = ts.resolveModuleName(specifier, absolute(file.fileName, host), options, host).resolvedModule;
             return resolved === undefined ? [] : [resolved.resolvedFileName];
           });
     return step(new Set([...seen, next]), [...rest, ...targets]);
@@ -129,10 +134,10 @@ const loaderFor = (
   };
   return (from, request): ModuleRecord | null => {
     if (request.json) {
-      const path = jsonPath(from.fileName, request.specifier);
+      const path = jsonPath(absolute(from.fileName, host), request.specifier);
       return path === null ? null : { kind: "json", fileName: path };
     }
-    const path = ts.resolveModuleName(request.specifier, from.fileName, options, host).resolvedModule?.resolvedFileName;
+    const path = ts.resolveModuleName(request.specifier, absolute(from.fileName, host), options, host).resolvedModule?.resolvedFileName;
     return path === undefined ? null : (modules.get(program.getSourceFile(path)?.fileName ?? path) ?? null);
   };
 };
