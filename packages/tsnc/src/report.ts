@@ -1,5 +1,5 @@
 import type { ArgsError, ErrorFormat } from "./args.js";
-import { abortingDiagnostic, plain, type Diagnostic } from "./diagnostic.js";
+import { abortingDiagnostic, diagnostic, type Diagnostic } from "./diagnostic.js";
 
 export const usage = `tsnc: TypeScript native compiler
 
@@ -40,7 +40,7 @@ export const renderArgsError = (error: ArgsError): string => {
   }
 };
 
-export const argsErrorDiagnostic = (error: ArgsError): Diagnostic => plain("error", renderArgsError(error));
+export const argsErrorDiagnostic = (error: ArgsError): Diagnostic => diagnostic("error", renderArgsError(error), null);
 
 export const formatDiagnostics = (format: ErrorFormat, diagnostics: readonly Diagnostic[]): string => {
   const errors = diagnostics.filter((diagnostic) => diagnostic.level === "error").length;

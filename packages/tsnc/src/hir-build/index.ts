@@ -7,7 +7,7 @@ import { ok, type Result } from "../result.js";
 import { convertModule, type HirSource } from "./convert.js";
 import { lowerModule } from "./lower.js";
 
-export type { Goal, HirSource, SourceKind } from "./convert.js";
+export type { Goal, HirSource, SourceKind, Strictness } from "./convert.js";
 export { INTRINSICS_MODULE } from "./convert.js";
 
 export const buildHir = (

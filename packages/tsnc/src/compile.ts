@@ -1,6 +1,6 @@
 import ts from "typescript";
 import type { Invocation } from "./args.js";
-import { fromTypeScript, plain, type Diagnostic } from "./diagnostic.js";
+import { diagnostic, fromTypeScript, type Diagnostic } from "./diagnostic.js";
 import { createFrontend } from "./frontend.js";
 import type { Result } from "./result.js";
 
@@ -12,7 +12,7 @@ export type CompilerHost = {
 export const compile = (invocation: Invocation, host: CompilerHost): readonly Diagnostic[] => {
   const configPath = host.findConfig(invocation.input);
   if (configPath === null) {
-    return [plain("error", `no tsconfig.json found for ${invocation.input}`)];
+    return [diagnostic("error", `no tsconfig.json found for ${invocation.input}`, null)];
   }
   const read = host.readConfig(configPath);
   if (read.kind === "err") return [fromTypeScript({ phase: "config", diagnostic: read.error })];
@@ -24,5 +24,5 @@ export const compile = (invocation: Invocation, host: CompilerHost): readonly Di
   });
   return result.kind === "diagnostics"
     ? result.diagnostics.map(fromTypeScript)
-    : [plain("error", "code generation is not implemented")];
+    : [diagnostic("error", "code generation is not implemented", null)];
 };

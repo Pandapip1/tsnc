@@ -49,11 +49,11 @@ export type Stmt =
 
 export type Hoisted = { readonly func: FuncId; readonly binding: BindingId; readonly span: Span };
 
-export type GlobalDeclSyntax = { readonly name: string; readonly kind: "function" | "let" | "const"; readonly fn: FuncId | null };
+export type GlobalFunction = { readonly name: string; readonly fn: FuncId };
 
 export type Prologue = {
   readonly hoisted: readonly Hoisted[];
-  readonly globals: readonly GlobalDeclSyntax[] | null;
+  readonly globals: readonly GlobalFunction[] | null;
   readonly span: Span;
 };
 

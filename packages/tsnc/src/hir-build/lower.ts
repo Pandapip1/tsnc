@@ -1,7 +1,7 @@
 import type { Binding, HBlock0, HFunc0, HInst0, HModule, HOp0, HTerm0, HType, Key as HKey } from "../ir/hir.js";
 import { resultType, T_CALLABLE, T_VALUE } from "../ir/hirTypes.js";
 import type { BindingId, BlockId, FuncId, Param, Span, StringId, ValueId } from "../ir/skeleton.js";
-import { bindingId, blockId, fileId, stringId, valueId } from "../ir/skeleton.js";
+import { blockId, fileId, stringId, valueId } from "../ir/skeleton.js";
 import type { IntrinsicDef } from "../ir/tables.js";
 import type { WithStrings } from "../ir/text.js";
 import type { ModuleSyntax } from "./convert.js";
@@ -432,8 +432,8 @@ const lowerFunc = (mc: ModuleCtx, fn: FuncSyntax): HFunc0 => {
   );
   const globals = fn.prologue.globals;
   if (globals !== null) {
-    const decls = globals.map((g) => ({ name: intern(mc.interner, g.name), kind: g.kind, fn: g.fn === null ? null : (closures.get(g.fn) ?? internal("global function without a closure")) }));
-    emit(st, fn.prologue.span, null, (r) => ({ op: "globalDeclare", decls: decls.map((d) => ({ name: d.name, kind: d.kind, fn: d.fn === null ? null : r(d.fn) })) }));
+    const decls = globals.map((g) => ({ name: intern(mc.interner, g.name), fn: closures.get(g.fn) ?? internal("global function without a closure") }));
+    emit(st, fn.prologue.span, null, (r) => ({ op: "globalDeclare", decls: decls.map((d) => ({ name: d.name, kind: "function" as const, fn: r(d.fn) })) }));
   }
   lowerStmts(st, fn.body, []);
   if (st.current !== null) {
@@ -460,7 +460,7 @@ const homeOf = (st: FuncState, b: BindingId): Binding["home"] => st.homes[b] ?? 
 export const lowerModule = (syntax: ModuleSyntax, intrinsics: readonly IntrinsicDef[]): WithStrings<HModule> => {
   const interner: Interner = { strings: [], index: new Map() };
   const files = syntax.files.map((f, i) => ({ id: fileId(i), path: intern(interner, f.path), importsIntrinsics: f.importsIntrinsics }));
-  const bindings = syntax.bindings.map((b, i): Binding => ({ id: bindingId(i), name: intern(interner, b.name), kind: b.kind, home: b.home }));
+  const bindings = syntax.bindings.map((b): Binding => ({ id: b.id, name: intern(interner, b.name), kind: b.kind, home: b.home }));
   const mc: ModuleCtx = { intrinsics, interner, homes: bindings.map((b) => b.home) };
   const generic = syntax.funcs.map((fn) => lowerFunc(mc, fn));
   return {

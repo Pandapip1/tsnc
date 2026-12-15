@@ -196,13 +196,15 @@ export const fromTypeScript = ({ phase, diagnostic }: PhasedDiagnostic): Diagnos
   return { ...partial, rendered: renderHuman(partial) };
 };
 
-export const plain = (level: Level, message: string): Diagnostic => {
+export type Location = { readonly file: ts.SourceFile; readonly start: number; readonly end: number };
+
+export const diagnostic = (level: Level, message: string, at: Location | null): Diagnostic => {
   const partial = {
     $message_type: "diagnostic",
     message,
     code: null,
     level,
-    spans: [],
+    spans: at === null ? [] : [spanOf(at.file, at.start, at.end - at.start, true)],
     children: [],
     negative: null,
   } as const;
@@ -210,17 +212,4 @@ export const plain = (level: Level, message: string): Diagnostic => {
 };
 
 export const abortingDiagnostic = (errors: number): Diagnostic =>
-  plain("error", `aborting due to ${errors} previous error${errors === 1 ? "" : "s"}`);
-
-export const atSpan = (level: Level, message: string, file: ts.SourceFile, start: number, end: number): Diagnostic => {
-  const partial = {
-    $message_type: "diagnostic",
-    message,
-    code: null,
-    level,
-    spans: [spanOf(file, start, end - start, true)],
-    children: [],
-    negative: null,
-  } as const;
-  return { ...partial, rendered: renderHuman(partial) };
-};
+  diagnostic("error", `aborting due to ${errors} previous error${errors === 1 ? "" : "s"}`, null);

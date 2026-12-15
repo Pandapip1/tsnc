@@ -75,21 +75,22 @@ const programOf = (files: ReadonlyMap<string, string>): ts.Program => {
 
 const SCRIPT: SourceKind = { goal: "script", strictness: "strict" };
 const SLOPPY: SourceKind = { goal: "script", strictness: "spec" };
-const MODULE: SourceKind = { goal: "module", strictness: "strict" };
+const MODULE: SourceKind = { goal: "module" };
 
-const build = (source: string, kind: SourceKind, path = `${DIR}/main.ts`) => {
+const build = (source: string, kind: SourceKind, modulePath = "src/main.ts") => {
+  const path = `${DIR}/${modulePath}`;
   const program = programOf(new Map([[path, source], [DECL_PATH, DECLARATIONS]]));
   const file = program.getSourceFile(path);
   assert.ok(file !== undefined);
-  return { result: buildHir([{ file, kind }], program.getTypeChecker(), INTRINSICS), program };
+  return { result: buildHir([{ file, modulePath, kind }], program.getTypeChecker(), INTRINSICS), program };
 };
 
 const typeErrors = (program: ts.Program): readonly string[] =>
   ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
 
-const hirOf = (source: string, kind: SourceKind, path?: string): string => {
-  const { result, program } = build(source, kind, path);
-  assert.deepEqual(typeErrors(program), []);
+const hirOf = (source: string, kind: SourceKind, modulePath?: string, typeChecked = true): string => {
+  const { result, program } = build(source, kind, modulePath);
+  if (typeChecked) assert.deepEqual(typeErrors(program), []);
   assert.equal(result.kind, "ok", result.kind === "err" ? result.error.map((d) => d.message).join("\n") : "");
   if (result.kind !== "ok") return "";
   assert.deepEqual(verifyHirModule(result.value.module, { strings: result.value.strings, intrinsics: INTRINSICS }), []);
@@ -113,6 +114,8 @@ const PARAMS = "%0: js(prims={} obj=callable), %1: value, %2: value";
 const NUMBER = "hint=js(prims={int32,double} obj=none)";
 const BOOLEAN = "hint=js(prims={boolean} obj=none)";
 const STRING = "hint=js(prims={string} obj=none)";
+const OBJECT = "hint=js(prims={} obj=anyObject)";
+const CALLABLE = "hint=js(prims={} obj=callable)";
 
 describe("frontend to HIR₀", () => {
   test("the U1 skeleton program", () => {
@@ -120,11 +123,11 @@ describe("frontend to HIR₀", () => {
     assert.equal(
       hirOf(source, SCRIPT),
       expected(
-        ["/virtual/main.ts", "console", "log", "a", "b"],
-        ['(id=file0 path=s"/virtual/main.ts" importsIntrinsics=false)'],
+        ["src/main.ts", "console", "log", "a", "b"],
+        ['(id=file0 path=s"src/main.ts" importsIntrinsics=false)'],
         [],
         [
-          `func fn0 stage=generic name=s"/virtual/main.ts" kind=script restParam=false captures=[] span=@0:0..44 {
+          `func fn0 stage=generic name=s"src/main.ts" kind=script restParam=false captures=[] span=@0:0..44 {
   params (${PARAMS})
   resumePoints [
     (id=r0 block=b0 after=0 live=[]),
@@ -140,14 +143,14 @@ describe("frontend to HIR₀", () => {
   ]
 b0: handler=none
   globalDeclare decls=[] @0:0..44
-  %3 = globalLoad s"console", false @0:0..7
-  %4 = getProp %3 key=name(s=s"log") @0:0..11
+  %3 = globalLoad s"console", false ${OBJECT} @0:0..7
+  %4 = getProp %3 key=name(s=s"log") ${CALLABLE} @0:0..11
   %5 = number 1 @0:12..13
   %6 = number 2 @0:16..17
   %7 = binary "+", %5, %6 ${NUMBER} @0:12..17
   %8 = call %4, %3 args=[(v=%7 spread=false)] @0:0..18
-  %9 = globalLoad s"console", false @0:20..27
-  %10 = getProp %9 key=name(s=s"log") @0:20..31
+  %9 = globalLoad s"console", false ${OBJECT} @0:20..27
+  %10 = getProp %9 key=name(s=s"log") ${CALLABLE} @0:20..31
   %11 = string s"a" @0:32..35
   %12 = string s"b" @0:38..41
   %13 = binary "+", %11, %12 ${STRING} @0:32..41
@@ -166,11 +169,11 @@ b0: handler=none
     assert.equal(
       hirOf(source, SCRIPT),
       expected(
-        ["/virtual/main.ts", "count", "n", "i"],
-        ['(id=file0 path=s"/virtual/main.ts" importsIntrinsics=false)'],
+        ["src/main.ts", "count", "n", "i"],
+        ['(id=file0 path=s"src/main.ts" importsIntrinsics=false)'],
         ['(id=bind0 name=s"count" kind=function home=global)', '(id=bind1 name=s"n" kind=param home=ssa)', '(id=bind2 name=s"i" kind=let home=ssa)'],
         [
-          `func fn0 stage=generic name=s"/virtual/main.ts" kind=script restParam=false captures=[] span=@0:0..102 {
+          `func fn0 stage=generic name=s"src/main.ts" kind=script restParam=false captures=[] span=@0:0..102 {
   params (${PARAMS})
   resumePoints [
     (id=r0 block=b0 after=0 live=[]),
@@ -181,7 +184,7 @@ b0: handler=none
 b0: handler=none
   %3 = closure fn1 captures=[] home=none @0:0..91
   globalDeclare decls=[(name=s"count" kind=function fn=%3)] @0:0..102
-  %4 = globalLoad s"count", false @0:92..97
+  %4 = globalLoad s"count", false ${CALLABLE} @0:92..97
   %5 = number 3 @0:98..99
   %6 = undefined @0:92..100
   %7 = call %4, %6 args=[(v=%5 spread=false)] ${NUMBER} @0:92..100
@@ -219,7 +222,7 @@ b3: handler=none
   });
 
   const CALLS = "function id(a) {\n  return a;\n}\nfunction call(b) {\n  return id(b);\n}\ncall(1);\n";
-  const callsTop = `func fn0 stage=generic name=s"/virtual/main.js" kind=script restParam=false captures=[] span=@0:0..77 {
+  const callsTop = `func fn0 stage=generic name=s"src/main.js" kind=script restParam=false captures=[] span=@0:0..77 {
   params (${PARAMS})
   resumePoints [
     (id=r0 block=b0 after=0 live=[]),
@@ -231,7 +234,7 @@ b0: handler=none
   %3 = closure fn1 captures=[] home=none @0:0..30
   %4 = closure fn2 captures=[] home=none @0:31..67
   globalDeclare decls=[(name=s"id" kind=function fn=%3), (name=s"call" kind=function fn=%4)] @0:0..77
-  %5 = globalLoad s"call", false @0:68..72
+  %5 = globalLoad s"call", false ${CALLABLE} @0:68..72
   %6 = number 1 @0:73..74
   %7 = undefined @0:68..75
   %8 = call %5, %7 args=[(v=%6 spread=false)] @0:68..75
@@ -240,8 +243,8 @@ b0: handler=none
 }
 `;
   const callsTables = [
-    ["/virtual/main.js", "id", "call", "a", "b"],
-    ['(id=file0 path=s"/virtual/main.js" importsIntrinsics=false)'],
+    ["src/main.js", "id", "call", "a", "b"],
+    ['(id=file0 path=s"src/main.js" importsIntrinsics=false)'],
     [
       '(id=bind0 name=s"id" kind=function home=global)',
       '(id=bind1 name=s"call" kind=function home=global)',
@@ -261,7 +264,7 @@ b0: handler=none
 
   test("a call in tail position of strict code is a tailCall terminator", () => {
     assert.equal(
-      hirOf(CALLS, SCRIPT, `${DIR}/main.js`),
+      hirOf(CALLS, SCRIPT, "src/main.js"),
       expected(...callsTables, [
         callsTop,
         idFunc(true),
@@ -272,7 +275,7 @@ b0: handler=none
     (id=r1 block=b0 after=1 live=[%3, %4])
   ]
 b0: handler=none
-  %4 = globalLoad s"id", false @0:59..61
+  %4 = globalLoad s"id", false ${CALLABLE} @0:59..61
   %5 = undefined @0:59..64
   tailCall %4, %5 args=[(v=%3 spread=false)]
 }
@@ -283,7 +286,7 @@ b0: handler=none
 
   test("the same call in sloppy code is a call and a return", () => {
     assert.equal(
-      hirOf(CALLS, SLOPPY, `${DIR}/main.js`),
+      hirOf(CALLS, SLOPPY, "src/main.js"),
       expected(...callsTables, [
         callsTop,
         idFunc(false),
@@ -295,7 +298,7 @@ b0: handler=none
     (id=r2 block=b0 after=3 live=[%6])
   ]
 b0: handler=none
-  %4 = globalLoad s"id", false @0:59..61
+  %4 = globalLoad s"id", false ${CALLABLE} @0:59..61
   %5 = undefined @0:59..64
   %6 = call %4, %5 args=[(v=%3 spread=false)] @0:59..64
   return %6
@@ -311,11 +314,11 @@ b0: handler=none
     assert.equal(
       hirOf(source, MODULE),
       expected(
-        ["/virtual/main.ts", "x", "i"],
-        ['(id=file0 path=s"/virtual/main.ts" importsIntrinsics=true)'],
+        ["src/main.ts", "x", "i"],
+        ['(id=file0 path=s"src/main.ts" importsIntrinsics=true)'],
         ['(id=bind0 name=s"x" kind=let home=ssa)', '(id=bind1 name=s"i" kind=let home=ssa)'],
         [
-          `func fn0 stage=generic name=s"/virtual/main.ts" kind=module(topLevelAwait=false) restParam=false captures=[] span=@0:0..145 {
+          `func fn0 stage=generic name=s"src/main.ts" kind=module(topLevelAwait=false) restParam=false captures=[] span=@0:0..145 {
   params (${PARAMS})
   resumePoints [
     (id=r0 block=b0 after=0 live=[]),
@@ -354,26 +357,83 @@ b4: handler=none
     );
   });
 
-  test("if without else joins in a phi; code after return makes no blocks", () => {
-    const { result } = build(
-      "function f(c: boolean) {\n  let v = 1;\n  if (c) {\n    v = 2;\n  }\n  for (;;) {\n    if (c) break;\n    continue;\n  }\n  return v;\n  v = 3;\n}\nf(true);\n",
-      SCRIPT,
+  test("if without else joins in a phi; a loop with break and continue; code after return makes no blocks", () => {
+    const source =
+      "function f(c: boolean) {\n  let v = 1;\n  if (c) {\n    v = 2;\n  }\n  for (;;) {\n    if (c) break;\n    continue;\n  }\n  return v;\n  v = 3;\n}\nf(true);\n";
+    assert.equal(
+      hirOf(source, SCRIPT, "src/main.ts", false),
+      expected(
+        ["src/main.ts", "f", "c", "v"],
+        ['(id=file0 path=s"src/main.ts" importsIntrinsics=false)'],
+        ['(id=bind0 name=s"f" kind=function home=global)', '(id=bind1 name=s"c" kind=param home=ssa)', '(id=bind2 name=s"v" kind=let home=ssa)'],
+        [
+          `func fn0 stage=generic name=s"src/main.ts" kind=script restParam=false captures=[] span=@0:0..145 {
+  params (${PARAMS})
+  resumePoints [
+    (id=r0 block=b0 after=0 live=[]),
+    (id=r1 block=b0 after=2 live=[]),
+    (id=r2 block=b0 after=3 live=[%4]),
+    (id=r3 block=b0 after=6 live=[])
+  ]
+b0: handler=none
+  %3 = closure fn1 captures=[] home=none @0:0..135
+  globalDeclare decls=[(name=s"f" kind=function fn=%3)] @0:0..145
+  %4 = globalLoad s"f", false ${CALLABLE} @0:136..137
+  %5 = bool true @0:138..142
+  %6 = undefined @0:136..143
+  %7 = call %4, %6 args=[(v=%5 spread=false)] ${NUMBER} @0:136..143
+  %8 = undefined @0:0..145
+  return %8
+}
+`,
+          `func fn1 stage=generic name=s"f" kind=normal(strict=true thisMode=strict constructorKind=base) restParam=false captures=[] span=@0:0..135 {
+  params (${PARAMS}, %3: value)
+  resumePoints [
+    (id=r0 block=b0 after=0 live=[%3]),
+    (id=r1 block=b3 after=0 live=[%3, %7])
+  ]
+b0: handler=none
+  %4 = number 1 @0:35..36
+  %5 = toBoolean %3 @0:44..45
+  branch %5, b1, b2
+b1: handler=none
+  %6 = number 2 @0:57..58
+  jump b2
+b2: handler=none
+  %7 = phi value [b0: %4, b1: %6]
+  jump b3
+b3: handler=none
+  %8 = toBoolean %3 @0:85..86
+  branch %8, b4, b5
+b4: handler=none
+  jump b6
+b5: handler=none
+  jump b3
+b6: handler=none
+  return %7
+}
+`,
+        ],
+      ),
     );
+  });
+
+  test("type-only exports lower to nothing", () => {
+    const { result } = build("export interface I {\n  a: number;\n}\nexport type T = number;\nconsole.log(1);\n", MODULE);
     assert.equal(result.kind, "ok");
     if (result.kind !== "ok") return;
     assert.deepEqual(verifyHirModule(result.value.module, { strings: result.value.strings, intrinsics: INTRINSICS }), []);
-    const f = result.value.module.generic[1];
-    assert.ok(f !== undefined);
-    const phis = f.graph.blocks.flatMap((b) => b.join);
-    assert.equal(phis.length, 1);
-    assert.equal(f.graph.blocks.flatMap((b) => b.insts).filter((i) => i.op.op === "number").length, 2);
+    assert.deepEqual(
+      result.value.module.generic.flatMap((f) => f.graph.blocks.flatMap((b) => b.insts.map((i) => i.op.op))),
+      ["globalLoad", "getProp", "number", "call", "undefined"],
+    );
   });
 });
 
 type Expectation = { readonly message: string; readonly text: string };
 
-const errorsOf = (source: string, kind: SourceKind, path?: string): readonly Expectation[] => {
-  const { result } = build(source, kind, path);
+const errorsOf = (source: string, kind: SourceKind, modulePath?: string): readonly Expectation[] => {
+  const { result } = build(source, kind, modulePath);
   assert.equal(result.kind, "err");
   if (result.kind !== "err") return [];
   return result.error.map((d) => {
@@ -388,14 +448,22 @@ const nyi = (construct: string, text: string): Expectation => ({ message: `not y
 describe("constructs outside the U1 subset are D126 errors", () => {
   const cases: readonly (readonly [string, string, SourceKind, readonly Expectation[]])[] = [
     ["var", "var x = 1;\n", SCRIPT, [nyi("var declaration", "var x = 1")]],
+    ["script-level let and const", "let x = 1;\nconst y = 2;\n", SCRIPT, [nyi("script-level lexical binding", "x = 1"), nyi("script-level lexical binding", "y = 2")]],
+    [
+      "a JS parameter passed to a machine operand (HB3)",
+      'import { add32 } from "tsnc:intrinsics";\nimport type { i32 } from "tsnc:intrinsics";\nfunction f(x: i32) {\n  return add32(x, x);\n}\n',
+      MODULE,
+      [nyi("conversion from a JS value to i32", "x"), nyi("conversion from a JS value to i32", "x"), nyi("conversion from i32 to a JS value", "add32(x, x)")],
+    ],
+    ["module-level self-recursion (HB4)", "function f(n: number): number {\n  return f(n);\n}\n", MODULE, [nyi("closure capture of f", "f")]],
     ["class", "class A {}\n", SCRIPT, [nyi("class declaration", "class A {}")]],
-    ["arrow function", "const f = () => 1;\n", SCRIPT, [nyi("arrow function", "() => 1")]],
-    ["object literal", "const o = {};\n", SCRIPT, [nyi("object literal expression", "{}")]],
-    ["array literal", "const a = [1];\n", SCRIPT, [nyi("array literal expression", "[1]")]],
-    ["template", "const s = `t`;\n", SCRIPT, [nyi("no substitution template literal", "`t`")]],
-    ["increment", "let n = 0;\nn++;\n", SCRIPT, [nyi("increment", "n++")]],
-    ["logical and", "const b = true && false;\n", SCRIPT, [nyi("&& operator", "&&")]],
-    ["property assignment", "const g = globalThis;\ng.x = 1;\n", SCRIPT, [nyi("property assignment", "g.x")]],
+    ["arrow function", "const f = () => 1;\n", MODULE, [nyi("arrow function", "() => 1")]],
+    ["object literal", "const o = {};\n", MODULE, [nyi("object literal expression", "{}")]],
+    ["array literal", "const a = [1];\n", MODULE, [nyi("array literal expression", "[1]")]],
+    ["template", "const s = `t`;\n", MODULE, [nyi("no substitution template literal", "`t`")]],
+    ["increment", "let n = 0;\nn++;\n", MODULE, [nyi("increment", "n++")]],
+    ["logical and", "const b = true && false;\n", MODULE, [nyi("&& operator", "&&")]],
+    ["property assignment", "const g = globalThis;\ng.x = 1;\n", MODULE, [nyi("property assignment", "g.x")]],
     ["this", "function f() {\n  return this;\n}\n", SLOPPY, [nyi("this", "this")]],
     ["arguments", "function f() {\n  return arguments;\n}\n", SLOPPY, [nyi("arguments object", "arguments")]],
     ["closure capture", "function f() {\n  let y = 1;\n  function g() {\n    return y;\n  }\n  return g();\n}\n", SCRIPT, [nyi("closure capture of y", "y")]],
@@ -409,12 +477,12 @@ describe("constructs outside the U1 subset are D126 errors", () => {
       "every error in a file",
       "var a = 1;\nconsole.log(a);\nclass B {}\nlet c = [a];\n",
       SCRIPT,
-      [nyi("var declaration", "var a = 1"), nyi("class declaration", "class B {}"), nyi("array literal expression", "[a]")],
+      [nyi("var declaration", "var a = 1"), nyi("class declaration", "class B {}"), nyi("script-level lexical binding", "c = [a]"), nyi("array literal expression", "[a]")],
     ],
   ];
   for (const [name, source, kind, want] of cases) test(name, () => assert.deepEqual(errorsOf(source, kind), want));
 
   test("a read before initialisation in a JS file", () => {
-    assert.deepEqual(errorsOf("{\n  y;\n  let y = 1;\n}\n", SLOPPY, `${DIR}/main.js`), [nyi("read of y before its initialisation", "y")]);
+    assert.deepEqual(errorsOf("{\n  y;\n  let y = 1;\n}\n", SLOPPY, "src/main.js"), [nyi("read of y before its initialisation", "y")]);
   });
 });
