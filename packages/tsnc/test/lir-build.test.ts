@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { CELL_KINDS, parseHir, parseLir, verifyHirModule, verifyLirModule } from "../src/ir/index.js";
 import type { HFunc0, IntrinsicDef, IntrinsicId } from "../src/ir/index.js";
-import { argIndex } from "tsnc-intrinsics/def";
+import { INTRINSICS as TABLE, INTRINSICS_BY_NAME } from "tsnc-intrinsics/table";
 import { lowerModule } from "../src/lir-build/index.js";
 import type { LowerError, RuntimeDecl } from "../src/lir-build/index.js";
 
@@ -69,14 +69,22 @@ const INTRINSICS: readonly IntrinsicDef[] = [
   },
   {
     id: 2 as IntrinsicId,
-    name: "addOp32",
+    name: "sample_c",
     params: [
       { k: "machine", m: "i32" },
       { k: "machine", m: "i32" },
     ],
     result: { k: "machine", m: "i32" },
-    effects: { throws: false, allocates: false, reads: false, writes: false },
-    lower: { k: "lop", template: { op: "iarith", o: "add", a: argIndex(0), b: argIndex(1) } },
+    effects: { throws: false, allocates: false, reads: true, writes: true },
+    lower: { k: "c", symbol: "sample_c" },
+  },
+  {
+    id: 3 as IntrinsicId,
+    name: "sample_exit",
+    params: [{ k: "machine", m: "i32" }],
+    result: { k: "never" },
+    effects: { throws: false, allocates: false, reads: true, writes: true },
+    lower: { k: "c", symbol: "sample_exit" },
   },
 ];
 
@@ -127,6 +135,7 @@ const lirModule = (
   importsIntrinsics = false,
   strings: readonly string[] = ["f"],
   staticCells: readonly string[] = [],
+  externals: readonly string[] = [],
 ): string => `lir
 strings [${[...strings, ...runtimeNames].map((s) => `s${JSON.stringify(s)}`).join(", ")}]
 files [(id=file0 path=s"f" importsIntrinsics=${importsIntrinsics} package=s"f" version=s"f")]
@@ -135,7 +144,7 @@ icSites []
 layouts []
 staticCells [${staticCells.map((s) => `string(s=s${JSON.stringify(s)})`).join(", ")}]
 runtimeFns [${runtimeNames.map((n, i) => `(id=rt${i} name=s"${n}" ${RUNTIME_ROWS[n]!})`).join(", ")}]
-externals []
+externals [${externals.join(", ")}]
 resumePoints []
 ${funcs.join("")}`;
 
@@ -158,22 +167,34 @@ const prologue = (declared: number): string => {
 
 const int32 = (i: number): string => `${0xfffe_0000_0000_0000n | BigInt.asUintN(32, BigInt(i))}`;
 
-const lower = (hir: string, runtime: ReadonlyMap<string, RuntimeDecl> = RUNTIME) => {
+const lower = (hir: string, runtime: ReadonlyMap<string, RuntimeDecl> = RUNTIME, intrinsics: readonly IntrinsicDef[] = INTRINSICS) => {
   const { strings, module } = parseHir(hir);
-  assert.deepEqual(verifyHirModule(module, { strings, intrinsics: INTRINSICS }), []);
-  return lowerModule({ strings, module, runtime, intrinsics: INTRINSICS, symbolOf });
+  assert.deepEqual(verifyHirModule(module, { strings, intrinsics }), []);
+  return lowerModule({ strings, module, runtime, intrinsics, symbolOf });
 };
 
-const lowersTo = (hir: string, lir: string): void => {
-  const r = lower(hir);
+const lowered = (hir: string, intrinsics: readonly IntrinsicDef[]) => {
+  const r = lower(hir, RUNTIME, intrinsics);
   assert.equal(r.kind, "ok", r.kind === "err" ? JSON.stringify(r.error) : "");
-  if (r.kind !== "ok") return;
-  assert.deepEqual(verifyLirModule(r.value.module, { strings: r.value.strings, intrinsics: INTRINSICS }), []);
-  assert.deepEqual(r.value, parseLir(lir));
+  if (r.kind !== "ok") throw new Error("not lowered");
+  return { value: r.value, diagnostics: verifyLirModule(r.value.module, { strings: r.value.strings, intrinsics }) };
 };
 
-const failsWith = (hir: string, errors: readonly LowerError[], runtime: ReadonlyMap<string, RuntimeDecl> = RUNTIME): void => {
-  const r = lower(hir, runtime);
+const lowersTo = (hir: string, lir: string, intrinsics: readonly IntrinsicDef[] = INTRINSICS): void => {
+  const { value, diagnostics } = lowered(hir, intrinsics);
+  assert.deepEqual(diagnostics, []);
+  assert.deepEqual(value, parseLir(lir));
+};
+
+const intr = (name: string): string => `intr${INTRINSICS_BY_NAME.get(name)!.id}`;
+
+const failsWith = (
+  hir: string,
+  errors: readonly LowerError[],
+  runtime: ReadonlyMap<string, RuntimeDecl> = RUNTIME,
+  intrinsics: readonly IntrinsicDef[] = INTRINSICS,
+): void => {
+  const r = lower(hir, runtime, intrinsics);
   assert.deepEqual(r, { kind: "err", error: errors });
 };
 
@@ -420,6 +441,158 @@ b1(): normal
   });
 });
 
+describe("lop intrinsics fill their template (D164)", () => {
+  test("every template kind of the real table becomes its LIR op with the call's operands", () => {
+    lowersTo(
+      hirModule(
+        [
+          hirFn(
+            0,
+            "script",
+            3,
+            `b0: handler=none
+  %3 = machineInt i32, 6 @0:0..1
+  %4 = machineInt i32, 7 @0:0..1
+  %5 = intrinsic ${intr("add32")} args=[%3, %4] @0:1..2
+  %6 = intrinsic ${intr("slt32")} args=[%5, %4] @0:1..2
+  %7 = intrinsic ${intr("sitofpI32ToF64")} args=[%5] @0:2..3
+  %8 = intrinsic ${intr("fadd64")} args=[%7, %7] @0:2..3
+  %9 = intrinsic ${intr("fneg64")} args=[%8] @0:2..3
+  %10 = intrinsic ${intr("foeq64")} args=[%8, %9] @0:2..3
+  %11 = machineInt i64, 4096 @0:3..4
+  %12 = intrinsic ${intr("intToPtrI64ToPtr")} args=[%11] @0:3..4
+  %13 = intrinsic ${intr("load32")} args=[%12] @0:4..5
+  intrinsic ${intr("store32")} args=[%12, %13] @0:4..5
+  %14 = intrinsic ${intr("loadRefObject")} args=[%12] @0:5..6
+  intrinsic ${intr("storeRefObject")} args=[%12, %14] @0:5..6
+  %15 = intrinsic ${intr("loadShapeObject")} args=[%14] @0:6..7
+  %16 = intrinsic ${intr("boxRefObject")} args=[%14] @0:6..7
+  %17 = intrinsic ${intr("isInt32")} args=[%16] @0:7..8
+  %18 = intrinsic ${intr("boxInt32")} args=[%5] @0:8..9
+  %19 = intrinsic ${intr("boxBool")} args=[%6] @0:8..9
+  %20 = intrinsic ${intr("boxF64")} args=[%8] @0:8..9
+  return %16`,
+          ),
+        ],
+        true,
+      ),
+      lirModule(
+        [],
+        [
+          lirFn(
+            0,
+            0,
+            `${prologue(0)}
+b1(): normal
+  %3 = int i32, 6 @0:0..1
+  %4 = int i32, 7 @0:0..1
+  %5 = iarith add, %3, %4 @0:1..2
+  %6 = icmp slt, %5, %4 @0:1..2
+  %7 = conv sitofp, %5 to=f64 @0:2..3
+  %8 = farith add, %7, %7 @0:2..3
+  %9 = farith neg, %8, none @0:2..3
+  %10 = fcmp oeq, %8, %9 @0:2..3
+  %11 = int i64, 4096 @0:3..4
+  %12 = conv intToPtr, %11 to=raw @0:3..4
+  %13 = loadRaw %12, 0 ty=i32 @0:4..5
+  storeRaw %12, 0, %13 @0:4..5
+  %14 = loadRawOwned %12, 0 ty=ref(kinds=[object]) @0:5..6
+  storeRawOwned %12, 0, %14 @0:5..6
+  %15 = loadShape %14 @0:6..7
+  %16 = boxRef %14 @0:6..7
+  %17 = tagTest %16, int32 @0:7..8
+  %18 = boxInt32 %5 @0:8..9
+  %19 = boxBool %6 @0:8..9
+  %20 = boxF64 %8 @0:8..9
+  return %16`,
+          ),
+        ],
+        true,
+      ),
+      TABLE,
+    );
+  });
+
+  test("an unbox row is not yet implemented until a branch can supply its tag proof (D126, LW3)", () => {
+    const span = (start: number, end: number): LowerError["span"] => ({ file: 0, start, end }) as LowerError["span"];
+    failsWith(
+      hirModule(
+        [
+          hirFn(
+            0,
+            "script",
+            3,
+            `b0: handler=none
+  %3 = intrinsic ${intr("unboxInt32")} args=[%1] @0:1..2
+  %4 = intrinsic ${intr("unboxF64")} args=[%1] @0:2..3
+  %5 = intrinsic ${intr("unboxBool")} args=[%1] @0:3..4
+  %6 = intrinsic ${intr("unboxRefObject")} args=[%1] @0:4..5
+  return %1`,
+          ),
+        ],
+        true,
+      ),
+      [
+        { k: "notYetImplemented", construct: "unboxInt32 intrinsic", span: span(1, 2) },
+        { k: "notYetImplemented", construct: "unboxF64 intrinsic", span: span(2, 3) },
+        { k: "notYetImplemented", construct: "unboxBool intrinsic", span: span(3, 4) },
+        { k: "notYetImplemented", construct: "unboxRef intrinsic", span: span(4, 5) },
+      ],
+      RUNTIME,
+      TABLE,
+    );
+  });
+});
+
+describe("C intrinsics are External calls (D168)", () => {
+  test("each C row becomes an invoke of one External per symbol; a never-returning one ends in a trap (D201)", () => {
+    lowersTo(
+      hirModule(
+        [
+          hirFn(
+            0,
+            "script",
+            3,
+            `b0: handler=none
+  %3 = machineInt i32, 1 @0:1..2
+  %4 = intrinsic intr2 args=[%3, %3] @0:2..3
+  %5 = intrinsic intr2 args=[%4, %3] @0:3..4
+  intrinsic intr3 args=[%5] @0:4..5
+  unreachable`,
+          ),
+        ],
+        true,
+      ),
+      lirModule(
+        [],
+        [
+          lirFn(
+            0,
+            0,
+            `${prologue(0)}
+b1(): normal
+  %3 = int i32, 1 @0:1..2
+  invoke callee=external(sym=(mangled="sample_c")) args=[%3, %3] normal=b2() unwind=none
+b2(%4: i32): normal
+  invoke callee=external(sym=(mangled="sample_c")) args=[%4, %3] normal=b3() unwind=none
+b3(%5: i32): normal
+  invoke callee=external(sym=(mangled="sample_exit")) args=[%5] normal=b4() unwind=none
+b4(): normal
+  trap unreachable`,
+          ),
+        ],
+        true,
+        ["f"],
+        [],
+        [
+          '(sym=(mangled="sample_c") sig=(params=[(ty=i32 conv=borrowed), (ty=i32 conv=borrowed)] ret=(ty=i32 conv=owned)) mayThrow=false)',
+          '(sym=(mangled="sample_exit") sig=(params=[(ty=i32 conv=borrowed)] ret=none) mayThrow=false)',
+        ],
+      ),
+    );
+  });
+});
+
 describe("strings through static cells (D150)", () => {
   test("string constants, property names and global names share one string cell per distinct string", () => {
     const strings = ["f", "console", "log", "a", "b"];
@@ -550,11 +723,6 @@ b0: handler=none entry=(func=fn0 resume=r0) origin=none
         ],
       }),
       errors: [nyi("speculated function")],
-    },
-    {
-      name: "intrinsic lowered to a LIR op",
-      hir: hirModule([hirFn(0, "script", 3, "b0: handler=none\n  %3 = machineInt i32, 1 @0:1..2\n  %4 = intrinsic intr2 args=[%3, %3] @0:2..3\n  return %1")], true),
-      errors: [nyi("intrinsic lowered to a LIR op", at(2, 3))],
     },
     {
       name: "spread arguments",

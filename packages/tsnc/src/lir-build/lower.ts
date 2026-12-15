@@ -2,6 +2,8 @@ import { blockId, funcId, operandUses, runtimeFnId, staticCellId, stringId, valu
 import type {
   BlockId,
   BlockKind,
+  Callee,
+  External,
   HBlock0,
   HFunc0,
   HInst0,
@@ -35,6 +37,8 @@ import { err, ok } from "../result.js";
 import type { Result } from "../result.js";
 import { EMPTY_BITS, FALSE_BITS, NULL_BITS, numberBits, numberValueBits, TRUE_BITS, UNDEFINED_BITS } from "./encoding.js";
 import { genericLowering } from "./generic.js";
+import { fillLop } from "./lop.js";
+import type { LopTemplate } from "tsnc-intrinsics/def";
 import type { RtArg } from "./generic.js";
 import { renameBlock } from "./renumber.js";
 
@@ -92,6 +96,31 @@ const runtimeRegistry = (): Runtime => {
   };
 };
 
+type Externals = {
+  readonly add: (ext: External) => Symbol_;
+  readonly rows: () => readonly External[];
+};
+
+const externalRegistry = (): Externals => {
+  const rows: External[] = [];
+  return {
+    add: (ext) => {
+      if (!rows.some((r) => r.sym.mangled === ext.sym.mangled)) rows.push(ext);
+      return ext.sym;
+    },
+    rows: () => rows,
+  };
+};
+
+const cExternal = (def: IntrinsicDef, symbol: string): External => ({
+  sym: { mangled: symbol },
+  sig: {
+    params: def.params.map((p) => ({ ty: fromMachineOrJsL(p), conv: "borrowed" as const })),
+    ret: def.result === null || def.result.k === "never" ? null : { ty: fromMachineOrJsL(def.result), conv: "owned" },
+  },
+  mayThrow: def.effects.throws,
+});
+
 type Strings = {
   readonly cellOf: (s: StringId) => StaticCellId;
   readonly cells: () => readonly StaticCell[];
@@ -119,6 +148,8 @@ type PreBlock = {
 };
 
 const PROLOGUE_GROUP = -1;
+
+const UNBOX_TEMPLATES: ReadonlySet<LopTemplate["op"]> = new Set(["unboxInt32", "unboxF64", "unboxBool", "unboxRef"]);
 
 const MACHINE_INT_BITS: Readonly<Record<MachineIntType, IntBits>> = { i1: 1, i8: 8, i16: 16, i32: 32, i64: 64 };
 
@@ -185,7 +216,7 @@ const unsupportedKind = (func: HFunc0): string | null => {
   }
 };
 
-const lowerFunc = (input: LowerInput, runtime: Runtime, strings: Strings, func: HFunc0, errors: LowerError[]): LFunc | null => {
+const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, strings: Strings, func: HFunc0, errors: LowerError[]): LFunc | null => {
   const errorsBefore = errors.length;
   const notYet = (construct: string, span: Span): void => {
     errors.push({ k: "notYetImplemented", construct, span });
@@ -260,6 +291,11 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, strings: Strings, func: 
           return constant(span, { op: "staticCell", cell: strings.cellOf(a.s) });
       }
     };
+    const invoke = (callee: Callee, args: readonly ValueId[], ret: LType | null, result: ValueId | null): void => {
+      const cont = newBlock(ret === null ? [] : [{ id: result ?? fresh(), ty: ret }], bi);
+      blocks[cur]!.term = { t: "invoke", callee, args, normal: { to: blockId(cont), args: [] }, unwind: null };
+      cur = blockId(cont);
+    };
     const callRuntime = (name: string, args: readonly RtArg[], result: ValueId | null, span: Span): void => {
       const decl = input.runtime.get(name);
       if (decl === undefined) {
@@ -273,12 +309,8 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, strings: Strings, func: 
       }
       const values = args.map((a) => argValue(a, span));
       const fn = runtime.idOf(name, decl);
-      const out = ret === null ? null : (result ?? fresh());
-      if (decl.mayThrow || decl.mayCallJs) {
-        const cont = newBlock(out === null || ret === null ? [] : [{ id: out, ty: ret.ty }], bi);
-        blocks[cur]!.term = { t: "invoke", callee: { k: "runtime", fn }, args: values, normal: { to: blockId(cont), args: [] }, unwind: null };
-        cur = blockId(cont);
-      } else emit(out, span, { op: "callRuntimeNT", fn, args: values });
+      if (decl.mayThrow || decl.mayCallJs) invoke({ k: "runtime", fn }, values, ret === null ? null : ret.ty, result);
+      else emit(ret === null ? null : (result ?? fresh()), span, { op: "callRuntimeNT", fn, args: values });
     };
     const lowerInst = (inst: HInst0): void => {
       const op = inst.op;
@@ -309,9 +341,14 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, strings: Strings, func: 
             case "runtime":
               return callRuntime(def.lower.name, op.args.map((v) => ({ k: "operand", v })), inst.result, inst.span);
             case "lop":
-              return notYet("intrinsic lowered to a LIR op", inst.span);
+              return UNBOX_TEMPLATES.has(def.lower.template.op)
+                ? notYet(`${def.lower.template.op} intrinsic`, inst.span)
+                : emit(inst.result, inst.span, fillLop(def.lower.template, op.args));
+            case "c": {
+              const ext = cExternal(def, def.lower.symbol);
+              return invoke({ k: "external", sym: externals.add(ext) }, op.args, ext.sig.ret === null ? null : ext.sig.ret.ty, inst.result);
+            }
           }
-          break;
         }
         default: {
           const g = genericLowering(op);
@@ -372,12 +409,13 @@ export const lowerModule = (input: LowerInput): Result<WithStrings<LModule>, rea
   const errors: LowerError[] = [];
   const runtime = runtimeRegistry();
   const cells = stringCells();
+  const externals = externalRegistry();
   const funcs = input.module.funcs.map((f): LFunc | null => {
     if (f.stage === "speculated") {
       errors.push({ k: "notYetImplemented", construct: "speculated function", span: f.span });
       return null;
     }
-    return lowerFunc(input, runtime, cells, f, errors);
+    return lowerFunc(input, runtime, externals, cells, f, errors);
   });
   if (errors.length > 0) return err(errors);
   const strings = [...input.strings];
@@ -397,7 +435,7 @@ export const lowerModule = (input: LowerInput): Result<WithStrings<LModule>, rea
       layouts: [],
       staticCells: cells.cells(),
       runtimeFns,
-      externals: [],
+      externals: externals.rows(),
       resumePoints: [],
       funcs: funcs.filter((f): f is LFunc => f !== null),
     },
