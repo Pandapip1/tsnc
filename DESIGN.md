@@ -296,7 +296,7 @@ Recommendations taken (the recommended option of each question as written in doc
 - **D170 (LC1).** When e2e programs also run under Node, `liveCells` checks never reach output; the Node build returns a constant from both intrinsics.
 - **D171 (CS13).** RegExp: one pattern-to-bytecode compiler and one backtracking interpreter, for literals and `new RegExp` alike.
 - **D172 (EE2).** A TypeScript table or ambiguous diagnostic nests under the innermost tsnc early error whose span contains it.
-- **D173 (EE4).** Early errors in modules reached only through `import()` compile to a stub whose evaluation rejects with the SyntaxError; the compiler reports a warning. Note (lead, 2026-12-14): this covers linking errors (ResolveExport, InitializeEnvironment) in modules reached only through `import()` too, since the spec rejects `import()` for them the same way; reported to the user for confirmation.
+- **D173 (EE4).** Early errors in modules reached only through `import()` compile to a stub whose evaluation rejects with the SyntaxError; the compiler reports a warning. Linking errors in modules reached only through `import()` stay compile errors; only early errors become a rejected import (user, 2026-12-14).
 - **D174 (EE5).** A file's goal follows Node's rules: `.mjs`/`.cjs` by extension, `.js` by the nearest package.json `type`, ESM syntax detection as Node 26 does.
 - **D175 (MAC1).** tsnc's minimum macOS version is the toolchain's deployment target (MACOSX_DEPLOYMENT_TARGET).
 - **D176 (NIX1).** The flake overrides `llvmPackages_23` with a patch file kept in tsnc (`nix/llvm/coro-frame-maps.patch`, exported from Pandapip1/llvm-project `ours`); a binary cache on edamame comes later.
@@ -305,6 +305,30 @@ Recommendations taken (the recommended option of each question as written in doc
 - **D179 (LK2).** The shim is built once as an archive by the `packages/runtime` workspace build.
 - **D180 (LK3).** Once U1e lands, tsnc's own emission replaces the hand-written `.ll` link test; the e2e runner names the failing stage.
 - **D181 (LK4).** libuv is found through pkg-config, as ICU is (D21).
+
+## Decisions on the remaining questions (user, 2026-12-14)
+
+- **D182 (EE8 confirmed, EI1).** D149 stands: identifier and RegExp Unicode data come from the system ICU, which is always linked, even with Intl off. Recorded host dependencies: the self-hosting fixed point (D115) holds per host, not across hosts with different ICU versions or between Node's bundled ICU and the system ICU; differential tests against Node (D17) need matching ICU versions, or a difference may come from ICU rather than tsnc; compiled output can depend on the host's ICU version (19.5, D13).
+- **D183 (ST6).** The remembered set is a bitmap with one bit per 8-byte word of each image's writable static section (option B2); the sweep removes cells that no longer hold heap references (option E).
+- **D184 (ST7).** The `tsnc_staticroots` section is dropped (overrides that part of D150).
+- **D185 (EL2).** I/O completions stay in raw memory and become cells after the wait, in issue order.
+- **D186 (RC1).** "Handles both outcomes" (D143) requires no outcome to leave an unhandled rejection or uncaught exception the other does not, D138 to hold under each outcome, and an explicit branch on the outcome (option B).
+- **D187 (RC2).** D143's exception covers exactly Promise.race (a timeout is a race with a timer) and AbortSignal cancellation.
+- **D188 (RC3).** A loser's later completion is itself an order-dependent point that must be handled.
+- **D189 (WIN1).** Windows uses plain VirtualAlloc, and page runs are released whole on every OS (principle 7); no partial unmap anywhere.
+- **D190 (WIN2).** windows-gnu uses the msvcrt C runtime.
+- **D191 (TGT1).** wasi and bare metal are implemented now: page mapping through memory.grow on wasi, and a linker-provided heap with a free list on bare metal. libuv on bare metal is a separate question for the user.
+- **D192 (XC1).** LLVM emits objects for any triple; only the final link uses a target toolchain, found by default through clang `--target` and `--sysroot`.
+- **D193 (PG1).** Unmapping a run that is not mapped is an error on every OS, detected by an OS query first.
+- **D194 (EE9).** tsnc takes `--goal=script|module|commonjs`, defaulting to Node's rules (D174); the test262 harness passes the goal.
+- **D195 (IA8).** "Allow cycles as long as they produce a fixed point." Packages may import each other in a cycle when the build reaches a fixed point. What this means for npm workspaces, `tsc -b` project references and tsm's build order is written in the docs; any real choice it raises goes to the user.
+- **D196 (IA9).** New conv ops `ptrToInt` and `intToPtr`, allowed only in intrinsic modules.
+- **D197 (IA10).** i1 is 0 or 1; D166's signed rule applies from i8 up.
+- **D198 (IA11).** In the Node build a `js` value is a bigint holding the D30 encoding.
+- **D199 (IA12).** New intrinsic-only ops `loadRawOwned` and `storeRawOwned`; L16's "heap" means cells (19.1); L16 states the unchecked precondition that the address is not inside a cell.
+- **D200 (IA13).** One `ref` row per op and per kinds set the runtime uses, generated from listed kinds sets; `Cell<K>` is an opaque branded TS type.
+- **D201 (IA14).** C rows are named after the C symbol; `size_t` is always i64 (zero-extended on 32-bit targets); a noreturn function has a `never` result kind, lowered to the call followed by a LIR `trap`.
+- **D202 (merge gate).** Landing on main goes through `tools/merge/merge.sh`, which tests the exact merge commit on edamame and prints the push for the agent to run, so the guard sees every push to main (option B).
 
 ## Open questions for the user
 
