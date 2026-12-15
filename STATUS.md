@@ -16,14 +16,10 @@ Not running yet: no compiled output.
 
 Questions in docs/questions-pending.md, each with options and a recommendation:
 
-- XR1 tuple RC elements (5.1 against L15); NIX3 host links on NixOS; CVI the shim's condvar C interface.
-- GL1a, GL1b, GL1c how the TypeScript fork learns a file's goal.
-- CV7 Windows under the condvar interface; CV8 libc calls that block.
-- WA1 wasm32 against D63 and D97.
-- TC3 JS-to-JS tail calls under D239; RA2 and RA2b ownership in runtime rows; HT2 object hints until U3; PC1, PC2 Perceus reuse and edge copies; PT1 to PT4 the page table.
-- ND1 to ND7 synchronous non-determinism (D246); RS2 to RS4 module machine state; FA2, FA3 string and tail layouts; LE1a export visibility.
-- EM1 stage output names; EG1 when e2e joins the merge gate; RC5 the rcword's type in D204.
-- AB1 allocation-site ids; AB2 allocation rows; AB3 barrier rows; AB4 shape cell layout and CellKind numbering; AB5 count-overflow rows.
+- PK1 to PK3 per-package check settings, reporting and conformance runs (D248).
+- CV9 the shape of a helper subpackage (D251, D252).
+- ND2 to ND7 synchronous non-determinism (D246).
+- RS2 to RS4 module machine state; FA2, FA3 string and tail layouts; LE1a export visibility.
 
 ## U1 parts (docs/codegen-slice.md)
 
