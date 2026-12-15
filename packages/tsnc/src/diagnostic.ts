@@ -211,3 +211,16 @@ export const plain = (level: Level, message: string): Diagnostic => {
 
 export const abortingDiagnostic = (errors: number): Diagnostic =>
   plain("error", `aborting due to ${errors} previous error${errors === 1 ? "" : "s"}`);
+
+export const atSpan = (level: Level, message: string, file: ts.SourceFile, start: number, end: number): Diagnostic => {
+  const partial = {
+    $message_type: "diagnostic",
+    message,
+    code: null,
+    level,
+    spans: [spanOf(file, start, end - start, true)],
+    children: [],
+    negative: null,
+  } as const;
+  return { ...partial, rendered: renderHuman(partial) };
+};
