@@ -51,6 +51,7 @@ Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U
 - Shape prediction for interface/class type hints (7.3 `obj: shapes [predicted]`): U3; U1b gives anyObject until then.
 - U1b `u1b-hir-build` 0dcf166 (on ir-d155): review fixes complete (230/230 fresh clone); merge waits on NM1, PM1 and early-errors caff589 being tested.
 - merge tool: validate the `since` line format from edamame (refuse with exit 3 if it is not a UTC stamp) so stray ssh output can never become qwait's argument.
+- census:check is single-threaded checker work over typescript.js: ~30 s quiet, >10 min under load, which overruns merge-gate jobs. Cache its result keyed by a hash of its inputs (resolved files, TS version, tool source) so an unchanged self-host set checks in seconds.
 - D110: specify the combined colour state of cycle collection during a full trace in docs/ir.md (every combination of the two scopes' states). Not needed by the slice (trace runs to completion there) but needed before the incremental tracer (D90).
 - Done: LLVM frame maps, Pandapip1/llvm-project `ours` = `coro-frame-maps` e603d6083d (tag 23.1.5 + patch), `coro-frame-maps-main` 2b22520aa2; all suites green on both (Coroutines 166/177, Transforms, Bitcode, Verifier, X86, AArch64, 0 failures). Nix packaging question pending from the LLVM agent.
 - Upstream the CoroSplit frame-map patch (needs approval to send).
