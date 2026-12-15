@@ -404,6 +404,35 @@ b5(%8: value): normal
     const jump = blocks[3]!.term;
     assert.ok(jump.t === "jump" && jump.edge.to === 4, "the cleanup jumps straight to the catch block");
   });
+  test("a handler with an extra parameter, reached by two cleanup jumps, gets a cleanup edge block that drops a load's base", () => {
+    const m = counted(
+      fn(
+        0,
+        `b0(%0: ref(kinds=[box]), %1: value): normal
+  invoke callee=runtime(fn=rt0) args=[%1, %1] normal=b1() unwind=b3
+b1(%2: value): normal
+  invoke callee=runtime(fn=rt0) args=[%2, %1] normal=b2() unwind=b4
+b2(%3: value): normal
+  return %3
+b3(%4: exn): cleanup
+  %5 = loadField %0, layout0, 0${sp}
+  jump b5(%4, %5)
+b4(%6: exn): cleanup
+  %7 = valueConst 10${sp}
+  jump b5(%6, %7)
+b5(%8: exn, %9: value): catch
+  %10 = exnValue %8${sp}
+  catchRet b6(%9)
+b6(%11: value): normal
+  return %11`,
+        `sig=(params=[${BOX}, ${O}] ${RET})`,
+      ),
+    );
+    const blocks = m.funcs[0]!.graph.blocks;
+    const edge = blocks.slice(7).find((b) => b.extra.k === "cleanup" && b.join.length === 2 && b.term.t === "jump" && b.term.edge.to === 5);
+    assert.ok(edge !== undefined, "the jump from b3 goes through a cleanup edge block carrying both handler params");
+    assert.ok(edge.insts.some((i) => i.op.op === "release"));
+  });
   test("an invoke unwinding to an existing cleanup block that rethrows", () => {
     counted(
       fn(
