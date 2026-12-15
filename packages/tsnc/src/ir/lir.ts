@@ -1,3 +1,4 @@
+import type { SiteId } from "tsnc-intrinsics/rcword";
 import type {
   ArgJoin,
   BlockId,
@@ -91,14 +92,14 @@ export type LOp =
   | { readonly op: "icRead"; readonly site: IcSiteId; readonly entry: number; readonly field: IcField }
   | { readonly op: "clearField"; readonly base: ValueId; readonly layout: LayoutId; readonly field: number }
   | { readonly op: "clearSlot"; readonly obj: ValueId; readonly slot: ValueId }
-  | { readonly op: "alloc"; readonly layout: LayoutId; readonly shape: ValueId }
-  | { readonly op: "allocVar"; readonly layout: LayoutId; readonly shape: ValueId; readonly extra: ValueId }
+  | { readonly op: "alloc"; readonly layout: LayoutId; readonly shape: ValueId; readonly site: SiteId }
+  | { readonly op: "allocVar"; readonly layout: LayoutId; readonly shape: ValueId; readonly extra: ValueId; readonly site: SiteId }
   | { readonly op: "allocStack"; readonly layout: LayoutId }
   | { readonly op: "funcAddr"; readonly func: FuncId }
   | { readonly op: "retain"; readonly a: ValueId }
   | { readonly op: "release"; readonly a: ValueId }
   | { readonly op: "releaseReuse"; readonly a: ValueId; readonly layout: LayoutId }
-  | { readonly op: "allocReuse"; readonly mem: ValueId; readonly layout: LayoutId; readonly shape: ValueId }
+  | { readonly op: "allocReuse"; readonly mem: ValueId; readonly layout: LayoutId; readonly shape: ValueId; readonly site: SiteId }
   | { readonly op: "callNT"; readonly callee: NtCallee; readonly args: readonly ValueId[] }
   | { readonly op: "intrinsic"; readonly id: IntrinsicId; readonly args: readonly ValueId[] }
   | { readonly op: "coroResume"; readonly h: ValueId }

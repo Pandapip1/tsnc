@@ -89,7 +89,7 @@ const boxed = fn(
   `b0(%0: value): normal
   %1 = loadShape %0${sp}
   %2 = retain %0${sp}
-  %3 = alloc layout0, %1${sp}
+  %3 = alloc layout0, %1, 0${sp}
   initField %3, layout0, 0, %2${sp}
   %4 = loadField %3, layout0, 0${sp}
   %5 = retain %4${sp}
@@ -264,7 +264,7 @@ b2(): normal
     const text = one(`b0(%0: value): normal
   %1 = allocStack layout1${sp}
   %2 = loadShape %0${sp}
-  %3 = alloc layout0, %2${sp}
+  %3 = alloc layout0, %2, 0${sp}
   storeRaw %2, 0, %1${sp}
   release %3${sp}
   return %0`);
@@ -372,7 +372,7 @@ b2(): normal
     const text = one(`b0(%0: value): normal
   %1 = loadShape %0${sp}
   %2 = retain %0${sp}
-  %3 = alloc layout0, %1${sp}
+  %3 = alloc layout0, %1, 0${sp}
   initField %3, layout0, 0, %2${sp}
   %4 = loadField %3, layout0, 0${sp}
   %5 = valueConst 10${sp}
@@ -387,7 +387,7 @@ b2(): normal
     const text = one(`b0(%0: value): normal
   %1 = loadShape %0${sp}
   %2 = retain %0${sp}
-  %3 = alloc layout0, %1${sp}
+  %3 = alloc layout0, %1, 0${sp}
   initField %3, layout0, 0, %2${sp}
   %4 = loadField %3, layout0, 0${sp}
   invoke callee=runtime(fn=rt0) args=[%0, %0] normal=b1() unwind=none
@@ -610,7 +610,7 @@ b1(%2: value): normal
     const text = one(`b0(%0: value): normal
   %1 = loadShape %0${sp}
   %2 = retain %0${sp}
-  %3 = alloc layout0, %1${sp}
+  %3 = alloc layout0, %1, 0${sp}
   initField %3, layout0, 0, %2${sp}
   %4 = loadField %3, layout0, 0${sp}
   jump b1()
@@ -680,7 +680,7 @@ b2(): normal
       one(`b0(%0: value): normal
   %1 = loadShape %0${sp}
   %2 = retain %0${sp}
-  %3 = alloc layout0, %1${sp}
+  %3 = alloc layout0, %1, 0${sp}
   initField %3, layout0, 0, %2${sp}
   %4 = loadField %3, layout0, 0${sp}
   %5 = tagTest %4, cell${sp}
@@ -690,7 +690,7 @@ b1(): normal
   jump b2()
 b2(): normal
   ${use}
-  %8 = alloc layout0, %1${sp}
+  %8 = alloc layout0, %1, 0${sp}
   release %8${sp}
   %9 = tagTest %0, int32${sp}
   branch %9, b2(), b3(), none

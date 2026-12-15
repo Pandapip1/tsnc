@@ -1,3 +1,5 @@
+import { MAX_SITE, siteId } from "tsnc-intrinsics/rcword";
+import type { SiteId } from "tsnc-intrinsics/rcword";
 import { c, f, S } from "./codec.js";
 import type { Sch, SumSch } from "./codec.js";
 import { BIN_OPS } from "./hir.js";
@@ -419,6 +421,17 @@ export const LOP_NAMES = [
 ] as const;
 
 const layout = S.id("layout", layoutId);
+const site: Sch<SiteId> = {
+  atomic: true,
+  print: (v) => String(v),
+  parse: (p) => {
+    const n = p.int();
+    return Number.isInteger(n) && n >= 0 && n <= MAX_SITE ? siteId(n) : p.fail(`an allocation-site id in 0..${MAX_SITE}`);
+  },
+  starts: (t) => t.k === "num",
+  is: (v): v is SiteId => typeof v === "number",
+};
+
 const ntCallee = S.sum("k", c("runtime", f("fn", S.id("rt", runtimeFnId))), c("external", f("sym", symbolSch)));
 
 export const lOpSch: SumSch<LOp> = S.sum(
@@ -458,14 +471,14 @@ export const lOpSch: SumSch<LOp> = S.sum(
   c("icRead", f("site", S.id("ic", icSiteId)), f("entry", int), f("field", S.enum("shape", "slot", "holder", "accessor"))),
   c("clearField", f("base", V), f("layout", layout), f("field", int)),
   c("clearSlot", f("obj", V), f("slot", V)),
-  c("alloc", f("layout", layout), f("shape", V)),
-  c("allocVar", f("layout", layout), f("shape", V), f("extra", V)),
+  c("alloc", f("layout", layout), f("shape", V), f("site", site)),
+  c("allocVar", f("layout", layout), f("shape", V), f("extra", V), f("site", site)),
   c("allocStack", f("layout", layout)),
   c("funcAddr", f("func", func)),
   c("retain", f("a", V)),
   c("release", f("a", V)),
   c("releaseReuse", f("a", V), f("layout", layout)),
-  c("allocReuse", f("mem", V), f("layout", layout), f("shape", V)),
+  c("allocReuse", f("mem", V), f("layout", layout), f("shape", V), f("site", site)),
   c("callNT", f("callee", ntCallee), f("args", S.list(V))),
   c("intrinsic", f("id", S.id("intr", intrinsicId)), f("args", S.list(V))),
   c("coroResume", f("h", V)),

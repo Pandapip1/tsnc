@@ -15,6 +15,7 @@ Failure modes of the text form this file covers:
 - the parser silently accepting malformed text.
 */
 import assert from "node:assert/strict";
+import { MAX_SITE, siteId } from "tsnc-intrinsics/rcword";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -328,14 +329,14 @@ const lOps: LOpSamples = {
   icRead: { op: "icRead", site: icSiteId(0), entry: 3, field: "holder" },
   clearField: { op: "clearField", base: v(0), layout: L, field: 0 },
   clearSlot: { op: "clearSlot", obj: v(0), slot: v(1) },
-  alloc: { op: "alloc", layout: L, shape: v(0) },
-  allocVar: { op: "allocVar", layout: L, shape: v(0), extra: v(1) },
+  alloc: { op: "alloc", layout: L, shape: v(0), site: siteId(0) },
+  allocVar: { op: "allocVar", layout: L, shape: v(0), extra: v(1), site: siteId(MAX_SITE) },
   allocStack: { op: "allocStack", layout: L },
   funcAddr: { op: "funcAddr", func: funcId(0) },
   retain: { op: "retain", a: v(0) },
   release: { op: "release", a: v(0) },
   releaseReuse: { op: "releaseReuse", a: v(0), layout: L },
-  allocReuse: { op: "allocReuse", mem: v(0), layout: L, shape: v(1) },
+  allocReuse: { op: "allocReuse", mem: v(0), layout: L, shape: v(1), site: siteId(7) },
   callNT: { op: "callNT", callee: { k: "runtime", fn: runtimeFnId(0) }, args: [] },
   intrinsic: { op: "intrinsic", id: intrinsicId(0), args: [v(0)] },
   coroResume: { op: "coroResume", h: v(0) },
@@ -436,6 +437,12 @@ describe("IR text form", () => {
     assert.deepStrictEqual(parseHir(text), { strings: H_STRINGS, module: m });
     assert.equal(printHir(H_STRINGS, parseHir(text).module), text);
     assert.equal(printHir(H_STRINGS, m), text);
+  });
+
+  test("LIR: an allocation site outside the D88 field does not parse (AB1)", () => {
+    const text = printLir(["s"], lModule());
+    assert.ok(text.includes(`allocVar layout0, %0, %1, ${MAX_SITE}`));
+    assert.throws(() => parseLir(swap(text, `allocVar layout0, %0, %1, ${MAX_SITE}`, `allocVar layout0, %0, %1, ${MAX_SITE + 1}`)), ParseError);
   });
 
   test("LIR: every op, terminator and type round-trips", () => {

@@ -773,14 +773,14 @@ type LOp =
   | { op: "clearField"; base: ValueId; layout: LayoutId; field: number }   // D71: store empty, release the old value
   | { op: "clearSlot"; obj: ValueId; slot: ValueId }
   // allocation and reference counts
-  | { op: "alloc"; layout: LayoutId; shape: ValueId }           // → owned ref, every field uninitialised
-  | { op: "allocVar"; layout: LayoutId; shape: ValueId; extra: ValueId } // variable-size tail (arrays, strings, envs)
+  | { op: "alloc"; layout: LayoutId; shape: ValueId; site: SiteId }           // → owned ref, every field uninitialised
+  | { op: "allocVar"; layout: LayoutId; shape: ValueId; extra: ValueId; site: SiteId } // variable-size tail (arrays, strings, envs)
   | { op: "allocStack"; layout: LayoutId }                     // → stack
   | { op: "funcAddr"; func: FuncId }                           // D214: the function's code address → raw; L4 checks that the function exists
   | { op: "retain"; a: ValueId }                               // a: value or ref; result: owned copy (same bits)
   | { op: "release"; a: ValueId }                              // consumes a; may free, recursively releasing children
   | { op: "releaseReuse"; a: ValueId; layout: LayoutId }       // consumes a; → raw: its memory if it was unique, else null
-  | { op: "allocReuse"; mem: ValueId; layout: LayoutId; shape: ValueId }  // → owned ref, in `mem` if non-null
+  | { op: "allocReuse"; mem: ValueId; layout: LayoutId; shape: ValueId; site: SiteId }  // → owned ref, in `mem` if non-null
   // calls that cannot throw
   | { op: "callNT"; callee: { k: "runtime"; fn: RuntimeFnId } | { k: "external"; sym: Symbol_ }; args: ValueId[] }  // EX1: a runtime function or external declared neither mayThrow nor mayCallJs
   | { op: "intrinsic"; id: IntrinsicId; args: ValueId[] }      // machine intrinsics (D8) that do not throw
@@ -814,6 +814,8 @@ Effects (LIR has no J: every call that may run JS is a terminator, section 5.4):
 | coroResume | | | x | x | x |
 | coroDone, coroPromise | unowned | | | x | |
 | exnValue | owned | | | | |
+
+The `site` of `alloc`, `allocVar` and `allocReuse` is the D88 allocation-site id (AB1), a module-level number in 0..2²⁴−1 (`SiteId` from `tsnc-intrinsics/rcword`, range-checked when made and when parsed); emission passes it to the runtime's allocation function, which writes it into the rcword. The allocation-site map of section 19.4 indexes it.
 
 A note on `release`: dropping the last reference frees the cell and releases its children, which can cascade, but never calls JS. FinalizationRegistry callbacks are queued as jobs by the runtime; they run later from the event loop.
 
