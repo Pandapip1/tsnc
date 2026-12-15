@@ -272,3 +272,13 @@ From U1b. By Node's rules (D174) a `.ts` file with no `type` field is CommonJS, 
 - **C. Implement the CommonJS goal in U1.** Cost: U10 work pulled into U1.
 
 Recommendation: **A**.
+
+### SL1. Where script-level `let`/`const`/`class` bindings live
+
+From the review of U1b. In ECMA-262 these bindings live in the global lexical environment: shared by every script of the realm, not properties of the global object, and in TDZ until initialised. docs/ir.md 7.1 gives them home `ssa` ("otherwise ssa"), while `GlobalDecl` lists let/const kinds, and `BindingHome` has no home for a global lexical binding; so a second script's `globalLoad` would see a declared, never-stored binding.
+
+- **A. A new binding home `globalLexical`:** reads and writes go through the realm's global lexical environment (a static cell under D120), with TDZ checks (`checkInit`). Cost: a new home and ops, one environment per realm.
+- **B. Home `ssa` within the declaring script, plus a store into the global lexical environment at declaration and after each assignment** so other scripts see it. Cost: two copies of one binding kept in step.
+- **C. Treat them as properties of the global object.** Cost: wrong per the spec (they are not global object properties); test262 checks this.
+
+Recommendation: **A**. Until answered, script-level lexical bindings are a D126 error.
