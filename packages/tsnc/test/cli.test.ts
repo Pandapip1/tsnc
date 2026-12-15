@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { EXIT_UNKNOWN_EMIT, EXIT_USAGE } from "../src/exit.js";
 
 const tsnc = join(import.meta.dirname, "..", "src", "main.js");
 
@@ -170,12 +171,11 @@ describe("tsnc CLI", () => {
     }
   });
 
-  test("argument errors exit with status 2", () => {
+  test("argument errors exit with the usage status", () => {
     for (const args of [
       [],
       ["a.ts", "b.ts"],
       ["a.ts", "--nope"],
-      ["a.ts", "--emit=exe"],
       ["a.ts", "--crate-type=cdylib"],
       ["a.ts", "-C", "opt-level=9"],
       ["a.ts", "-C", "lto=on"],
@@ -185,9 +185,15 @@ describe("tsnc CLI", () => {
       ["a.ts", "--crate-type=bin", "--crate-type=dylib"],
     ]) {
       const result = run(project, args);
-      assert.equal(result.status, 2, args.join(" "));
+      assert.equal(result.status, EXIT_USAGE, args.join(" "));
       assert.match(result.stderr, /^error: /, args.join(" "));
     }
+  });
+
+  test("an unknown --emit stage exits with its own status", () => {
+    const result = run(project, ["a.ts", "--emit=exe"]);
+    assert.equal(result.status, EXIT_UNKNOWN_EMIT);
+    assert.match(result.stderr, /^error: unknown --emit value "exe"/);
   });
 
   test("help succeeds", () => {
