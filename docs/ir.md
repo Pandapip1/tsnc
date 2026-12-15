@@ -1460,7 +1460,7 @@ Lowering details (LE1):
 - **`conv toInt32`** is ECMA-262 ToInt32, branch-free: `llvm.trunc`, `frem` by 2³², plus 2³² when negative, NaN (from NaN or ±Infinity) becomes 0, then `fptoui` to `i64` and `trunc` to `i32`. Every step is exact: `frem` is exact and the remainder has magnitude below 2³².
 - **`allocStack`** is an entry-block `alloca` of `[n x i64]`, `n = ceil(end / 8)` where `end` is the end of the layout's last field.
 - **Block parameters** are `phi`s. When one terminator sends several edges with arguments to the same block, each such edge goes through its own empty block, so every `phi` has one incoming value per predecessor.
-- **Linkage.** `internal` is LLVM `internal`; `export`, `exportC` and `exportCxx` are `external` with default visibility. The visibility of `export` is an open question (LE1a).
+- **Linkage.** `internal` is LLVM `internal`; `export`, `exportC` and `exportCxx` are `external` with default visibility (LE1a).
 
 ### 13.3 Exceptions (D10, D38, D64, D65)
 
