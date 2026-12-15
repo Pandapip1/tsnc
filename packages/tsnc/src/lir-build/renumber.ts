@@ -62,7 +62,7 @@ const opValues = (op: LOp, v: (x: ValueId) => ValueId): LOp => {
       return { ...op, shape: v(op.shape), extra: v(op.extra) };
     case "allocReuse":
       return { ...op, mem: v(op.mem), shape: v(op.shape) };
-    case "callRuntimeNT":
+    case "callNT":
     case "intrinsic":
       return { ...op, args: op.args.map(v) };
     case "coroResume":

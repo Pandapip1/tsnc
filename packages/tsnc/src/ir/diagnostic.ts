@@ -69,7 +69,7 @@ export type LirWhy = {
   readonly L7: "entry" | "unwindTarget" | "exnParam" | "cleanupExit" | "catchExit" | "exnValueInNormal" | "catchRetOutside" | "resumeOutside";
   readonly L8: "suspendInHandler" | "tailCallInHandler";
   readonly L9: "suspendOutsideCoroutine";
-  readonly L10: "ownedArgs" | "notGenericCallee" | "callerNotJsEntry";
+  readonly L10: "ownedArgs" | "notGenericCallee" | "callerNotJsEntry" | "borrowedNotPassedThrough" | "badDirect";
   readonly L11: "notIntrinsicModule";
   readonly L12: "twinCaller" | "twinParams" | "twinResume" | "twinUnusedSlot";
   readonly L13: "consumedNotOwned" | "borrowInvalid" | "joinMismatch" | "leakAtExit" | "retainInvalid";

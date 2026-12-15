@@ -21,7 +21,7 @@ const parseIntrinsic = (): IntrinsicDef => ({
   name: "x",
   params: [],
   result: { k: "machine", m: "i32" },
-  effects: { throws: false, allocates: false, reads: false, writes: false },
+  effects: { throws: false, callsJs: false, allocates: false, reads: false, writes: false },
   lower: { k: "llvm", name: "x" },
 });
 
@@ -376,7 +376,7 @@ b2: handler=none
       name: `i${id}`,
       params,
       result,
-      effects: { throws: false, allocates: false, reads: false, writes: false },
+      effects: { throws: false, callsJs: false, allocates: false, reads: false, writes: false },
       lower: { k: "llvm", name: "x" },
     });
     const intrinsics = [def(0, [], { k: "ref", kinds: ["box"] }), def(1, [{ k: "ref", kinds: ["box", "env"] }], null)];
@@ -396,7 +396,7 @@ b2: handler=none
       name: `i${id}`,
       params,
       result,
-      effects: { throws: false, allocates: false, reads: false, writes: false },
+      effects: { throws: false, callsJs: false, allocates: false, reads: false, writes: false },
       lower: { k: "llvm", name: "x" },
     });
     const intrinsics = [def(0, [], { k: "ref", kinds: ["box"] }), def(1, [{ k: "ref", kinds: ["box"] }], null)];
@@ -436,7 +436,7 @@ b2: handler=none
       name: "abort",
       params: [],
       result: { k: "never" },
-      effects: { throws: false, allocates: false, reads: false, writes: false },
+      effects: { throws: false, callsJs: false, allocates: false, reads: false, writes: false },
       lower: { k: "llvm", name: "x" },
     };
     const opts = { intrinsics: [never], importsIntrinsics: true };
@@ -554,7 +554,7 @@ b2: handler=none
       name: "x",
       params: [],
       result: null,
-      effects: { throws: false, allocates: false, reads: false, writes: true },
+      effects: { throws: false, callsJs: false, allocates: false, reads: false, writes: true },
       lower: { k: "llvm", name: "x" },
     };
     const text = swap(VALID_SPECULATED, "  %5 = number 1", `  intrinsic intr0 args=[]${sp}\n  %5 = number 1`);

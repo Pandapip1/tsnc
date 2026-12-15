@@ -41,7 +41,7 @@ const SIG_B = "sig=(params=[(ty=value conv=borrowed)] ret=(ty=value conv=owned))
 const SIG_O = "sig=(params=[(ty=value conv=owned)] ret=(ty=value conv=owned))";
 const SIG_TWIN = "sig=(params=[(ty=i32 conv=owned), (ty=value conv=owned)] ret=(ty=value conv=owned))";
 
-const fn = (id: number, body: string, sig = SIG_B, kind = "jsEntry(generic=false)"): string => `
+const fn = (id: number, body: string, sig = SIG_B, kind = "jsEntry(entry=direct)"): string => `
 func fn${id} name=(mangled="f${id}") linkage=internal ${sig} kind=${kind} span=@0:0..1 {
 ${body}
 }
@@ -159,7 +159,7 @@ describe("LIR verifier: valid IR passes", () => {
   });
 });
 
-const one = (body: string, sig = SIG_B, kind = "jsEntry(generic=false)"): string => fn(0, body, sig, kind);
+const one = (body: string, sig = SIG_B, kind = "jsEntry(entry=direct)"): string => fn(0, body, sig, kind);
 
 describe("LIR verifier: each rule rejects a minimal violation", () => {
   test("L1 ids out of order", () => {
@@ -328,7 +328,7 @@ b3(): normal
   });
   test("L10 tail call with a borrowed argument", () => {
     const text = one(`b0(%0: value): normal\n  tailCall callee=func(func=fn1) args=[%0]`);
-    const generic = fn(1, `b0(%0: value): normal\n  return %0`, SIG_O, "jsEntry(generic=true)");
+    const generic = fn(1, `b0(%0: value): normal\n  return %0`, SIG_O, "jsEntry(entry=generic(direct=fn0))");
     expectRule(counted(text, generic), "L10", "ownedArgs");
   });
   test("L10 tail call to an entry that is not generic", () => {
@@ -403,8 +403,29 @@ b2(%6: value): normal
     const text = one(`b0(%0: value): normal\n  invoke callee=runtime(fn=rt1) args=[] normal=b1() unwind=none\nb1(): normal\n  %1 = retain %0${sp}\n  return %1`);
     expectRule(pre(text), "L4", "callForm");
   });
-  test("L4 callRuntimeNT of a runtime function that may throw", () => {
-    expectRule(pre(one(`b0(%0: value): normal\n  %1 = callRuntimeNT rt0 args=[%0, %0]${sp}\n  return %1`)), "L4", "callForm");
+  test("L4 callNT of a runtime function that may throw", () => {
+    expectRule(pre(one(`b0(%0: value): normal\n  %1 = callNT callee=runtime(fn=rt0) args=[%0, %0]${sp}\n  return %1`)), "L4", "callForm");
+  });
+  test("L4 an external that cannot throw or call JS is called with callNT, never invoke (EX1)", () => {
+    const ext = (mayCallJs: boolean) =>
+      `externals [(sym=(mangled="c0") sig=(params=[] ret=none) mayThrow=false mayCallJs=${mayCallJs} allocates=false reads=true writes=true)]`;
+    const call = one(`b0(%0: value): normal\n  callNT callee=external(sym=(mangled="c0")) args=[]${sp}\n  return %0`);
+    const inv = one(`b0(%0: value): normal\n  invoke callee=external(sym=(mangled="c0")) args=[] normal=b1() unwind=none\nb1(): normal\n  return %0`);
+    const check = (text: string, mayCallJs: boolean) => verifyLirModule(parseLir(swap(lir(text), "externals []", ext(mayCallJs))).module, lctx([]));
+    assert.deepStrictEqual(check(call, false), []);
+    expectRule(check(inv, false), "L4", "callForm");
+    assert.deepStrictEqual(check(inv, true), []);
+    expectRule(check(call, true), "L4", "callForm");
+  });
+  test("L10 a generic entry tail-calls its own direct entry with borrowed parameters passed through (TC1, TC2)", () => {
+    const direct = (id: number) => fn(id, `b0(%0: value): normal\n  %1 = retain %0${sp}\n  return %1`);
+    const generic = (body: string, kind = "jsEntry(entry=generic(direct=fn0))") => fn(1, body, SIG_B, kind);
+    const own = generic(`b0(%0: value): normal\n  tailCall callee=func(func=fn0) args=[%0]`);
+    assert.deepStrictEqual(pre(direct(0), own), []);
+    assert.deepStrictEqual(counted(direct(0), own), []);
+    expectRule(pre(direct(0), generic(`b0(%0: value): normal\n  %1 = valueConst 10${sp}\n  tailCall callee=func(func=fn0) args=[%1]`)), "L10", "borrowedNotPassedThrough");
+    expectRule(pre(direct(0), generic(`b0(%0: value): normal\n  tailCall callee=func(func=fn2) args=[%0]`), direct(2)), "L10", "notGenericCallee");
+    expectRule(pre(direct(0), generic(`b0(%0: value): normal\n  %1 = retain %0${sp}\n  return %1`, "jsEntry(entry=generic(direct=fn1))")), "L10", "badDirect");
   });
   test("L11 raw memory access outside an intrinsic-using module", () => {
     expectRule(pre(one(`b0(%0: value): normal\n  %1 = loadShape %0${sp}\n  %2 = loadRaw %1, 0 ty=i64${sp}\n  %3 = retain %0${sp}\n  return %3`)), "L11", "notIntrinsicModule");
@@ -599,7 +620,7 @@ b2(): normal
       name: "x",
       params: [],
       result: { k: "ref" as const, kinds: ["box" as const] },
-      effects: { throws: false, allocates: false, reads: false, writes: false },
+      effects: { throws: false, callsJs: false, allocates: false, reads: false, writes: false },
       lower: { k: "llvm" as const, name: "x" },
     };
     const text = one(`b0(%0: value): normal
@@ -654,7 +675,7 @@ b3(): normal
       name: "x",
       params: [],
       result,
-      effects: { throws: false, allocates: false, reads: false, writes: false },
+      effects: { throws: false, callsJs: false, allocates: false, reads: false, writes: false },
       lower: { k: "llvm", name: "x" },
     });
     const text = one(`b0(%0: value): normal\n  %1 = intrinsic intr0 args=[]${sp}\n  %2 = retain %0${sp}\n  return %2`);
@@ -740,7 +761,7 @@ b1(): normal
       name: "abort",
       params: [],
       result: { k: "never" },
-      effects: { throws: false, allocates: false, reads: false, writes: false },
+      effects: { throws: false, callsJs: false, allocates: false, reads: false, writes: false },
       lower: { k: "llvm", name: "x" },
     };
     const im = (text: string) => verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, lctx([never]));

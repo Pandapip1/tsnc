@@ -236,14 +236,14 @@ export const typeLOp = (
       return { checks: [{ v: op.a, ok: isRc }], result: null };
     case "releaseReuse":
       return { checks: [{ v: op.a, ok: isRc }], result: module.layouts[op.layout] === undefined ? "bad" : L_RAW };
-    case "callRuntimeNT": {
-      const d = module.runtimeFns[op.fn];
-      if (d === undefined || d.mayThrow || d.mayCallJs) return { checks: [], result: "bad" };
+    case "callNT": {
+      const d = calleeDecl(op.callee, module);
+      if (d === undefined || d.needsInvoke) return { checks: [], result: "bad" };
       return { checks: argChecks(op.args, d.sig), result: d.sig.params.length === op.args.length ? (d.sig.ret?.ty ?? null) : "bad" };
     }
     case "intrinsic": {
       const def = intrinsics[op.id];
-      if (def === undefined || def.effects.throws || def.params.length !== op.args.length) return { checks: [], result: "bad" };
+      if (def === undefined || def.effects.throws || def.effects.callsJs || def.params.length !== op.args.length) return { checks: [], result: "bad" };
       return {
         checks: op.args.map((v, i) => ({ v, ok: (t: LType) => lSubtype(t, fromMachineOrJsL(def.params[i]!)) })),
         result: def.result === null || def.result.k === "never" ? null : fromMachineOrJsL(def.result),
@@ -286,7 +286,7 @@ export const calleeDecl = (callee: Callee, module: LModule): CalleeDecl | undefi
   switch (callee.k) {
     case "func": {
       const f = module.funcs[callee.func];
-      return f === undefined ? undefined : { sig: f.sig, needsInvoke: true, genericEntry: f.kind.k === "jsEntry" && f.kind.generic };
+      return f === undefined ? undefined : { sig: f.sig, needsInvoke: true, genericEntry: f.kind.k === "jsEntry" && f.kind.entry.k === "generic" };
     }
     case "runtime": {
       const r = module.runtimeFns[callee.fn];
@@ -296,7 +296,7 @@ export const calleeDecl = (callee: Callee, module: LModule): CalleeDecl | undefi
       return { sig: { params: GENERIC_SIG.params.slice(1), ret: GENERIC_SIG.ret }, needsInvoke: true, genericEntry: true };
     case "external": {
       const e = module.externals.find((x) => x.sym.mangled === callee.sym.mangled);
-      return e === undefined ? undefined : { sig: e.sig, needsInvoke: true, genericEntry: false };
+      return e === undefined ? undefined : { sig: e.sig, needsInvoke: e.mayThrow || e.mayCallJs, genericEntry: false };
     }
   }
 };

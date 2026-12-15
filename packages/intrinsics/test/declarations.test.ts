@@ -14,7 +14,7 @@ const SAMPLE_TABLE: readonly IntrinsicDef[] = [
     name: "sampleC",
     params: [{ k: "machine", m: "ptr" }, { k: "js" }, { k: "ref", kinds: ["stringFlat8", "stringRope"] }, { k: "machine", m: "f64" }],
     result: { k: "machine", m: "i32" },
-    effects: { throws: false, allocates: false, reads: true, writes: true },
+    effects: { throws: false, callsJs: false, allocates: false, reads: true, writes: true },
     lower: { k: "c", symbol: "sample_c" },
   },
 ];

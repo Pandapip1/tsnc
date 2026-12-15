@@ -594,14 +594,16 @@ export const effectsOf = (op: HOp, intrinsics: readonly IntrinsicDef[]): Effects
     case "intrinsic": {
       const def = intrinsics[op.id];
       if (def === undefined) return FULL;
-      return {
-        throws: def.effects.throws,
-        callsJs: false,
-        allocates: def.effects.allocates,
-        reads: def.effects.reads ? "*" : null,
-        writes: def.effects.writes ? "*" : null,
-        deopts: false,
-      };
+      return def.effects.callsJs
+        ? fx("J")
+        : {
+            throws: def.effects.throws,
+            callsJs: false,
+            allocates: def.effects.allocates,
+            reads: def.effects.reads ? "*" : null,
+            writes: def.effects.writes ? "*" : null,
+            deopts: false,
+          };
     }
     case "boxLoad":
     case "envLoad":
