@@ -23,7 +23,7 @@ const cRow: IntrinsicDef = {
   name: "sampleC",
   params: [{ k: "machine", m: "i32" }, { k: "machine", m: "ptr" }, { k: "js" }],
   result: { k: "machine", m: "i64" },
-  effects: { throws: false, allocates: false, reads: true, writes: false },
+  effects: { throws: false, callsJs: false, allocates: false, reads: true, writes: false },
   lower: { k: "c", symbol: "sample_c" },
 };
 

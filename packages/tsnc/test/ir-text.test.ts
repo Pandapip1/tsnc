@@ -336,7 +336,7 @@ const lOps: LOpSamples = {
   release: { op: "release", a: v(0) },
   releaseReuse: { op: "releaseReuse", a: v(0), layout: L },
   allocReuse: { op: "allocReuse", mem: v(0), layout: L, shape: v(1) },
-  callRuntimeNT: { op: "callRuntimeNT", fn: runtimeFnId(0), args: [] },
+  callNT: { op: "callNT", callee: { k: "runtime", fn: runtimeFnId(0) }, args: [] },
   intrinsic: { op: "intrinsic", id: intrinsicId(0), args: [v(0)] },
   coroResume: { op: "coroResume", h: v(0) },
   coroDone: { op: "coroDone", h: v(0) },
@@ -402,7 +402,7 @@ const lModule = (): LModule => ({
       writes: false,
     },
   ],
-  externals: [{ sym: { mangled: "napi_get_undefined" }, sig: { params: [], ret: null }, mayThrow: false }],
+  externals: [{ sym: { mangled: "napi_get_undefined" }, sig: { params: [], ret: null }, mayThrow: false, mayCallJs: false, allocates: false, reads: true, writes: false }],
   funcs: [
     {
       id: funcId(0),

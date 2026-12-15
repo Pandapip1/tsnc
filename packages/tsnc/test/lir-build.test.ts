@@ -62,7 +62,7 @@ const INTRINSICS: readonly IntrinsicDef[] = [
       { k: "machine", m: "i32" },
     ],
     result: { k: "machine", m: "i32" },
-    effects: { throws: false, allocates: false, reads: false, writes: false },
+    effects: { throws: false, callsJs: false, allocates: false, reads: false, writes: false },
     lower: { k: "llvm", name: "add" },
   },
   {
@@ -70,7 +70,7 @@ const INTRINSICS: readonly IntrinsicDef[] = [
     name: "liveCells",
     params: [],
     result: { k: "machine", m: "i32" },
-    effects: { throws: false, allocates: false, reads: true, writes: false },
+    effects: { throws: false, callsJs: false, allocates: false, reads: true, writes: false },
     lower: { k: "runtime", name: "rt_liveCells" },
   },
   {
@@ -81,7 +81,7 @@ const INTRINSICS: readonly IntrinsicDef[] = [
       { k: "machine", m: "i32" },
     ],
     result: { k: "machine", m: "i32" },
-    effects: { throws: false, allocates: false, reads: true, writes: true },
+    effects: { throws: false, callsJs: false, allocates: false, reads: true, writes: true },
     lower: { k: "c", symbol: "sample_c" },
   },
   {
@@ -89,8 +89,16 @@ const INTRINSICS: readonly IntrinsicDef[] = [
     name: "sample_exit",
     params: [{ k: "machine", m: "i32" }],
     result: { k: "never" },
-    effects: { throws: false, allocates: false, reads: true, writes: true },
+    effects: { throws: false, callsJs: false, allocates: false, reads: true, writes: true },
     lower: { k: "c", symbol: "sample_exit" },
+  },
+  {
+    id: 4 as IntrinsicId,
+    name: "sample_js",
+    params: [{ k: "machine", m: "i32" }],
+    result: { k: "machine", m: "i32" },
+    effects: { throws: false, callsJs: true, allocates: false, reads: true, writes: true },
+    lower: { k: "c", symbol: "sample_js" },
   },
 ];
 
@@ -136,7 +144,7 @@ ${(opts.current ?? funcs).join("")}`;
 
 const lirModule = (
   runtimeNames: readonly string[],
-  funcs: readonly string[],
+  funcs: readonly LirEntry[],
   importsIntrinsics = false,
   strings: readonly string[] = ["f"],
   staticCells: readonly string[] = [],
@@ -151,20 +159,46 @@ staticCells [${staticCells.map((s) => `string(s=s${JSON.stringify(s)})`).join(",
 runtimeFns [${runtimeNames.map((n, i) => `(id=rt${i} name=s"${n}" ${RUNTIME_ROWS[n]!.lir})`).join(", ")}]
 externals [${externals.join(", ")}]
 resumePoints []
-${funcs.join("")}`;
+${funcs.map((e) => e.direct).join("")}${funcs.map((e) => genericFn(e, funcs.length)).join("")}`;
 
-const mangled = (id: number): string => `_ZN1f1f${`f.direct.${id}`.length}f.direct.${id}Ev`;
+const mangled = (entry: string, id: number): string => `_ZN1f1f${`f.${entry}.${id}`.length}f.${entry}.${id}Ev`;
 
-const lirFn = (id: number, declared: number, body: string): string => `
-func fn${id} name=(mangled="${mangled(id)}") linkage=internal sig=(params=[${[
+type LirEntry = { readonly id: number; readonly declared: number; readonly direct: string };
+
+const genericFn = (e: LirEntry, count: number): string => {
+  const id = count + e.id;
+  const regs = (argc: number): string =>
+    Array.from({ length: e.declared }, (_, i) => (i < argc ? `%${4 + i}` : "%9")).join(", ");
+  const joined = Array.from({ length: e.declared }, (_, i) => `%${10 + i}`);
+  const body =
+    e.declared === 0
+      ? `  tailCall callee=func(func=fn${e.id}) args=[%0, %1, %2]`
+      : `  %9 = valueConst 10 @0:0..9
+  switchInt %3 cases=[${Array.from({ length: e.declared }, (_, k) => `(v=${k} edge=b1(${regs(k)}))`).join(", ")}] dflt=b1(${regs(e.declared)})
+b1(${joined.map((v) => `${v}: value`).join(", ")}): normal
+  tailCall callee=func(func=fn${e.id}) args=[%0, %1, %2, ${joined.join(", ")}]`;
+  return `
+func fn${id} name=(mangled="${mangled("generic", id)}") linkage=internal sig=(params=[(ty=${CLOSURE_L} conv=borrowed), ${B}, ${B}, (ty=i32 conv=borrowed), ${B}, ${B}, ${B}, ${B}, (ty=value conv=owned)] ret=(ty=value conv=owned)) kind=jsEntry(entry=generic(direct=fn${e.id})) span=@0:0..9 {
+b0(%0: ${CLOSURE_L}, %1: value, %2: value, %3: i32, %4: value, %5: value, %6: value, %7: value, %8: value): normal
+${body}
+}
+`;
+};
+
+const lirFn = (id: number, declared: number, body: string): LirEntry => ({
+  id,
+  declared,
+  direct: `
+func fn${id} name=(mangled="${mangled("direct", id)}") linkage=internal sig=(params=[${[
   `(ty=${CLOSURE_L} conv=borrowed)`,
   "(ty=value conv=owned)",
   "(ty=value conv=borrowed)",
   ...Array.from({ length: declared }, () => "(ty=value conv=owned)"),
-].join(", ")}] ret=(ty=value conv=owned)) kind=jsEntry(generic=false) span=@0:0..9 {
+].join(", ")}] ret=(ty=value conv=owned)) kind=jsEntry(entry=direct) span=@0:0..9 {
 ${body}
 }
-`;
+`,
+});
 
 const prologue = (declared: number): string => {
   const params = [`%0: ${CLOSURE_L}`, ...Array.from({ length: declared + 2 }, (_, i) => `%${i + 1}: value`)];
@@ -208,7 +242,7 @@ const failsWith = (
 };
 
 describe("generic ops become runtime calls (9.1)", () => {
-  test("a throwing op is an invoke whose result is the next block's first parameter; a pure one is callRuntimeNT", () => {
+  test("a throwing op is an invoke whose result is the next block's first parameter; a pure one is callNT", () => {
     lowersTo(
       hirModule([
         hirFn(
@@ -244,7 +278,7 @@ b1(): normal
   %5 = valueConst ${int32(2)} @0:4..5
   invoke callee=runtime(fn=rt0) args=[%4, %5] normal=b2() unwind=none
 b2(%6: value): normal
-  %7 = callRuntimeNT rt1 args=[%6, %4] @0:0..9
+  %7 = callNT callee=runtime(fn=rt1) args=[%6, %4] @0:0..9
   return %7`,
           ),
           lirFn(
@@ -530,7 +564,7 @@ b1(): normal
   %15 = boxBool %14 @0:1..2
   %16 = int i32, 7 @0:2..3
   %17 = intrinsic intr0 args=[%16, %16] @0:3..4
-  %18 = callRuntimeNT rt0 args=[] @0:4..5
+  %18 = callNT callee=runtime(fn=rt0) args=[] @0:4..5
   throw %6, none`,
           ),
         ],
@@ -644,7 +678,7 @@ b1(): normal
 });
 
 describe("C intrinsics are External calls (D168)", () => {
-  test("each C row becomes an invoke of one External per symbol; a never-returning one ends in a trap (D201)", () => {
+  test("a C row that cannot throw or call JS is a callNT, one that can is an invoke (EX1); one External per symbol; never ends in a trap (D201)", () => {
     lowersTo(
       hirModule(
         [
@@ -655,8 +689,9 @@ describe("C intrinsics are External calls (D168)", () => {
             `b0: handler=none
   %3 = machineInt i32, 1 @0:1..2
   %4 = intrinsic intr2 args=[%3, %3] @0:2..3
-  %5 = intrinsic intr2 args=[%4, %3] @0:3..4
-  intrinsic intr3 args=[%5] @0:4..5
+  %5 = intrinsic intr4 args=[%4] @0:3..4
+  %6 = intrinsic intr2 args=[%5, %3] @0:4..5
+  intrinsic intr3 args=[%6] @0:5..6
   unreachable`,
           ),
         ],
@@ -671,12 +706,11 @@ describe("C intrinsics are External calls (D168)", () => {
             `${prologue(0)}
 b1(): normal
   %4 = int i32, 1 @0:1..2
-  invoke callee=external(sym=(mangled="sample_c")) args=[%4, %4] normal=b2() unwind=none
-b2(%5: i32): normal
-  invoke callee=external(sym=(mangled="sample_c")) args=[%5, %4] normal=b3() unwind=none
-b3(%6: i32): normal
-  invoke callee=external(sym=(mangled="sample_exit")) args=[%6] normal=b4() unwind=none
-b4(): normal
+  %5 = callNT callee=external(sym=(mangled="sample_c")) args=[%4, %4] @0:2..3
+  invoke callee=external(sym=(mangled="sample_js")) args=[%5] normal=b2() unwind=none
+b2(%6: i32): normal
+  %7 = callNT callee=external(sym=(mangled="sample_c")) args=[%6, %4] @0:4..5
+  callNT callee=external(sym=(mangled="sample_exit")) args=[%7] @0:5..6
   trap unreachable`,
           ),
         ],
@@ -684,9 +718,10 @@ b4(): normal
         ["f"],
         [],
         [
-          '(sym=(mangled="sample_c") sig=(params=[(ty=i32 conv=borrowed), (ty=i32 conv=borrowed)] ret=(ty=i32 conv=owned)) mayThrow=false)',
-          '(sym=(mangled="sample_exit") sig=(params=[(ty=i32 conv=borrowed)] ret=none) mayThrow=false)',
-        ],
+          '(sym=(mangled="sample_c") sig=(params=[CI, CI] ret=(ty=i32 conv=owned)) mayThrow=false mayCallJs=false allocates=false reads=true writes=true)',
+          '(sym=(mangled="sample_js") sig=(params=[CI] ret=(ty=i32 conv=owned)) mayThrow=false mayCallJs=true allocates=false reads=true writes=true)',
+          '(sym=(mangled="sample_exit") sig=(params=[CI] ret=none) mayThrow=false mayCallJs=false allocates=false reads=true writes=true)',
+        ].map((x) => x.replaceAll("CI", "(ty=i32 conv=borrowed)")),
       ),
     );
   });
@@ -822,6 +857,7 @@ b0: handler=none entry=(func=fn0 resume=r0) origin=none
       }),
       errors: [nyi("speculated function")],
     },
+    { name: "more than 4 parameters in the generic entry", hir: one(STRICT, RET1, 8), errors: [nyi("more than 4 parameters")] },
     {
       name: "spread arguments",
       hir: one("script", "b0: handler=none\n  %3 = call %1, %1 args=[(v=%1 spread=true)] @0:1..2\n  return %3"),

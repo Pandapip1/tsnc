@@ -90,8 +90,8 @@ const ownershipOf = (op: LOp, rc: (v: ValueId) => boolean, module: LModule): Ins
     case "boxF64":
     case "boxBool":
       return { consumes: [], borrows: [], result: "borrow" };
-    case "callRuntimeNT": {
-      const d = module.runtimeFns[op.fn];
+    case "callNT": {
+      const d = calleeDecl(op.callee, module);
       const consumes = d === undefined ? [] : op.args.filter((v, i) => rc(v) && convOf(d.sig, i) === "owned");
       return { consumes, borrows: op.args.filter((v) => rc(v) && !consumes.includes(v)), result: "owned" };
     }
@@ -263,11 +263,18 @@ export const checkBalance = (module: LModule, func: LFunc, intrinsics: readonly 
         edgeTo(term.normal.to, term.normal.args, decl === undefined || decl.sig.ret === null ? 0 : 1);
         break;
       }
-      case "tailCall":
+      case "tailCall": {
+        const decl = declOf(term);
         if (term.callee.k === "jsGeneric") borrow(term.callee.closure, tw);
-        term.args.filter(rc).forEach((v) => consume(v, tw, "L10"));
+        const toBorrowed = (i: number): boolean => decl !== undefined && decl.sig.params[i] !== undefined && convOf(decl.sig, i) === "borrowed";
+        term.args.forEach((v, i) => {
+          if (!rc(v)) return;
+          if (toBorrowed(i)) borrow(v, tw);
+          else consume(v, tw, "L10");
+        });
         if (own.length > 0) diags.push(diag("L10", "ownedArgs", tw, sorted(own)));
         break;
+      }
       case "return":
         if (term.v !== null && rc(term.v)) consume(term.v, tw);
         leaveEmpty();
