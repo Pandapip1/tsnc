@@ -742,4 +742,7 @@ const withModule = <T>(
 export const emitIr = (input: EmitInput, target: Target): Result<string, readonly EmitError[]> => withModule(input, target, (_module, _machine, ir) => ir);
 
 export const emitObject = (input: EmitInput, target: Target): Result<Emitted, readonly EmitError[]> =>
-  withModule(input, target, (module, machine, ir) => ({ ir, object: machine.emitToBuffer(module, llvm.CodeGenFileType.Object) }));
+  withModule(input, target, (module, machine, ir) => {
+    module.setDataLayout(machine.createDataLayout());
+    return { ir, object: machine.emitToBuffer(module, llvm.CodeGenFileType.Object) };
+  });

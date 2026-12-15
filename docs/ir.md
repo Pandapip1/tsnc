@@ -1432,6 +1432,8 @@ Nothing else in it is ours.
 | `raw` | `ptr` |
 | `exn` | `ptr` (Itanium: the exception object from the landing pad) or `token` (funclets: the pad) |
 
+The tracked address space 64 is non-integral in the module's data layout (`ni:64`, D63), so no IR pass invents `ptrtoint`/`inttoptr` round trips on tracked pointers or turns their loads, stores and copies into integer ones; the coroutine frame maps (12.4) depend on that. D63's non-integral semantics end right before code generation (DL2): after the whole IR pipeline, CoroSplit and CoroCleanup included, the module's data layout is set back to the target machine's own, which drops `ni:64`, and `addPassesToEmitFile` runs on that. LLVM's code generator requires the module's layout to equal the target's exactly, and it treats pointers as integers anyway.
+
 ### 13.2 Construct by construct
 
 | Construct | LLVM 23 feature |

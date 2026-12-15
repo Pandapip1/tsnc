@@ -1,14 +1,20 @@
 /*
 How LIR-to-LLVM emission can break, and what this file checks:
-- the module fails LLVM's verifier for one of the targets (x86_64 linux, aarch64 linux, x86_64 windows-gnu,
-  arm64 macOS; wasm32 waits on the WA1 fork work);
-- the landing pad, personality, calling conventions, tracked address space and IC data differ from ir.md 6.2, 13.1 to
-  13.4 (golden IR);
+- the module fails LLVM's verifier, or an object cannot be made for one of the targets (x86_64 linux, aarch64 linux,
+  x86_64 windows-gnu, arm64 macOS; wasm32 waits on the WA1 fork work);
+- the non-integral tracked space (D63) is gone before codegen, or still there at codegen, which LLVM rejects (DL2):
+  the verified IR carries ni:64 and the same module then compiles;
+- a value encoding is wrong (ir.md 3.1: the tag tests on fixed words, boxing round trips, NaN canonicalisation,
+  spec-exact ToInt32), which only running the code shows;
+- edges that pass different arguments to one block lose an argument, so the switch test sends three cases to one block;
+- the landing pad, personality, calling conventions, tracked address space and IC data differ from ir.md 6.2 and
+  13.1 to 13.4 (golden IR);
 - the emitter leaves LLVM objects alive (D229: counted through the binding after garbage collection).
-Objects and the linked run of these programs wait on DL2 (how the non-integral layout reaches codegen).
 */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { setFlagsFromString } from "node:v8";
@@ -16,7 +22,7 @@ import { runInNewContext } from "node:vm";
 import llvm from "@designliquido/llvm-bindings";
 import { INTRINSICS } from "tsnc-intrinsics/table";
 import { parseLir, verifyLirCountedModule } from "../src/ir/index.js";
-import { emitIr } from "../src/llvm/index.js";
+import { emitIr, emitObject } from "../src/llvm/index.js";
 import type { EmitInput, Target } from "../src/llvm/index.js";
 
 const fixtures = join(import.meta.dirname, "..", "..", "test", "llvm");
@@ -192,20 +198,41 @@ const emitIrOk = (text: string, target: Target): string => {
   return result.kind === "ok" ? result.value : "";
 };
 
-const crossTargets: readonly { readonly triple: string; readonly personality: string }[] = [
-  { triple: "x86_64-unknown-linux-gnu", personality: "__gxx_personality_v0" },
-  { triple: "aarch64-unknown-linux-gnu", personality: "__gxx_personality_v0" },
-  { triple: "x86_64-w64-windows-gnu", personality: "__gxx_personality_seh0" },
-  { triple: "arm64-apple-macosx15.0.0", personality: "__gxx_personality_v0" },
+const emitOk = (text: string, target: Target): { readonly ir: string; readonly object: Buffer } => {
+  const result = emitObject(input(text), target);
+  assert.equal(result.kind, "ok", result.kind === "err" ? JSON.stringify(result.error) : "");
+  return result.kind === "ok" ? result.value : { ir: "", object: Buffer.alloc(0) };
+};
+
+type Format = "elf" | "coff" | "macho";
+
+const MAGIC: Readonly<Record<Format, string>> = { elf: "7f454c46", coff: "6486", macho: "cffaedfe" };
+
+const crossTargets: readonly { readonly triple: string; readonly format: Format; readonly personality: string }[] = [
+  { triple: "x86_64-unknown-linux-gnu", format: "elf", personality: "__gxx_personality_v0" },
+  { triple: "aarch64-unknown-linux-gnu", format: "elf", personality: "__gxx_personality_v0" },
+  { triple: "x86_64-w64-windows-gnu", format: "coff", personality: "__gxx_personality_seh0" },
+  { triple: "arm64-apple-macosx15.0.0", format: "macho", personality: "__gxx_personality_v0" },
 ];
+
+const hostTarget = (): Target => {
+  const running = new llvm.Triple(llvm.sys.getProcessTriple());
+  const version = process.env["MACOSX_DEPLOYMENT_TARGET"];
+  if (running.isOSDarwin() && (version === undefined || version === "")) {
+    throw new Error("MACOSX_DEPLOYMENT_TARGET is not set: run inside the nix dev shell, whose toolchain sets it (D175)");
+  }
+  const triple = running.isOSDarwin() ? `${running.getArch()}-apple-macosx${version}` : running.str();
+  return { triple, cpu: llvm.sys.getHostCPUName(), features: llvm.sys.getHostCPUFeatures() };
+};
 
 describe("LLVM emission", () => {
   for (const target of crossTargets) {
-    test(`verified IR for ${target.triple}`, () => {
+    test(`verified IR, then an object, for ${target.triple}`, () => {
       for (const text of [valuesProgram, unwindProgram]) {
-        const ir = emitIrOk(text, { triple: target.triple, cpu: "generic", features: "" });
-        assert.ok(ir.includes(`target triple = "${target.triple}"`));
-        assert.ok(ir.includes("ni:64"));
+        const emitted = emitOk(text, { triple: target.triple, cpu: "generic", features: "" });
+        assert.ok(emitted.ir.includes(`target triple = "${target.triple}"`));
+        assert.ok(emitted.ir.includes("ni:64"), "the IR keeps D63's non-integral tracked space up to codegen");
+        assert.equal(emitted.object.subarray(0, MAGIC[target.format].length / 2).toString("hex"), MAGIC[target.format]);
       }
       assert.ok(emitIrOk(unwindProgram, { triple: target.triple, cpu: "generic", features: "" }).includes(`personality ptr @${target.personality}`));
     });
@@ -216,9 +243,40 @@ describe("LLVM emission", () => {
     assert.equal(emitIrOk(unwindProgram, target), readFileSync(join(fixtures, "unwind.ll"), "utf8"));
   });
 
+  test("the emitted code runs: encodings, ToInt32, overflow and edges", () => {
+    const target = hostTarget();
+    const dir = mkdtempSync(join(tmpdir(), "tsnc-llvm-"));
+    try {
+      const object = join(dir, "values.o");
+      const exe = join(dir, "values");
+      writeFileSync(object, emitOk(valuesProgram, target).object);
+      const link = spawnSync("cc", ["-o", exe, join(fixtures, "driver.c"), object], { encoding: "utf8" });
+      assert.equal(link.status, 0, link.stderr);
+      const run = spawnSync(exe, [], { encoding: "utf8" });
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(
+        run.stdout,
+        [
+          "tags 100 060 080 080 050 008 005 006",
+          "box_tags 005 006 006 080 080",
+          "unbox 42 -1 1.5 0",
+          "roundtrip_f64 3ff8000000000000 8000000000000000 7ff0000000000000 fff0000000000000 7ff8000000000000 7ff8000000000000",
+          "roundtrip -2147483648 7 0 1",
+          "to_int32 0 0 1 -1 -2147483648 -2147483648 2147483647 0 0 5 -1 0 2 -2 1661992960 0 0 0 0 0",
+          "add_overflows 1 0",
+          "switch 10 20 30",
+          "ic_slot 0",
+          "",
+        ].join("\n"),
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("no LLVM object stays alive after emission (D229)", () => {
     emitIrOk(valuesProgram, { triple: "x86_64-unknown-linux-gnu", cpu: "generic", features: "" });
-    emitIrOk(unwindProgram, { triple: "x86_64-w64-windows-gnu", cpu: "generic", features: "" });
+    emitOk(unwindProgram, { triple: "x86_64-w64-windows-gnu", cpu: "generic", features: "" });
     setFlagsFromString("--expose-gc");
     const gc = runInNewContext("gc") as () => void;
     gc();
