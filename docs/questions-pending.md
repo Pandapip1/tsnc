@@ -353,3 +353,33 @@ From the D147 fork review: the fork still derives `.js`/`.cjs`/`.mjs` strictness
 - **C. Syntax only** (`isFileProbablyExternalModule`). Cost: wrong for `"type": "module"` files and modules without import/export; violates D174.
 
 Recommendation: **A**: the host already computes the goal, the field matches D194's three values, and nothing in the fork reads tsconfig for strictness.
+
+### SH1. How "no partial unmap anywhere" (D189) is enforced
+
+From the U1h review (166a922). Windows refuses a partial unmap of a live run (VirtualQuery), but POSIX, Darwin, the BSDs, wasi and bare metal accept it (`pages_posix.c`, `pages_darwin.c`, `pages_freebsd.c`, `pages_arena.c`): two behaviours (principle 7). POSIX cannot see run boundaries.
+
+- **A. A run table in the shim** (base to page count) on every OS; a partial unmap is an error. Cost: a small sorted table and a lookup per map and unmap.
+- **B. `unmap(base)` with no length:** the shim takes the length from the same table, so a partial unmap cannot be written (principle 6). Cost: the table, plus an interface change for the runtime callers.
+- **C. An unchecked caller contract,** with the Windows check dropped to match. Cost: misuse goes unnoticed (against principle 6).
+
+Recommendation: **B**.
+
+### LB2. libuv on wasi (D191)
+
+From the U1h review. libuv has no wasi port, and `link()` always adds libuv, so `link()` cannot link wasi or bare metal; the tests go around it. D191 left bare-metal libuv as a separate question; wasi has the same gap.
+
+- **A. libuv only where it has a port;** on wasi and bare metal the runtime's I/O layer uses another backend (WASI preview 2 calls; a minimal no-OS layer). Cost: a second I/O backend behind the runtime's I/O interface.
+- **B. Port libuv** to wasi and bare metal in our fork. Cost: a large port; processes, signals and threads have no wasi meaning.
+- **C. No async I/O** on those targets; an I/O call is a compile error there. Cost: Node-subset programs don't build for them.
+
+Recommendation: **A**, which could also settle D191's bare-metal question.
+
+### LK1. How `link()` finds the linker when the triple spelling differs from the toolchain's (D65, D192)
+
+From the U1h review. clang looks for `<triple>-ld`; with D65's `x86_64-w64-windows-gnu` it misses nix's `x86_64-w64-mingw32-ld` and falls back to the host's ELF ld. The cross test uses the mingw32 spelling to step around it. The wasi cross shell also puts lld on PATH to cover a nixpkgs wrapper gap.
+
+- **A. Always link with lld** (`-fuse-ld=lld`), which handles ELF, COFF/MinGW, Mach-O and wasm: one linker, no prefix lookup, lld a declared toolchain dependency. Cost: a dependency on lld instead of the system ld.
+- **B. Probe known aliases** of the normalised triple. Cost: an alias table (a special case).
+- **C. An explicit linker field on `Toolchain`,** defaulting to clang's lookup. Cost: windows-gnu still fails unless the user sets it.
+
+Recommendation: **A**; it also makes the wasi lld a real dependency rather than a workaround (otherwise a nixpkgs fork fix plus a backlog item, principle 8).
