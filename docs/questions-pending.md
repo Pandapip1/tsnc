@@ -196,3 +196,22 @@ From U1c. `initField code = f.generic` needs a function's address as `raw`, and 
 - **B. Function cells for every function are static cells (D150) built by the compiler,** and closures copy them. Cost: a static cell per function even when never closed over.
 
 Recommendation: **A**. Owned by U4, but needed in U1 if the runtime creates closures.
+
+### MG2. Two open parts of 13.6's internal symbol grammar
+
+From U1c (moving the mangler to a shared module). 13.6 gives `_ZN<len><package><len><path parts>...<len><name>E<params>` with `.direct`/`.generic` suffixes, but leaves two parts open.
+
+(1) **Uniqueness of same-named functions in one file** (nested or anonymous functions):
+- **A. The FuncId inside the name part** (`<len>f.direct.3`). Cost: symbols change when functions are renumbered.
+- **B. An Itanium-style discriminator `_<n>`** counting same-named functions in the file in source order. Cost: one counter pass; stable across unrelated edits.
+- **C. Nesting by enclosing function names (`f::g`)**, plus B for true duplicates. Cost: needs HIR nesting that HModule does not keep.
+
+Recommendation: **B**.
+
+(2) **What `E<params>` holds for internal JS entries** (5.8's example `_ZN3app3fibEd` encodes a TS `number`, but internal entries have fixed LIR signatures):
+- **A. Always `v`;** only exports (the header generator, 13.6) get real C++ parameter types. Cost: internal symbols do not show parameter types.
+- **B. Encode the TS parameter types,** as the example does. Cost: needs checker types that HIR₀ only has as hints.
+
+Recommendation: **A**, and the 5.8 example is regenerated to match.
+
+Path parts use `SourceFile.path` without its extension, split on `/`; the version is not in the symbol (it goes to the ELF version script, D68).
