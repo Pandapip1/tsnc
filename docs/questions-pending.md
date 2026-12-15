@@ -263,3 +263,13 @@ The question texts, options and costs of these are in git history (this file bef
 | LK2. How the shim is built | D179 |
 | LK3. The link-only test after U1e | D180 |
 | LK4. Finding libuv | D181 |
+
+### EE10. How the early-error pass reaches the system ICU (D182)
+
+D182 puts identifier and RegExp Unicode data on the system ICU, always linked. The pass needs: whether a code point is ID_Start or ID_Continue; whether a name is a valid Unicode property, General_Category value or Script/Script_Extensions value; which binary properties of strings exist. It must work under Node (bootstrap) and self-hosted.
+
+- **A. Ask the engine running tsnc:** under Node, `/\p{ID_Start}/u` tests and whether `\p{Name=Value}` compiles; self-hosted, tsnc's own runtime on the linked ICU. Cost: under Node the data is whatever ICU that Node was built with (system ICU only with `--with-intl=system-icu`); it uses the host RegExp engine as a data source.
+- **B. A small Node-API binding to libicu** (pkg-config icu-uc, as Intl links), calling u_hasBinaryProperty, u_getPropertyEnum, u_getPropertyValueEnum, u_stringHasBinaryProperty, used under Node; self-hosted, the same calls are intrinsics into the linked ICU. Cost: an addon to build and ship for the bootstrap, and intrinsic signatures.
+- **C. Decode ICU's data files (icudt*.dat) ourselves** under both. Cost: depends on ICU's internal format.
+
+Recommendation: **B**: always the system ICU, the same path as Intl, independent of how Node was built.
