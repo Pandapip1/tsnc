@@ -416,8 +416,8 @@ b2(%6: value): normal
       verifyLirCountedModule(parseLir(lir(one(body))).module, lctx([row(owned)]))
         .filter((d) => d.rule === "L13")
         .map((d) => d.why);
-    const retained = `b0(%0: value): normal\n  %1 = retain %0${sp}\n  %2 = intrinsic intr0 args=[%1]${sp}\n  %3 = valueConst 10${sp}\n  return %3`;
-    const passed = `b0(%0: value): normal\n  %1 = intrinsic intr0 args=[%0]${sp}\n  %2 = valueConst 10${sp}\n  return %2`;
+    const retained = `b0(%0: value): normal\n  %1 = retain %0${sp}\n  %2 = intrinsic intr0 args=[%1]${sp}\n  %3 = valueConst 10${sp}\n  %4 = retain %3${sp}\n  return %4`;
+    const passed = `b0(%0: value): normal\n  %1 = intrinsic intr0 args=[%0]${sp}\n  %2 = valueConst 10${sp}\n  %3 = retain %2${sp}\n  return %3`;
     assert.deepStrictEqual(l13(retained, true), []);
     assert.deepStrictEqual(l13(retained, false), ["leakAtExit"]);
     assert.deepStrictEqual(l13(passed, false), []);
