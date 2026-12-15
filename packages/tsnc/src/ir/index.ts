@@ -3,9 +3,9 @@ export * from "./tables.js";
 export * from "./hir.js";
 export * from "./lir.js";
 export * from "./diagnostic.js";
-export { effectsOf, isSubtype, operandUses, resultType } from "./hirTypes.js";
+export { effectsOf, fromMachineOrJs, isSubtype, operandUses, resultType } from "./hirTypes.js";
 export type { Effects, HeapPart } from "./hirTypes.js";
-export { lSubtype, typeLOp } from "./lirTypes.js";
+export { fromMachineOrJsL, lSubtype, typeLOp } from "./lirTypes.js";
 export type { CalleeDecl } from "./lirTypes.js";
 export { hOpStrings, verifyHir, verifyHirModule, verifyHirStrings } from "./verifyHir.js";
 export type { VerifyContext } from "./verifyHir.js";
@@ -13,3 +13,4 @@ export { verifyLir, verifyLirModule, verifyLirCounted, verifyLirCountedModule, v
 export { parseHir, parseLir, printHir, printLir } from "./text.js";
 export type { WithStrings } from "./text.js";
 export { ParseError } from "./codec.js";
+export type { IntrinsicListsAgree, SameKeys, Within } from "./intrinsicsAgree.js";
