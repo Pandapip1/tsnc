@@ -1,24 +1,17 @@
-import { readdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { check, render, type Paths, type Report } from "./runner.js";
-
-const programsDir = join(import.meta.dirname, "..", "..", "..", "test", "e2e", "programs");
+import { check, pathsIn, programs, render, type Paths, type Report } from "./runner.js";
 
 describe("e2e programs", () => {
-  const names = readdirSync(programsDir).filter((file) => file.endsWith(".ts")).sort();
+  const all = programs();
   const reports: Report[] = [];
   let paths: Paths = { tsnc: "", nodeShim: "", work: "" };
 
   before(async () => {
-    paths = {
-      tsnc: join(import.meta.dirname, "..", "..", "src", "main.js"),
-      nodeShim: join(import.meta.dirname, "node-shim.js"),
-      work: await mkdtemp(join(tmpdir(), "tsnc-e2e-")),
-    };
+    paths = pathsIn(await mkdtemp(join(tmpdir(), "tsnc-e2e-")));
   });
   after(async () => {
     const failed = reports.filter((report) => report.verdict.kind === "fail").length;
@@ -27,13 +20,12 @@ describe("e2e programs", () => {
   });
 
   test("there are e2e programs", () => {
-    assert.ok(names.length > 0);
+    assert.ok(all.length > 0);
   });
 
-  for (const file of names) {
-    test(file, () => {
-      const program = join(programsDir, file);
-      const report = check(paths, program, file.replace(/\.ts$/, ""));
+  for (const program of all) {
+    test(program.name, () => {
+      const report = check(paths, program);
       reports.push(report);
       assert.equal(report.verdict.kind, "pass", render(report));
     });

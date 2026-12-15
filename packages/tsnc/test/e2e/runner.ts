@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import ts from "typescript";
 import { EXIT_CENSUS, EXIT_UNKNOWN_EMIT } from "../../src/exit.js";
 import { createFrontend } from "../../src/frontend.js";
 
-export type Stage = "parse" | "hir" | "lir" | "perceus" | "llvm-ir" | "link" | "run" | "census";
+export const stages = ["parse", "hir", "lir", "perceus", "llvm-ir", "link", "run", "census"] as const;
+
+export type Stage = (typeof stages)[number];
 
 export type Outcome =
   | { readonly kind: "ok" }
@@ -30,13 +32,7 @@ export type Process = {
   readonly stderr: string;
 };
 
-const emitStages = [
-  ["hir", "hir"],
-  ["lir", "lir"],
-  ["perceus", "perceus"],
-  ["llvm-ir", "llvm-ir"],
-  ["link", "link"],
-] as const satisfies readonly (readonly [Stage, string])[];
+const emitStages = ["hir", "lir", "perceus", "llvm-ir", "link"] as const satisfies readonly Stage[];
 
 const TIMEOUT_MS = 60_000;
 
@@ -59,6 +55,22 @@ export type Paths = {
   readonly nodeShim: string;
   readonly work: string;
 };
+
+export type Program = { readonly name: string; readonly path: string };
+
+const programsDir = join(import.meta.dirname, "..", "..", "..", "test", "e2e", "programs");
+
+export const programs = (): readonly Program[] =>
+  readdirSync(programsDir)
+    .filter((file) => file.endsWith(".ts"))
+    .sort()
+    .map((file) => ({ name: file.replace(/\.ts$/, ""), path: join(programsDir, file) }));
+
+export const pathsIn = (work: string): Paths => ({
+  tsnc: join(import.meta.dirname, "..", "..", "src", "main.js"),
+  nodeShim: join(import.meta.dirname, "node-shim.js"),
+  work,
+});
 
 export const runNode = (paths: Paths, program: string): Process =>
   spawn(process.execPath, ["--import", paths.nodeShim, program]);
@@ -118,27 +130,27 @@ const runStages = (expected: Process, link: Outcome, executable: string): readon
   ];
 };
 
-const verdictOf = (stages: readonly (readonly [Stage, Outcome])[]): Verdict => {
-  for (const [stage, outcome] of stages) {
+const verdictOf = (outcomes: readonly (readonly [Stage, Outcome])[]): Verdict => {
+  for (const [stage, outcome] of outcomes) {
     if (outcome.kind !== "ok") return { kind: "fail", stage, outcome };
   }
   return { kind: "pass" };
 };
 
-export const check = (paths: Paths, program: string, name: string): Report => {
+export const check = (paths: Paths, { name, path: program }: Program): Report => {
   const expected = runNode(paths, program);
   const executable = join(paths.work, `${name}.exe`);
-  const emitted = emitStages.map(([stage, emit]): readonly [Stage, Outcome] => [
+  const emitted = emitStages.map((stage): readonly [Stage, Outcome] => [
     stage,
-    emitStage(paths, program, emit, emit === "link" ? executable : join(paths.work, `${name}.${emit}`)),
+    emitStage(paths, program, stage, stage === "link" ? executable : join(paths.work, `${name}.${stage}`)),
   ]);
   const link = emitted.find(([stage]) => stage === "link")?.[1] ?? { kind: "not-built", detail: "no link stage" };
-  const stages: readonly (readonly [Stage, Outcome])[] = [
+  const outcomes: readonly (readonly [Stage, Outcome])[] = [
     ["parse", parseStage(program)],
     ...emitted,
     ...runStages(expected, link, executable),
   ];
-  return { program: name, expected, stages, verdict: verdictOf(stages) };
+  return { program: name, expected, stages: outcomes, verdict: verdictOf(outcomes) };
 };
 
 const nodeLine = (expected: Process): string =>

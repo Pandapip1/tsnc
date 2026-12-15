@@ -12,6 +12,7 @@
     "build": "tsc -b && npm run -s generate -w packages/intrinsics",
     "test": "npm run -s build && node --test \"packages/*/dist/test/*.test.js\" \"tools/**/*.test.ts\" && npm run -s census:check",
     "e2e": "npm run -s build && node --test packages/tsnc/dist/test/e2e/e2e.test.js",
+    "e2e:status": "npm run -s build && node packages/tsnc/dist/test/e2e/status.js",
     "census": "node --stack-size=30000 --experimental-import-meta-resolve tools/lang-census/census.ts",
     "census:check": "node --stack-size=30000 --experimental-import-meta-resolve tools/lang-census/census.ts --check",
     "hooks:install": "git config core.hooksPath .githooks"
