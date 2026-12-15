@@ -6,6 +6,32 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### GL1a. Who does Node's ESM syntax detection for a `.js` file with no package `type`? (D174, D230)
+
+From the TypeScript fork agent. D230 has the fork read the nearest `package.json` `type`; D174 adds Node 26's syntax detection when there is none.
+
+- **a. The fork does it,** and tsnc's `hasModuleSyntax` is deleted. Cost: Node's detection rules live in the fork's binder.
+- **b. Nobody:** no `type` means CommonJS. Cost: breaks D174.
+- **c. tsnc detects and tells the fork.** Cost: the goal logic lives in two places.
+
+Recommendation: **a**.
+
+### GL1b. How `--goal` reaches the fork (D194, D230)
+
+- **a. A new host-set `goal: "script" | "module" | "commonjs"` on `CreateSourceFileOptions`,** which wins over `package.json` and detection. Cost: a small fork API addition.
+- **b. Keep overriding `externalModuleIndicator`.** Cost: it cannot tell Script from CommonJS.
+- **c. Fake a `package.json` `type`.** Cost: cannot express Script; a hidden workaround (principle 2).
+
+Recommendation: **a**.
+
+### GL1c. Does tsnc's goal.ts stay? (D174, D230)
+
+- **a. The fork is the single source:** `file.goal` is read by the binder's strictness, by emit and by tsnc. Cost: tsnc depends on a fork field.
+- **b. Both compute the goal, and a test checks they agree.** Cost: two implementations kept in step.
+- **c. goal.ts calls an exported `ts.getSourceFileGoal`.** Cost: a wrapper with no logic of its own.
+
+Recommendation: **a**.
+
 ### CV7. How Windows implements the condvar interface (D226, D231)
 
 D231 says plain libc under the interface on hosted OSes. On Windows the C runtime (msvcrt for windows-gnu, D190; the MSVC runtime for windows-msvc, D65) has no `poll`, and its file, pipe and console handles cannot be waited on through libc; Winsock's `WSAPoll` covers sockets only. libc alone cannot implement the interface there (docs/condvar.md).
