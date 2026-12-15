@@ -154,7 +154,7 @@ These answer docs/ir.md section 16 (Q1 to Q21) and N19 to N21. They are requirem
 - **D60 (IR Q14).** An ORC resource tracker per eval compilation, a (source, contract) cache, runtime symbols only.
 - **D61 (IR Q15).** A direct entry plus a generic entry with 4 argument registers, all `tailcc`.
 - **D62 (IR Q16).** The LLVM fork emits C-identifier section names on ELF.
-- **D63 (IR Q17).** `ptr addrspace(1)` for refcounted values. To prove: -O2 code quality, and the 64-bit address space on 32-bit targets.
+- **D63 (IR Q17).** `ptr addrspace(64)` for refcounted values (WA1: a number no backend in tsnc's target set gives a meaning; 64 is free on x86, AArch64 and WebAssembly, which use 1, 10, 20, 256 to 258 and 270 to 272). To prove: -O2 code quality, and the 64-bit address space on 32-bit targets.
 - **D64 (IR Q18).** JS catch blocks can catch foreign C++ exceptions. The catch receives an Error-like wrapper (name = the C++ type, message = `what()`); rethrowing it rethrows the original C++ exception unchanged.
 - **D65 (IR Q19).** Both Windows targets: x86_64-pc-windows-msvc (funclets) and x86_64-w64-windows-gnu (Itanium over SEH).
 - **D66 (IR Q20).** A C++ export's result is checked against its hint at compile time. If the compiler cannot prove the result has the hinted type, that is a compile error. No runtime check.

@@ -7,7 +7,7 @@ llvm.InitializeAllAsmPrinters();
 
 export type Target = { readonly triple: string; readonly cpu: string; readonly features: string };
 
-export const TRACKED_ADDRESS_SPACE = 1;
+export const TRACKED_ADDRESS_SPACE = 64;
 
 export type EhModel = { readonly k: "landingPads"; readonly personality: string } | { readonly k: "funclets" };
 

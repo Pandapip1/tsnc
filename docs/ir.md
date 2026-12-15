@@ -1362,7 +1362,7 @@ Goal of the patch: an opt-in, frontend-agnostic way for CoroSplit's switch lower
 define ptr @g(...) presplitcoroutine "coro-frame-map"="1" { ... }
 ```
 
-Every spilled value whose type is a pointer in a listed address space (`ptr addrspace(1)`), or a vector or struct whose elements are, is recorded. tsnc therefore types RC values as `ptr addrspace(1)` in LLVM IR (section 13.1), declared non-integral with non-address bits in the datalayout (D63).
+Every spilled value whose type is a pointer in a listed address space (`ptr addrspace(64)`), or a vector or struct whose elements are, is recorded. tsnc therefore types RC values as `ptr addrspace(64)` in LLVM IR (section 13.1), declared non-integral with non-address bits in the datalayout (D63).
 
 **What CoroFrame must record.** After frame layout (including slot overlap from alloca lifetime analysis), for each suspend index `k` the set of frame offsets that hold a tracked value live across suspend `k`. Allocas moved into the frame are recorded only if their allocated type is a tracked pointer or an aggregate of them; tsnc keeps no RC values in allocas across suspends (L6 and Perceus put them in SSA), so this case does not arise for us but is specified for other users.
 
@@ -1426,8 +1426,8 @@ Nothing else in it is ours.
 | LIR | LLVM |
 |---|---|
 | `int n`, `float n` | `iN`, `float`/`double` |
-| `value` | `ptr addrspace(1)` (64-bit; immediates made with `inttoptr`) (D63) |
-| `ref` | `ptr addrspace(1)` |
+| `value` | `ptr addrspace(64)` (64-bit; immediates made with `inttoptr`) (D63) |
+| `ref` | `ptr addrspace(64)` |
 | `stack` | `ptr` (an `alloca`) |
 | `raw` | `ptr` |
 | `exn` | `ptr` (Itanium: the exception object from the landing pad) or `token` (funclets: the pad) |
@@ -1749,7 +1749,7 @@ An eval site is one more possible future use of everything in its contract, and 
 | Q14 eval linking | D60: tracker per compilation, (source, contract) cache, runtime symbols only |
 | Q15 calling convention | D61: direct plus generic entry, 4 registers, `tailcc` |
 | Q16 ELF sections | D62: C-identifier names from the LLVM fork |
-| Q17 RC values in LLVM | D63: `ptr addrspace(1)`; -O2 quality and 32-bit targets to prove |
+| Q17 RC values in LLVM | D63: `ptr addrspace(64)`; -O2 quality and 32-bit targets to prove |
 | Q18 foreign C++ exceptions | D64: catchable through an Error-like wrapper; rethrow rethrows the original |
 | Q19 Windows | D65: both windows-msvc and windows-gnu |
 | Q20 export results | D66: proven at compile time or a compile error |
