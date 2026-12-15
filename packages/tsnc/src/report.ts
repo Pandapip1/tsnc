@@ -17,6 +17,7 @@ Options:
   -C debuginfo=<level>       0, 1 or 2 (default 0)
   -C intl=<on|off>           link the system ICU for Intl (default on)
   --error-format=<format>    human (default) or json
+  --goal=<goal>              script, module or commonjs for every file (default: Node's rules per file)
   -h, --help                 print this text
 `;
 
@@ -42,6 +43,8 @@ export const renderArgsError = (error: ArgsError): string => {
       return `unknown --crate-type ${JSON.stringify(error.value)}`;
     case "invalid-error-format":
       return `unknown --error-format ${JSON.stringify(error.value)}`;
+    case "invalid-goal":
+      return `unknown --goal ${JSON.stringify(error.value)}`;
     case "invalid-codegen-option":
       return `unknown -C option ${JSON.stringify(error.option)}`;
     case "invalid-codegen-value":

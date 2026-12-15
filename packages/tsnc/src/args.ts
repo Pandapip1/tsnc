@@ -1,3 +1,4 @@
+import type { Goal } from "./goal.js";
 import { parse } from "node:path";
 import { parseArgs as parseNodeArgs } from "node:util";
 import { targetOsOfTriple } from "./output-names.js";
@@ -22,11 +23,12 @@ export type Invocation = {
   readonly debugInfo: DebugInfo;
   readonly intl: boolean;
   readonly errorFormat: ErrorFormat;
+  readonly goal: Goal | null;
 };
 
 export type Command = { readonly kind: "help" } | { readonly kind: "compile"; readonly invocation: Invocation };
 
-type RepeatedFlag = "-o" | "--target" | "--emit" | "--crate-type" | "--error-format" | "--crate-name" | "--out-dir" | "--print";
+type RepeatedFlag = "-o" | "--target" | "--emit" | "--crate-type" | "--error-format" | "--crate-name" | "--out-dir" | "--print" | "--goal";
 
 export type CodegenOption = "opt-level" | "debuginfo" | "intl";
 
@@ -41,6 +43,7 @@ export type ArgsError =
   | { readonly kind: "invalid-emit"; readonly value: string }
   | { readonly kind: "invalid-crate-type"; readonly value: string }
   | { readonly kind: "invalid-error-format"; readonly value: string }
+  | { readonly kind: "invalid-goal"; readonly value: string }
   | { readonly kind: "invalid-codegen-option"; readonly option: string }
   | { readonly kind: "invalid-codegen-value"; readonly option: CodegenOption; readonly value: string };
 
@@ -50,6 +53,7 @@ const crateTypes: readonly CrateType[] = ["bin", "dylib", "staticlib"];
 const optLevels: readonly OptLevel[] = ["0", "1", "2", "3", "s", "z"];
 const debugInfos: readonly DebugInfo[] = ["0", "1", "2"];
 const errorFormats: readonly ErrorFormat[] = ["human", "json"];
+const goals: readonly Goal[] = ["script", "module", "commonjs"];
 
 const oneOf = <T extends string>(values: readonly T[], value: string): T | null =>
   values.find((candidate) => candidate === value) ?? null;
@@ -123,6 +127,7 @@ export const parseArgs = (argv: readonly string[]): Result<Command, ArgsError> =
         "crate-name": { type: "string", multiple: true },
         "out-dir": { type: "string", multiple: true },
         print: { type: "string", multiple: true },
+        goal: { type: "string", multiple: true },
         codegen: { type: "string", short: "C", multiple: true },
         help: { type: "boolean", short: "h" },
       },
@@ -146,6 +151,10 @@ export const parseArgs = (argv: readonly string[]): Result<Command, ArgsError> =
     if (outDirValue.kind === "err") return outDirValue;
     const printValue = once("--print", values.print);
     if (printValue.kind === "err") return printValue;
+    const goalValue = once("--goal", values.goal);
+    if (goalValue.kind === "err") return goalValue;
+    const goal = goalValue.value === undefined ? null : oneOf(goals, goalValue.value);
+    if (goalValue.value !== undefined && goal === null) return err({ kind: "invalid-goal", value: goalValue.value });
     if (output.value !== undefined && outDirValue.value !== undefined) return err({ kind: "conflicting-output" });
     if (printValue.value !== undefined && printValue.value !== "file-names") {
       return err({ kind: "invalid-print", value: printValue.value });
@@ -184,6 +193,7 @@ export const parseArgs = (argv: readonly string[]): Result<Command, ArgsError> =
         debugInfo: settings.debugInfo ?? "0",
         intl: settings.intl ?? true,
         errorFormat,
+        goal,
       },
     });
   } catch (cause: unknown) {

@@ -52,9 +52,11 @@ export const hasModuleSyntax = (file: ts.SourceFile): boolean =>
   file.statements.some(isTopLevelAwait) ||
   file.statements.some(redeclaresWrapperName);
 
+export const strictnessOf = (fileName: string): Strictness => (typeScriptExtensions.has(extensionOf(fileName)) ? "strict" : "spec");
+
 export const sourceKindOf = (file: ts.SourceFile, packageType: PackageType): SourceKind => {
   const extension = extensionOf(file.fileName);
-  const strictness: Strictness = typeScriptExtensions.has(extension) ? "strict" : "spec";
+  const strictness = strictnessOf(file.fileName);
   if (extension === ".mjs" || extension === ".mts") return { goal: "module", strictness };
   if (extension === ".cjs" || extension === ".cts") return { goal: "commonjs", strictness };
   if (packageType === "module") return { goal: "module", strictness };

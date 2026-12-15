@@ -23,6 +23,7 @@ export const compile = (invocation: Invocation, host: CompilerHost): readonly Di
     options,
     configDiagnostics: config.errors,
     host: null,
+    goal: invocation.goal,
   });
   if (result.kind === "program") return [plain("error", "code generation is not implemented")];
   const diagnostics = result.diagnostics.map((phased) =>

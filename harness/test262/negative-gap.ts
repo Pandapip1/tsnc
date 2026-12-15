@@ -174,6 +174,7 @@ const codesFor = async (
     options,
     configDiagnostics: [],
     host: hostFor(virtualPath, text, options),
+    goal: variant === "module" ? "module" : "script",
   });
   if (result.kind === "program") return { rejected: false, codes: [], fatalCodes: [], unowned: [] };
   const named = result.diagnostics.map((phased) => ({
