@@ -4,7 +4,12 @@ export type Goal = "script" | "module" | "commonjs";
 
 export type Strictness = "strict" | "spec";
 
-export type SourceKind = { readonly goal: Goal; readonly strictness: Strictness };
+export type SourceKind =
+  | { readonly goal: "module" }
+  | { readonly goal: "script" | "commonjs"; readonly strictness: Strictness };
+
+export const sourceKind = (goal: Goal, strictness: Strictness): SourceKind =>
+  goal === "module" ? { goal } : { goal, strictness };
 
 export type PackageType = "module" | "commonjs" | "none";
 
@@ -57,9 +62,9 @@ export const strictnessOf = (fileName: string): Strictness => (typeScriptExtensi
 export const sourceKindOf = (file: ts.SourceFile, packageType: PackageType): SourceKind => {
   const extension = extensionOf(file.fileName);
   const strictness = strictnessOf(file.fileName);
-  if (extension === ".mjs" || extension === ".mts") return { goal: "module", strictness };
+  if (extension === ".mjs" || extension === ".mts") return { goal: "module" };
   if (extension === ".cjs" || extension === ".cts") return { goal: "commonjs", strictness };
-  if (packageType === "module") return { goal: "module", strictness };
+  if (packageType === "module") return { goal: "module" };
   if (packageType === "commonjs") return { goal: "commonjs", strictness };
-  return { goal: hasModuleSyntax(file) ? "module" : "commonjs", strictness };
+  return hasModuleSyntax(file) ? { goal: "module" } : { goal: "commonjs", strictness };
 };

@@ -1,7 +1,7 @@
 import { dirname, join, resolve } from "node:path";
 import ts from "typescript";
 import { earlyErrors, type EarlyError } from "./early-errors/index.js";
-import { sourceKindOf, strictnessOf, type Goal, type PackageType, type SourceKind } from "./goal.js";
+import { sourceKind, sourceKindOf, strictnessOf, type Goal, type PackageType, type SourceKind } from "./goal.js";
 import { linkingErrors, sourceTextRecord, type Loader, type ModuleRecord } from "./linking.js";
 import { negativeCodes, ownedByEarlyErrors } from "./negative-codes.js";
 
@@ -151,7 +151,7 @@ const typeScriptPhases = (program: ts.Program, options: ts.CompilerOptions): rea
 ];
 
 const kindOf = (file: ts.SourceFile, goal: Goal | null, host: ts.CompilerHost): SourceKind =>
-  goal === null ? sourceKindOf(file, packageTypeOf(file.fileName, host)) : { goal, strictness: strictnessOf(file.fileName) };
+  goal === null ? sourceKindOf(file, packageTypeOf(file.fileName, host)) : sourceKind(goal, strictnessOf(file.fileName));
 
 const withGoal = (base: ts.CompilerHost, goal: Goal | null): ts.CompilerHost => ({
   ...base,

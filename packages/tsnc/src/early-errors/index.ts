@@ -173,7 +173,7 @@ export const earlyErrors = (file: ts.SourceFile, kind: SourceKind): readonly Ear
   const ctx: Context = {
     file,
     goal,
-    strict: goal === "module" || kind.strictness === "strict" || containsUseStrict(file, file.statements),
+    strict: kind.goal === "module" || kind.strictness === "strict" || containsUseStrict(file, file.statements),
     yield: false,
     await: goal === "module",
     awaitToken: true,
