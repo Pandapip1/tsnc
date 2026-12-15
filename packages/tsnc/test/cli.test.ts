@@ -130,7 +130,7 @@ describe("tsnc CLI", () => {
     if (!Array.isArray(children)) return null;
     const notes = children.map(record).map((child) => String(child["message"]));
     const link = notes.find((message) => message.startsWith("ECMA-262 "));
-    return link === undefined ? null : (/#([a-z0-9-]+)$/.exec(link)?.[1] ?? null);
+    return link === undefined ? null : (/#([A-Za-z0-9-]+)$/.exec(link)?.[1] ?? null);
   };
 
   const earlyErrorsByLine = (stderr: string): ReadonlyMap<number, readonly string[]> => {
