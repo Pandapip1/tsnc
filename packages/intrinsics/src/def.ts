@@ -84,6 +84,7 @@ export type IntrinsicResult = MachineOrJs | { readonly k: "never" } | null;
 
 export type Effects = {
   readonly throws: boolean;
+  readonly callsJs: boolean;
   readonly allocates: boolean;
   readonly reads: boolean;
   readonly writes: boolean;

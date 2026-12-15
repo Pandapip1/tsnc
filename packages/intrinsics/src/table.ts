@@ -23,7 +23,7 @@ import {
 
 type Row = Omit<IntrinsicDef, "id">;
 
-const PURE: Effects = { throws: false, allocates: false, reads: false, writes: false };
+const PURE: Effects = { throws: false, callsJs: false, allocates: false, reads: false, writes: false };
 const READS: Effects = { ...PURE, reads: true };
 const WRITES: Effects = { ...PURE, writes: true };
 const COLLECTS: Effects = { ...PURE, reads: true, writes: true };
@@ -152,14 +152,16 @@ const references: readonly Row[] = Object.entries(KIND_SETS).flatMap(refRows);
 
 const C_CALL: Effects = { ...PURE, reads: true, writes: true };
 
-const cRow = (symbol: string, params: readonly MachineType[], result: IntrinsicResult): Row =>
-  rowOf(symbol, params.map(m), result, C_CALL, { k: "c", symbol });
+const C_CALL_JS: Effects = { ...C_CALL, callsJs: true };
+
+const cRow = (symbol: string, params: readonly MachineType[], result: IntrinsicResult, effects: Effects = C_CALL): Row =>
+  rowOf(symbol, params.map(m), result, effects, { k: "c", symbol });
 
 const cCalls: readonly Row[] = [
   cRow("tsm_pages_map", ["i64"], m("ptr")),
   cRow("tsm_pages_unmap", ["ptr", "i64"], m("i32")),
   cRow("tsm_init", ["i32", "ptr"], m("ptr")),
-  cRow("tsm_loop_run", [], m("i32")),
+  cRow("tsm_loop_run", [], m("i32"), C_CALL_JS),
   cRow("tsm_loop_close", [], m("i32")),
   cRow("tsm_write", ["i32", "ptr", "i64", "ptr"], m("i32")),
   cRow("tsm_exit", ["i32"], { k: "never" }),

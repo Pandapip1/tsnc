@@ -12,6 +12,7 @@ import type {
   HType,
   IntBits,
   IntrinsicDef,
+  FuncId,
   LEdge,
   LFunc,
   LInst,
@@ -34,11 +35,11 @@ import type {
   ValueId,
   WithStrings,
 } from "../ir/index.js";
-import { fromMachineOrJsL, GENERIC_CLOSURE, L_VALUE } from "../ir/lirTypes.js";
+import { fromMachineOrJsL, GENERIC_CLOSURE, GENERIC_SIG, L_VALUE } from "../ir/lirTypes.js";
 import { err, ok } from "../result.js";
 import type { Result } from "../result.js";
 import { EMPTY_BITS, FALSE_BITS, NULL_BITS, numberBits, numberValueBits, TRUE_BITS, UNDEFINED_BITS } from "./encoding.js";
-import { genericLowering } from "./generic.js";
+import { GENERIC_ARG_REGISTERS, genericLowering } from "./generic.js";
 import { fillLop } from "./lop.js";
 import type { LopTemplate } from "tsnc-intrinsics/def";
 import type { RtArg } from "./generic.js";
@@ -50,13 +51,7 @@ export type RuntimeDecl = Omit<RuntimeFn, "id" | "name">;
 export type RuntimeRow = {
   readonly params: readonly MachineOrJs[];
   readonly result: MachineOrJs | null;
-  readonly effects: {
-    readonly throws: boolean;
-    readonly callsJs: boolean;
-    readonly allocates: boolean;
-    readonly reads: boolean;
-    readonly writes: boolean;
-  };
+  readonly effects: IntrinsicDef["effects"];
 };
 
 export const runtimeDecl = (row: RuntimeRow): RuntimeDecl => ({
@@ -143,6 +138,10 @@ const cExternal = (def: IntrinsicDef, symbol: string): External => ({
     ret: def.result === null || def.result.k === "never" ? null : { ty: fromMachineOrJsL(def.result), conv: "owned" },
   },
   mayThrow: def.effects.throws,
+  mayCallJs: def.effects.callsJs,
+  allocates: def.effects.allocates,
+  reads: def.effects.reads,
+  writes: def.effects.writes,
 });
 
 type Strings = {
@@ -315,7 +314,7 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
       const values = args.map((a) => argValue(a, span));
       const fn = runtime.idOf(name, decl);
       if (decl.mayThrow || decl.mayCallJs) invoke({ k: "runtime", fn }, values, ret === null ? null : ret.ty, result);
-      else emit(ret === null ? null : (result ?? fresh()), span, { op: "callRuntimeNT", fn, args: values });
+      else emit(ret === null ? null : (result ?? fresh()), span, { op: "callNT", callee: { k: "runtime", fn }, args: values });
     };
     const lowerInst = (inst: HInst0): void => {
       const op = inst.op;
@@ -351,7 +350,11 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
                 : emit(inst.result, inst.span, fillLop(def.lower.template, op.args));
             case "c": {
               const ext = cExternal(def, def.lower.symbol);
-              return invoke({ k: "external", sym: externals.add(ext) }, op.args, ext.sig.ret === null ? null : ext.sig.ret.ty, inst.result);
+              const callee = { k: "external", sym: externals.add(ext) } as const;
+              const ret = ext.sig.ret === null ? null : ext.sig.ret.ty;
+              return ext.mayThrow || ext.mayCallJs
+                ? invoke(callee, op.args, ret, inst.result)
+                : emit(ret === null ? null : (inst.result ?? fresh()), inst.span, { op: "callNT", callee, args: op.args });
             }
           }
         }
@@ -408,8 +411,53 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
     name: entrySymbol(input.strings, fileOf(input.module, func), input.strings[func.name] ?? "", "direct", func.id),
     linkage: "internal",
     sig,
-    kind: { k: "jsEntry", generic: false },
+    kind: { k: "jsEntry", entry: { k: "direct" } },
     graph: { blocks: order.map((pre) => renameBlock(blocks[pre]!, renaming)) },
+    span: func.span,
+  };
+};
+
+const GENERIC_FIXED = 3;
+const ARGC = GENERIC_FIXED;
+const FIRST_REGISTER = GENERIC_FIXED + 1;
+
+const lowerGeneric = (input: LowerInput, func: HFunc0, id: FuncId, errors: LowerError[]): LFunc | null => {
+  const declared = func.params.length - GENERIC_FIXED - func.captures.length;
+  if (declared > GENERIC_ARG_REGISTERS) {
+    errors.push({ k: "notYetImplemented", construct: "more than 4 parameters", span: func.span });
+    return null;
+  }
+  const params = GENERIC_SIG.params.map((p, i) => ({ id: valueId(i), ty: p.ty }));
+  const fixed = Array.from({ length: GENERIC_FIXED }, (_, i) => valueId(i));
+  const register = (i: number): ValueId => valueId(FIRST_REGISTER + i);
+  const call = (args: readonly ValueId[]): LTerm => ({ t: "tailCall", callee: { k: "func", func: func.id }, args: [...fixed, ...args] });
+  const undef = valueId(params.length);
+  const joined = Array.from({ length: declared }, (_, i) => valueId(params.length + 1 + i));
+  const edge = (argc: number): LEdge => ({ to: blockId(1), args: Array.from({ length: declared }, (_, i) => (i < argc ? register(i) : undef)) });
+  const blocks: LFunc["graph"]["blocks"] =
+    declared === 0
+      ? [{ join: params, insts: [], term: call([]), extra: { k: "normal" } }]
+      : [
+          {
+            join: params,
+            insts: [{ result: undef, span: func.span, op: { op: "valueConst", raw: UNDEFINED_BITS } }],
+            term: {
+              t: "switchInt",
+              on: valueId(ARGC),
+              cases: Array.from({ length: declared }, (_, k) => ({ v: BigInt(k), edge: edge(k) })),
+              dflt: edge(declared),
+            },
+            extra: { k: "normal" },
+          },
+          { join: joined.map((v) => ({ id: v, ty: L_VALUE })), insts: [], term: call(joined), extra: { k: "normal" } },
+        ];
+  return {
+    id,
+    name: entrySymbol(input.strings, fileOf(input.module, func), input.strings[func.name] ?? "", "generic", id),
+    linkage: "internal",
+    sig: GENERIC_SIG,
+    kind: { k: "jsEntry", entry: { k: "generic", direct: func.id } },
+    graph: { blocks },
     span: func.span,
   };
 };
@@ -426,6 +474,10 @@ export const lowerModule = (input: LowerInput): Result<WithStrings<LModule>, rea
     }
     return lowerFunc(input, runtime, externals, cells, f, errors);
   });
+  const count = input.module.funcs.length;
+  const generics = input.module.funcs.map((f): LFunc | null =>
+    f.stage === "speculated" ? null : lowerGeneric(input, f, funcId(count + f.id), errors),
+  );
   if (errors.length > 0) return err(errors);
   const strings = [...input.strings];
   const nameId = (name: string): number => {
@@ -446,7 +498,7 @@ export const lowerModule = (input: LowerInput): Result<WithStrings<LModule>, rea
       runtimeFns,
       externals: externals.rows(),
       resumePoints: [],
-      funcs: funcs.filter((f): f is LFunc => f !== null),
+      funcs: [...funcs, ...generics].filter((f): f is LFunc => f !== null),
     },
   });
 };

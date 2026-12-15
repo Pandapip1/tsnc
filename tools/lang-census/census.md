@@ -66,7 +66,7 @@ An upper bound on the places that can write shared state, without points-to: eve
 | group | async functions | awaits | Promise combinators | write targets | write targets in async functions | call sites | implicit-call sites | upper bound |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | compiler | 0 | 0 | 0 | 98 | 0 | 142 | 282 | 522 |
-| intrinsics | 0 | 2 | 0 | 193 | 0 | 505 | 539 | 1237 |
+| intrinsics | 0 | 2 | 0 | 195 | 0 | 505 | 540 | 1240 |
 | runtime | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | tsm | 16 | 27 | 0 | 182 | 51 | 398 | 571 | 1151 |
 | typescript | 5 | 6 | 3 | 39421 | 13 | 75169 | 98046 | 212636 |
@@ -547,7 +547,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | class with extends |  |  |  |  | 10 | 22 | 10 |
 | computed property name |  |  |  |  | 488 | 51 | 2 |
 | debugger |  |  |  |  | 1 |  |  |
-| default parameter |  |  |  |  | 374 | 225 | 19 |
+| default parameter |  | 1 |  |  | 374 | 225 | 19 |
 | destructuring assignment |  |  |  |  | 22 | 3 |  |
 | destructuring binding | 6 | 6 |  | 12 | 947 | 354 | 127 |
 | dynamic import |  |  |  |  |  |  | 1 |
@@ -564,7 +564,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | require call |  |  |  |  | 9 | 304 | 232 |
 | rest parameter |  | 3 |  |  | 82 | 28 | 1 |
 | setter |  |  |  |  | 3 | 8 |  |
-| spread | 20 | 18 |  | 12 | 614 | 257 | 43 |
+| spread | 20 | 19 |  | 12 | 614 | 257 | 43 |
 | super |  |  |  |  | 19 | 36 | 13 |
 | tagged template |  |  |  |  | 2 |  |  |
 | template literal | 19 | 54 |  | 42 | 739 | 646 | 188 |
@@ -1102,12 +1102,12 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | ExportKeyword | 13 | 50 |  | 28 |  | 22 | 37 |
 | ExportSpecifier |  |  |  |  |  | 3 |  |
 | ExpressionStatement | 6 | 22 |  | 23 | 26443 | 3350 | 1655 |
-| FalseKeyword | 2 | 4 |  | 5 | 3262 | 411 | 160 |
+| FalseKeyword | 2 | 5 |  | 5 | 3262 | 411 | 160 |
 | FirstAssignment | 3 | 2 |  | 4 | 15070 | 2700 | 889 |
 | FirstBinaryOperator |  | 18 |  |  | 884 | 281 | 71 |
 | FirstCompoundAssignment |  |  |  |  | 429 | 139 | 137 |
 | FirstLiteralToken | 31 | 108 |  | 31 | 50209 | 3334 | 800 |
-| FirstStatement | 91 | 189 |  | 173 | 22701 | 3208 | 1375 |
+| FirstStatement | 91 | 190 |  | 173 | 22701 | 3208 | 1375 |
 | FirstTemplateToken | 1 |  |  | 1 | 88 | 268 | 4 |
 | ForInStatement |  |  |  |  | 37 | 18 |  |
 | ForOfStatement | 1 |  |  | 6 | 1018 | 221 | 61 |
@@ -1121,7 +1121,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | GreaterThanGreaterThanToken |  | 8 |  |  | 19 | 3 | 1 |
 | GreaterThanToken | 4 | 7 |  | 4 | 573 | 163 | 73 |
 | HeritageClause |  |  |  |  | 10 | 22 | 10 |
-| Identifier | 952 | 2236 |  | 2201 | 402021 | 45882 | 17604 |
+| Identifier | 952 | 2243 |  | 2201 | 402021 | 45882 | 17604 |
 | IfStatement | 20 | 28 |  | 68 | 19224 | 2434 | 964 |
 | ImportClause | 14 | 9 |  | 40 |  | 8 | 62 |
 | ImportDeclaration | 14 | 9 |  | 40 |  | 8 | 62 |
@@ -1146,9 +1146,9 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | NonNullExpression |  | 3 |  |  |  |  |  |
 | NullKeyword | 30 | 8 |  | 16 | 1684 | 295 | 170 |
 | ObjectBindingPattern | 4 |  |  | 5 | 861 | 280 | 100 |
-| ObjectLiteralExpression | 55 | 97 |  | 122 | 3204 | 1102 | 439 |
+| ObjectLiteralExpression | 55 | 98 |  | 122 | 3204 | 1102 | 439 |
 | OmittedExpression |  |  |  |  | 7 | 4 | 2 |
-| Parameter | 58 | 204 |  | 144 | 28733 | 2878 | 947 |
+| Parameter | 58 | 205 |  | 144 | 28733 | 2878 | 947 |
 | ParenthesizedExpression | 10 | 46 |  | 13 | 5606 | 881 | 171 |
 | PercentToken |  | 5 |  |  | 19 | 3 | 3 |
 | PlusToken | 10 | 21 |  | 2 | 1222 | 755 | 203 |
@@ -1157,7 +1157,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | PrivateIdentifier |  | 19 |  | 8 |  | 2183 |  |
 | PrivateKeyword |  |  |  | 3 |  |  |  |
 | PropertyAccessExpression | 211 | 300 |  | 453 | 73984 | 11615 | 4420 |
-| PropertyAssignment | 135 | 189 |  | 249 | 15088 | 2232 | 990 |
+| PropertyAssignment | 135 | 191 |  | 249 | 15088 | 2232 | 990 |
 | PropertyDeclaration |  | 4 |  | 2 |  | 477 |  |
 | QuestionDotToken | 1 |  |  | 9 |  | 228 | 80 |
 | QuestionQuestionEqualsToken |  |  |  |  |  | 34 |  |
@@ -1171,7 +1171,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | ShorthandPropertyAssignment | 23 | 28 |  | 35 | 4995 | 405 | 178 |
 | SlashToken |  | 4 |  |  | 19 | 23 | 3 |
 | SourceFile | 7 | 8 |  | 11 | 1 | 135 | 95 |
-| SpreadAssignment | 6 | 6 |  | 1 | 176 | 111 | 12 |
+| SpreadAssignment | 6 | 7 |  | 1 | 176 | 111 | 12 |
 | SpreadElement | 14 | 12 |  | 11 | 438 | 146 | 31 |
 | StaticKeyword |  |  |  | 4 | 17 | 31 | 6 |
 | StringLiteral | 156 | 458 |  | 358 | 17373 | 5348 | 2336 |
@@ -1184,11 +1184,11 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | TemplateSpan | 30 | 81 |  | 54 | 1026 | 707 | 262 |
 | ThisKeyword |  | 26 |  | 7 | 3967 | 3701 | 833 |
 | ThrowStatement | 1 | 16 |  | 6 | 34 | 220 | 48 |
-| TrueKeyword | 13 | 21 |  | 7 | 3231 | 319 | 224 |
+| TrueKeyword | 13 | 22 |  | 7 | 3231 | 319 | 224 |
 | TryStatement | 1 |  |  | 4 | 52 | 60 | 18 |
 | TypeOfExpression | 2 | 7 |  | 8 | 251 | 290 | 121 |
-| VariableDeclaration | 93 | 189 |  | 183 | 24557 | 4275 | 1495 |
-| VariableDeclarationList | 92 | 189 |  | 179 | 24132 | 3613 | 1474 |
+| VariableDeclaration | 93 | 190 |  | 183 | 24557 | 4275 | 1495 |
+| VariableDeclarationList | 92 | 190 |  | 179 | 24132 | 3613 | 1474 |
 | VoidExpression |  |  |  |  | 8527 | 300 |  |
 | WhileStatement |  |  |  |  | 413 | 52 | 37 |
 | YieldExpression |  |  |  |  | 16 | 20 | 127 |
@@ -1199,7 +1199,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | ArrayType | 28 | 30 |  | 35 |  |  | 63 |
 | BigIntKeyword |  | 62 |  |  |  |  |  |
-| BooleanKeyword | 5 | 12 |  | 11 |  |  | 5 |
+| BooleanKeyword | 5 | 13 |  | 11 |  |  | 5 |
 | ComputedPropertyName |  | 3 |  |  |  |  |  |
 | DotDotDotToken |  | 1 |  |  |  |  |  |
 | ExportKeyword | 26 | 29 |  | 57 |  |  | 29 |
@@ -1209,7 +1209,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | FirstTypeNode |  |  |  | 22 |  |  | 8 |
 | FunctionType | 2 | 2 |  | 17 |  |  | 6 |
 | HeritageClause |  |  |  |  |  |  | 1 |
-| Identifier | 257 | 374 |  | 789 | 10 | 28 | 495 |
+| Identifier | 257 | 377 |  | 789 | 10 | 28 | 495 |
 | ImportClause | 4 | 2 |  | 11 |  |  | 27 |
 | ImportDeclaration | 4 | 2 |  | 11 |  |  | 27 |
 | ImportSpecifier | 6 | 11 |  | 16 |  |  | 32 |
@@ -1227,9 +1227,9 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | Parameter | 2 | 3 |  | 26 |  |  | 5 |
 | ParenthesizedType |  | 11 |  | 1 |  |  | 1 |
 | PropertyAccessExpression |  |  |  |  |  | 6 | 7 |
-| PropertySignature | 94 | 102 |  | 194 |  |  | 160 |
+| PropertySignature | 94 | 103 |  | 194 |  |  | 160 |
 | QuestionToken |  |  |  | 4 |  |  | 11 |
-| ReadonlyKeyword | 92 | 102 |  | 205 |  |  | 155 |
+| ReadonlyKeyword | 92 | 103 |  | 205 |  |  | 155 |
 | StringKeyword | 39 | 25 |  | 163 |  |  | 191 |
 | StringLiteral | 64 | 58 |  | 86 |  |  | 108 |
 | SymbolKeyword |  | 3 |  |  |  |  |  |
@@ -1239,7 +1239,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | TypeOperator | 29 | 35 |  | 46 |  |  | 57 |
 | TypeParameter | 7 |  |  | 46 |  |  | 3 |
 | TypeQuery |  | 10 |  |  |  |  | 1 |
-| TypeReference | 105 | 216 |  | 425 |  |  | 229 |
+| TypeReference | 105 | 218 |  | 425 |  |  | 229 |
 | UndefinedKeyword | 5 | 3 |  | 5 |  |  | 8 |
 | UnionType | 32 | 21 |  | 37 |  |  | 40 |
 | UnknownKeyword | 2 | 11 |  | 8 |  |  | 22 |

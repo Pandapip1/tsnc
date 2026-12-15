@@ -76,7 +76,7 @@ export const opOperands = (op: LOp): readonly ValueId[] => {
       return [op.shape, op.extra];
     case "allocReuse":
       return [op.mem, op.shape];
-    case "callRuntimeNT":
+    case "callNT":
     case "intrinsic":
       return op.args;
     case "coroResume":
@@ -134,7 +134,7 @@ const implied = (t: TagTest): readonly TagTest[] =>
 
 const RC_PRODUCERS: ReadonlySet<LOp["op"]> = new Set([
   "alloc", "allocVar", "allocReuse", "staticCell", "valueConst", "retain", "boxInt32", "boxF64", "boxBool", "boxRef",
-  "unboxRef", "loadField", "loadSlot", "loadRaw", "loadRawOwned", "callRuntimeNT", "extract", "exnValue",
+  "unboxRef", "loadField", "loadSlot", "loadRaw", "loadRawOwned", "callNT", "extract", "exnValue",
 ]);
 const isRcType = (t: LType | undefined): boolean => t !== undefined && isRc(t);
 const canonicalFloat = (bits: 32 | 64, raw: bigint): boolean => {
@@ -299,10 +299,7 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
       if (inst.result !== null && isRcType(types.get(inst.result)) && !RC_PRODUCERS.has(inst.op.op))
         report("L15", "rcProducer", where, [inst.result]);
       if (inst.op.op === "intrinsic" && inst.result !== null && isRcType(types.get(inst.result))) report("L4", "rcResult", where);
-      if (inst.op.op === "callRuntimeNT") {
-        const rt = module.runtimeFns[inst.op.fn];
-        if (rt !== undefined && (rt.mayThrow || rt.mayCallJs)) report("L4", "callForm", where);
-      }
+      if (inst.op.op === "callNT" && calleeDecl(inst.op.callee, module)?.needsInvoke === true) report("L4", "callForm", where);
     });
 
     const term = blk.term;
@@ -340,8 +337,17 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
         });
         if (term.t === "invoke" && !decl.needsInvoke) report("L4", "callForm", tw);
         if (term.t === "tailCall") {
-          if (!decl.genericEntry) report("L10", "notGenericCallee", tw);
+          const ownDirect =
+            func.kind.k === "jsEntry" && func.kind.entry.k === "generic" && term.callee.k === "func" && term.callee.func === func.kind.entry.direct;
+          if (!decl.genericEntry && !ownDirect) report("L10", "notGenericCallee", tw);
           if (func.kind.k !== "jsEntry" && func.kind.k !== "twin") report("L10", "callerNotJsEntry", tw);
+          const entryParams = blocks[0]?.join ?? [];
+          const passable = func.sig.params.flatMap((p, i) => (p.conv === "borrowed" && isRc(p.ty) && entryParams[i] !== undefined ? [entryParams[i]!.id] : []));
+          const toBorrowed = [
+            ...(term.callee.k === "jsGeneric" ? [term.callee.closure] : []),
+            ...callArgs.filter((v, i) => decl.sig.params[i] !== undefined && convOf(decl.sig, i) === "borrowed" && isRcType(typeOf(v))),
+          ];
+          toBorrowed.filter((v) => !passable.includes(v)).forEach((v) => report("L10", "borrowedNotPassedThrough", tw, [v]));
         }
       }
       if (term.callee.k === "func") {
@@ -422,6 +428,10 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
     }
   });
 
+  if (func.kind.k === "jsEntry" && func.kind.entry.k === "generic") {
+    const direct = module.funcs[func.kind.entry.direct];
+    if (direct === undefined || direct.kind.k !== "jsEntry" || direct.kind.entry.k !== "direct") report("L10", "badDirect", { k: "func" });
+  }
   if (func.kind.k === "twin") {
     const union = twinUnion(module, func.kind.of);
     const [first, ...rest] = func.sig.params;

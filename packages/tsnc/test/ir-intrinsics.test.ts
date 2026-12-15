@@ -140,7 +140,7 @@ describe("the IR accepts the intrinsics table (D163)", () => {
       name: `made${id}`,
       params: [{ k: "machine", m: "i32" }],
       result,
-      effects: { throws: false, allocates: false, reads: false, writes: false },
+      effects: { throws: false, callsJs: false, allocates: false, reads: false, writes: false },
       lower: { k: "llvm", name: "llvm.ctpop.i32" },
     });
     const rows = [row(0, { k: "machine", m: "i32" }), row(1, { k: "js" })];

@@ -718,7 +718,7 @@ type LFunc = {
 
 type LFuncKind =
   | { k: "plain" }
-  | { k: "jsEntry"; generic: boolean }           // section 9.3: the two entries of a JS function
+  | { k: "jsEntry"; entry: { k: "direct" } | { k: "generic"; direct: FuncId } }   // section 9.3: the two entries of a JS function; a generic entry names its own direct entry (TC1)
   | { k: "coroutine"; promise: LayoutId }        // section 12: switch-resumed LLVM coroutine
   | { k: "twin"; of: FuncId }                    // the generic twin: one per function, switching on a resume id (D75, D85)
   | { k: "cxxExport"; of: FuncId };              // D24/D26 thunk (section 14.3)
@@ -782,7 +782,7 @@ type LOp =
   | { op: "releaseReuse"; a: ValueId; layout: LayoutId }       // consumes a; → raw: its memory if it was unique, else null
   | { op: "allocReuse"; mem: ValueId; layout: LayoutId; shape: ValueId }  // → owned ref, in `mem` if non-null
   // calls that cannot throw
-  | { op: "callRuntimeNT"; fn: RuntimeFnId; args: ValueId[] }  // runtime function declared nounwind
+  | { op: "callNT"; callee: { k: "runtime"; fn: RuntimeFnId } | { k: "external"; sym: Symbol_ }; args: ValueId[] }  // EX1: a runtime function or external declared neither mayThrow nor mayCallJs
   | { op: "intrinsic"; id: IntrinsicId; args: ValueId[] }      // machine intrinsics (D8) that do not throw
   // coroutines (used by generator and async runtime code, not by the coroutine itself)
   | { op: "coroResume"; h: ValueId } | { op: "coroDone"; h: ValueId } | { op: "coroPromise"; h: ValueId }
@@ -810,7 +810,7 @@ Effects (LIR has no J: every call that may run JS is a terminator, section 5.4):
 | funcAddr | unowned (raw) | | | | |
 | retain | owned | | | | x (count) |
 | release, releaseReuse | consumes | | | | x (may free) |
-| callRuntimeNT, intrinsic | per declaration | | per declaration | per declaration | per declaration |
+| callNT, intrinsic | per declaration | | per declaration | per declaration | per declaration |
 | coroResume | | | x | x | x |
 | coroDone, coroPromise | unowned | | | x | |
 | exnValue | owned | | | | |
@@ -877,7 +877,7 @@ LIR has no frame states. HIR's `deopt` terminator is lowered to plain LIR code (
 | L7 | Block kinds: `cleanup` and `catch` blocks are reached only by unwind edges (from `invoke.unwind`, `throw.unwind`) or by jumps from other cleanup blocks; their first param is `exn`; cleanup ends in `resume` or a jump to a cleanup/catch; catch leaves only by `catchRet`; normal blocks never contain `exnValue`. |
 | L8 | A cleanup or catch block, and everything reachable from it before `resume`/`catchRet`, contains no `suspend` and no `tailCall`. |
 | L9 | `suspend` appears only in `coroutine` functions. |
-| L10 | (D97) `tailCall`'s callee is a generic entry and the caller is a JS entry (both `tailcc`; prototypes may differ), all its RC arguments are owned, and the caller owns nothing else at that point. |
+| L10 | (D97, D212, TC1, TC2) `tailCall`'s callee is a generic entry, or the caller's own direct entry when the caller is a generic entry (its kind names that direct entry, which must be a direct JS entry); the caller is a JS entry (all `tailcc`; prototypes may differ). Each RC argument to an owned parameter is owned (checked with the balance rule after Perceus); each RC argument to a borrowed parameter, the closure of a `jsGeneric` callee included, is one of the caller's own borrowed entry parameters, passed through unchanged; and the caller owns nothing else at that point. |
 | L11 | `loadRaw`, `storeRaw`, `loadRawOwned`, `storeRawOwned`, `raw`-typed arithmetic and `intrinsic` appear only in functions compiled from intrinsic-using modules. `raw`-typed arithmetic means a `conv` to or from `raw` (D162), which is `ptrToInt` or `intToPtr` (D196); `bitcast` never takes or makes `raw`. |
 | L12 | (D75, D85) A `twin` function is called only from cold blocks lowered from HIR `deopt`. Its params are the resume id (`int 32`) and the union of the live values of its used resume points (`LModule.resumePoints`), in `ValueId` order, all owned. Slots that the resume point does not use get `undefined` (RC types) or `0` (machine types). |
 | L13 | Refcount balance (section 10.4) holds. This rule runs only after Perceus; LIR-pre is checked with the other rules. |
@@ -913,7 +913,7 @@ resumePoints [
   (func=fn0 resume=r0 live=[(v=%0 ty=value)])
 ]
 
-func fn0 name=(mangled="_ZN3app3fibEd") linkage=internal sig=(params=[(ty=value conv=borrowed)] ret=(ty=value conv=owned)) kind=jsEntry(generic=false) span=@0:0..90 {
+func fn0 name=(mangled="_ZN3app3fibEd") linkage=internal sig=(params=[(ty=value conv=borrowed)] ret=(ty=value conv=owned)) kind=jsEntry(entry=direct) span=@0:0..90 {
 b0(%0: value): normal
   %1 = tagTest %0, int32 @0:10..11
   branch %1, b1(), b2(), elseCold
@@ -1124,7 +1124,7 @@ Fields that are not values are passed in field order: a property name, and the n
 
 Runtime functions are declared by rows in the intrinsics table's vocabulary (D211): `params: MachineOrJs[]`, `result: MachineOrJs | null` and effects `throws`, `callsJs`, `allocates`, `reads`, `writes`. Lowering converts a row to its LIR `RuntimeFn`: each parameter becomes a borrowed parameter of the matching LIR type, the result is owned, and `throws` and `callsJs` become `mayThrow` and `mayCallJs`. The runtime's compiled bodies are checked against the same rows.
 
-The call is an `invoke` exactly when the runtime function's declaration says it may throw or run JS, and `callRuntimeNT` otherwise (section 21.3). The `invoke`'s normal block takes the result as its first parameter (section 21.8). For `unary` and `binary` the operator picks the function:
+The call is an `invoke` exactly when the runtime function's declaration says it may throw or run JS, and `callNT` otherwise (section 21.3). The `invoke`'s normal block takes the result as its first parameter (section 21.8). For `unary` and `binary` the operator picks the function:
 
 | Operator | Runtime function |
 |---|---|
@@ -1147,7 +1147,7 @@ Pure HIR₀ ops that are not JS operations:
 | `intrinsic` with an `llvm` lowering | LIR `intrinsic` |
 | `intrinsic` with a `runtime` lowering (D169) | a call of that runtime function, as for a generic op |
 | `intrinsic` with a `lop` lowering (D164) | the template's LIR op, each argument index replaced by that operand of the call; an unbox row (`unboxInt32`, `unboxF64`, `unboxBool`, `unboxRef`) is not yet implemented (D126) until a branch can give it the tag proof L5 needs |
-| `intrinsic` with a `c` lowering (D168) | `invoke` of the `External` named by the C symbol (one row per symbol, parameters borrowed, `mayThrow` from the row's effects); the normal block takes the result; a `never` row's block ends in `trap` |
+| `intrinsic` with a `c` lowering (D168) | a call of the `External` named by the C symbol (one row per symbol, parameters borrowed, effects from the row: `throws` and `callsJs` become `mayThrow` and `mayCallJs`): `invoke` when either is set, whose normal block takes the result, `callNT` otherwise (EX1); a `never` row's call is followed by `trap` |
 | `unreachable` | `trap unreachable` |
 | `branch c then else` | `tagTest c true`, then `branch` on it (D213); each edge passes the target's phi values for that edge |
 
@@ -1179,7 +1179,7 @@ Each JS function `f` becomes:
 | `f.twin` | `(resume: i32, s₀ … sₘ₋₁: owned) → value`, where the sᵢ are the union of the live values of the resume points that deopt sites use (D85) | deopt sequences only (section 9.7) |
 | `f.coro` | coroutine body (generators, async) | the generator/async runtime |
 
-The closure's `code` field points at `f.generic`. Parameter conventions in `f.direct` come from borrow inference (section 10.2); `f.generic`'s conventions are fixed: `this` and `a₀..a₃` borrowed; `rest` is owned and is `undefined` when `argc ≤ 4`, otherwise an internal array cell holding arguments 4 and up. JS-level tail calls go through `tailCall` to `f.generic`, all owned (section 13.4).
+The closure's `code` field points at `f.generic`. Parameter conventions in `f.direct` come from borrow inference (section 10.2); `f.generic`'s conventions are fixed: `this` and `a₀..a₃` borrowed; `rest` is owned and is `undefined` when `argc ≤ 4`, otherwise an internal array cell holding arguments 4 and up. JS-level tail calls go through `tailCall` to `f.generic` (section 13.4, L10). `f.generic`'s body is one `switchInt` on `argc` with a case for each count below the number of declared parameters `n` and a default for `n` or more; each edge passes `a₀`…`aₙ₋₁` to one join block, with `undefined` for the registers past `argc`, and the join block tail-calls `f.direct` with the closure, `this`, `newTarget` and those values (D212, D155). A function with no declared parameters tail-calls `f.direct` straight away; one with more than 4 waits for rest and `arguments` adaptation (U2).
 
 ### 9.4 Variables and closures
 
@@ -1480,7 +1480,7 @@ D38's "Itanium C++ exception ABI" holds on every target except windows-msvc, whe
 
 ### 13.4 Tail calls (D97)
 
-ECMA-262 proper tail calls (strict mode) need unbounded tail recursion. Every JS entry (direct, generic, twin) uses the `tailcc` calling convention, and a `tailCall` becomes `musttail call tailcc`. LangRef 23: with `tailcc`, `musttail` does not require the prototypes to match, so a direct entry can tail-call any generic entry. Rule L10 makes the caller own nothing at the call, and borrow inference (10.2 c) makes the arguments owned, so no release runs after the call.
+ECMA-262 proper tail calls (strict mode) need unbounded tail recursion. Every JS entry (direct, generic, twin) uses the `tailcc` calling convention, and a `tailCall` becomes `musttail call tailcc`. LangRef 23: with `tailcc`, `musttail` does not require the prototypes to match, so a direct entry can tail-call any generic entry. Rule L10 makes the caller own nothing at the call: an argument to an owned parameter is owned and moves to the callee, and an argument to a borrowed parameter is one of the caller's own borrowed parameters, passed through, so its owner is further up the stack and outlives the callee too (TC2). No release runs after the call. A generic entry adapts its arguments and tail-calls its own direct entry the same way (D212).
 
 The tail call is guaranteed only on targets and in situations that LLVM supports (CodeGenerator doc, "Tail call optimization"):
 - x86/x86-64, PowerPC, AArch64 and WebAssembly only;
@@ -1520,7 +1520,7 @@ type IntrinsicDef = {
   name: string;                                    // TS export name, e.g. "load64" (a plain string, D128)
   params: MachineOrJs[];                           // HIR operand types
   result: MachineOrJs | { k: "never" } | null;     // null: no result; never: does not return (D201)
-  effects: { throws: boolean; allocates: boolean; reads: boolean; writes: boolean };
+  effects: { throws: boolean; callsJs: boolean; allocates: boolean; reads: boolean; writes: boolean };   // callsJs: the call may run JS (HIR effect J); declared honestly per row (EX1)
   lower:
     | { k: "lop"; template: LopTemplate }          // the LIR op it lowers to, with argument indices in place of values
     | { k: "llvm"; name: string }                  // an LLVM instruction or intrinsic
@@ -1936,12 +1936,13 @@ type Layout = { id: LayoutId; kind: CellKind | "stackObject"; fields: { ty: LTyp
                 tail: { k: "none" } | { k: "array"; elem: LType; lengthField: number } };
 type RuntimeFn = { id: RuntimeFnId; name: StringId; sig: LSig; mayThrow: boolean; mayCallJs: boolean;
                    allocates: boolean; reads: boolean; writes: boolean };
-type External = { sym: Symbol_; sig: LSig; mayThrow: boolean };   // napi_* and C++; all effects assumed
+type External = { sym: Symbol_; sig: LSig; mayThrow: boolean; mayCallJs: boolean;   // napi_*, C++ and C (D168); effects declared honestly (EX1)
+                  allocates: boolean; reads: boolean; writes: boolean };
 type EnvLayout = { id: EnvLayoutId; slots: { binding: BindingId; name: StringId }[] };
 type BindingId = Brand<number, "BindingId">;
 ```
 
-`invoke` is required exactly for `mayThrow || mayCallJs` callees; `callRuntimeNT` for the rest.
+`invoke` is required exactly for `mayThrow || mayCallJs` callees, runtime functions and externals alike; `callNT` for the rest (EX1). An `invoke` of a callee with neither flag set is an L4 `callForm` error, as is a `callNT` of one with either.
 
 ### 21.4 Spans in the text form (D99)
 

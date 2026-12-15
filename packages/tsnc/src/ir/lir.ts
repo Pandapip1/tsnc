@@ -36,9 +36,11 @@ export type LSig = {
   readonly ret: { readonly ty: LType; readonly conv: "owned" } | null;
 };
 
+export type JsEntry = { readonly k: "direct" } | { readonly k: "generic"; readonly direct: FuncId };
+
 export type LFuncKind =
   | { readonly k: "plain" }
-  | { readonly k: "jsEntry"; readonly generic: boolean }
+  | { readonly k: "jsEntry"; readonly entry: JsEntry }
   | { readonly k: "coroutine"; readonly promise: LayoutId }
   | { readonly k: "twin"; readonly of: FuncId }
   | { readonly k: "cxxExport"; readonly of: FuncId };
@@ -97,7 +99,7 @@ export type LOp =
   | { readonly op: "release"; readonly a: ValueId }
   | { readonly op: "releaseReuse"; readonly a: ValueId; readonly layout: LayoutId }
   | { readonly op: "allocReuse"; readonly mem: ValueId; readonly layout: LayoutId; readonly shape: ValueId }
-  | { readonly op: "callRuntimeNT"; readonly fn: RuntimeFnId; readonly args: readonly ValueId[] }
+  | { readonly op: "callNT"; readonly callee: NtCallee; readonly args: readonly ValueId[] }
   | { readonly op: "intrinsic"; readonly id: IntrinsicId; readonly args: readonly ValueId[] }
   | { readonly op: "coroResume"; readonly h: ValueId }
   | { readonly op: "coroDone"; readonly h: ValueId }
@@ -115,6 +117,8 @@ export type Callee =
   | { readonly k: "runtime"; readonly fn: RuntimeFnId }
   | { readonly k: "jsGeneric"; readonly closure: ValueId }
   | { readonly k: "external"; readonly sym: Symbol_ };
+
+export type NtCallee = Extract<Callee, { readonly k: "runtime" } | { readonly k: "external" }>;
 
 export type LTerm =
   | { readonly t: "jump"; readonly edge: LEdge }
@@ -181,7 +185,15 @@ export type RuntimeFn = {
   readonly writes: boolean;
 };
 
-export type External = { readonly sym: Symbol_; readonly sig: LSig; readonly mayThrow: boolean };
+export type External = {
+  readonly sym: Symbol_;
+  readonly sig: LSig;
+  readonly mayThrow: boolean;
+  readonly mayCallJs: boolean;
+  readonly allocates: boolean;
+  readonly reads: boolean;
+  readonly writes: boolean;
+};
 
 export type StaticSlot = { readonly k: "immediate"; readonly raw: bigint } | { readonly k: "cell"; readonly cell: StaticCellId };
 

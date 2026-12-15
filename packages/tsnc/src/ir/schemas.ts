@@ -2,7 +2,7 @@ import { c, f, S } from "./codec.js";
 import type { Sch, SumSch } from "./codec.js";
 import { BIN_OPS } from "./hir.js";
 import type { HOp0, HOpS, HTerm0, HTermS } from "./hir.js";
-import type { LOp, LTerm, LType } from "./lir.js";
+import type { LFuncKind, LOp, LTerm, LType } from "./lir.js";
 import { CELL_KINDS, MACHINE_TYPES, TYPED_ELEMS, WELL_KNOWN_SYMBOLS } from "./tables.js";
 import {
   assumptionId,
@@ -414,11 +414,13 @@ export const LOP_NAMES = [
   "int", "float", "valueConst", "staticCell", "iarith", "iarithOvf", "extract", "icmp", "farith", "fcmp", "conv", "select",
   "boxInt32", "boxF64", "boxBool", "boxRef", "unboxInt32", "unboxF64", "unboxBool", "unboxRef", "tagTest", "kindTest",
   "loadField", "storeField", "initField", "loadSlot", "storeSlot", "loadShape", "loadRaw", "storeRaw", "loadRawOwned", "storeRawOwned", "icRead", "clearField",
-  "clearSlot", "alloc", "allocVar", "allocStack", "funcAddr", "retain", "release", "releaseReuse", "allocReuse", "callRuntimeNT",
+  "clearSlot", "alloc", "allocVar", "allocStack", "funcAddr", "retain", "release", "releaseReuse", "allocReuse", "callNT",
   "intrinsic", "coroResume", "coroDone", "coroPromise", "exnValue",
 ] as const;
 
 const layout = S.id("layout", layoutId);
+const ntCallee = S.sum("k", c("runtime", f("fn", S.id("rt", runtimeFnId))), c("external", f("sym", symbolSch)));
+
 export const lOpSch: SumSch<LOp> = S.sum(
   "op",
   c("int", f("bits", intBits), f("v", S.bigint)),
@@ -464,7 +466,7 @@ export const lOpSch: SumSch<LOp> = S.sum(
   c("release", f("a", V)),
   c("releaseReuse", f("a", V), f("layout", layout)),
   c("allocReuse", f("mem", V), f("layout", layout), f("shape", V)),
-  c("callRuntimeNT", f("fn", S.id("rt", runtimeFnId)), f("args", S.list(V))),
+  c("callNT", f("callee", ntCallee), f("args", S.list(V))),
   c("intrinsic", f("id", S.id("intr", intrinsicId)), f("args", S.list(V))),
   c("coroResume", f("h", V)),
   c("coroDone", f("h", V)),
@@ -500,10 +502,10 @@ export const lSigSch = S.rec(
   f("ret", S.opt(S.rec(f("ty", lTypeSch), f("conv", S.enum("owned"))))),
 );
 
-export const lFuncKindSch = S.sum(
+export const lFuncKindSch: SumSch<LFuncKind> = S.sum(
   "k",
   c("plain"),
-  c("jsEntry", f("generic", bool)),
+  c("jsEntry", f("entry", S.sum("k", c("direct"), c("generic", f("direct", func))))),
   c("coroutine", f("promise", layout)),
   c("twin", f("of", func)),
   c("cxxExport", f("of", func)),
@@ -551,4 +553,12 @@ export const runtimeFnSch = S.rec(
   f("writes", bool),
 );
 export const resumeSigSch = S.rec(f("func", func), f("resume", S.id("r", resumeId)), f("live", S.list(S.rec(f("v", V), f("ty", lTypeSch)))));
-export const externalSch = S.rec(f("sym", symbolSch), f("sig", lSigSch), f("mayThrow", bool));
+export const externalSch = S.rec(
+  f("sym", symbolSch),
+  f("sig", lSigSch),
+  f("mayThrow", bool),
+  f("mayCallJs", bool),
+  f("allocates", bool),
+  f("reads", bool),
+  f("writes", bool),
+);
