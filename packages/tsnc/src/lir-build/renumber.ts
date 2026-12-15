@@ -48,6 +48,10 @@ const opValues = (op: LOp, v: (x: ValueId) => ValueId): LOp => {
     case "storeField":
     case "initField":
       return { ...op, base: v(op.base), val: v(op.val) };
+    case "loadElem":
+      return { ...op, base: v(op.base), index: v(op.index) };
+    case "storeElem":
+      return { ...op, base: v(op.base), index: v(op.index), val: v(op.val) };
     case "loadSlot":
     case "clearSlot":
       return { ...op, obj: v(op.obj), slot: v(op.slot) };
