@@ -46,9 +46,9 @@ Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U
 - Generic qd submit helper in tools/qd (from early-errors 2df883d submit-tsnc-full.sh): headers incl. QD_EST_MIN, https fetch, worktree and sha; several agents hit lint and no-SSH-agent failures writing job scripts by hand. Make AGENTS.md point at it.
 - D163 switch: once u1a-intrinsics lands, tsnc IR imports CellKind, MachineType, MachineOrJs, IntrinsicDef from tsnc-intrinsics and deletes its copies in ir/tables.ts (they already disagree: no c lowering, no never, lop without template). No cycle yet; the template and enums move under D195 after CY1 to CY3. IR agent.
 - HIR verifier: an L18-equivalent range check of every StringId in the HIR tables (files, bindings, shapes, contracts, env layouts); today only string and bigint ops are checked. IR agent.
-- U1b copies `Goal`/`SourceKind` and `hasUseStrict` from early-errors (goal.ts, containsUseStrict): delete the copies and import from early-errors when it lands.
+- U1b copies `Goal` and `hasUseStrict` from early-errors and now uses a sum-type `SourceKind`; early-errors goal.ts adopts the same sum type, then U1b imports from it and deletes the copies.
 - Reviewed and waiting for the merge tool, in landing order: ir-d196 e58384a, u1a-intrinsics 2557071, ir-d150 218169f (rebased on main+ir-d196, section 24 resolved), u1c-strings (rebasing onto ir-d150), ir-hir-strings 174e920. Merge tool fdf0bcf failed final review on three exit-path holes; fixing.
-- hir-build (U1b) joins its `Made` lists by array spread each fold step (quadratic): switch to a persistent list before self-hosting.
+- Shape prediction for interface/class type hints (7.3 `obj: shapes [predicted]`): U3; U1b gives anyObject until then.
 - D110: specify the combined colour state of cycle collection during a full trace in docs/ir.md (every combination of the two scopes' states). Not needed by the slice (trace runs to completion there) but needed before the incremental tracer (D90).
 - Done: LLVM frame maps, Pandapip1/llvm-project `ours` = `coro-frame-maps` e603d6083d (tag 23.1.5 + patch), `coro-frame-maps-main` 2b22520aa2; all suites green on both (Coroutines 166/177, Transforms, Bitcode, Verifier, X86, AArch64, 0 failures). Nix packaging question pending from the LLVM agent.
 - Upstream the CoroSplit frame-map patch (needs approval to send).

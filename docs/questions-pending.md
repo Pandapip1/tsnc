@@ -282,3 +282,22 @@ From the review of U1b. In ECMA-262 these bindings live in the global lexical en
 - **C. Treat them as properties of the global object.** Cost: wrong per the spec (they are not global object properties); test262 checks this.
 
 Recommendation: **A**. Until answered, script-level lexical bindings are a D126 error.
+
+### NM1. What `SourceFile.path` holds, and what the top-level function is named
+
+From the U1b review. 21.6's `SourceFile.path` has held the file path (used by diagnostics and debug info). U1b changed it to a package-relative module path so HIR text does not depend on the build directory, and named the top-level function after it. 13.6 symbols are `<package><module path parts><name>`, so naming the top function after the path puts the path in its symbol twice. No D-record settles either.
+
+- **A. `SourceFile.path` is the package-relative path; the top-level function has a fixed name** (for example empty or `<top>`), so its symbol is the module path once. Cost: diagnostics print package-relative paths (tools map them back through the package root).
+- **B. `SourceFile.path` is the package-relative path, and the top-level function is named after it.** Cost: the path appears twice in its symbol.
+- **C. `SourceFile.path` stays the file path as given;** a separate package-relative module path drives symbols. Cost: HIR text and debug info depend on the build directory unless the given path is already relative.
+
+Recommendation: **A**.
+
+### HT1. Type hints for `{}`, `Object` and primitive-compatible interfaces (7.3)
+
+From the U1b review. TypeScript lets `{}`, `Object` and interfaces whose members all exist on primitives hold primitive values, so a hint of "object, never a primitive" for them would be false. 7.3 does not say how such types map. Separately, 7.3 maps interface and class types to `obj: shapes [predicted]`; shape prediction is U3's, and U1b gives `anyObject` until then.
+
+- **A. These types give no hint** (any value). Cost: no fast path for them.
+- **B. They give "primitive or object"** (all primitive kinds plus `anyObject`). Cost: a wide hint that rarely helps.
+
+Recommendation: **B**, since it is still true and keeps the object half for later shape prediction.
