@@ -38,7 +38,8 @@ import type {
 import { fromMachineOrJsL, GENERIC_CLOSURE, GENERIC_SIG, L_VALUE } from "../ir/lirTypes.js";
 import { err, ok } from "../result.js";
 import type { Result } from "../result.js";
-import { EMPTY_BITS, FALSE_BITS, NULL_BITS, TRUE_BITS, UNDEFINED_BITS } from "tsnc-intrinsics/def";
+import { EMPTY_BITS, FALSE_BITS, NULL_BITS, paramConv, paramType, TRUE_BITS, UNDEFINED_BITS } from "tsnc-intrinsics/def";
+import type { ParamType } from "tsnc-intrinsics/def";
 import { numberBits, numberValueBits } from "./encoding.js";
 import { GENERIC_ARG_REGISTERS, genericLowering } from "./generic.js";
 import { fillLop } from "./lop.js";
@@ -50,14 +51,14 @@ import { entrySymbol } from "./symbols.js";
 export type RuntimeDecl = Omit<RuntimeFn, "id" | "name">;
 
 export type RuntimeRow = {
-  readonly params: readonly MachineOrJs[];
+  readonly params: readonly ParamType[];
   readonly result: MachineOrJs | null;
   readonly effects: IntrinsicDef["effects"];
 };
 
 export const runtimeDecl = (row: RuntimeRow): RuntimeDecl => ({
   sig: {
-    params: row.params.map((p) => ({ ty: fromMachineOrJsL(p), conv: "borrowed" as const })),
+    params: row.params.map((p) => ({ ty: fromMachineOrJsL(paramType(p)), conv: paramConv(p) })),
     ret: row.result === null ? null : { ty: fromMachineOrJsL(row.result), conv: "owned" },
   },
   mayThrow: row.effects.throws,
@@ -135,7 +136,7 @@ const externalRegistry = (): Externals => {
 const cExternal = (def: IntrinsicDef, symbol: string): External => ({
   sym: { mangled: symbol },
   sig: {
-    params: def.params.map((p) => ({ ty: fromMachineOrJsL(p), conv: "borrowed" as const })),
+    params: def.params.map((p) => ({ ty: fromMachineOrJsL(paramType(p)), conv: paramConv(p) })),
     ret: def.result === null || def.result.k === "never" ? null : { ty: fromMachineOrJsL(def.result), conv: "owned" },
   },
   mayThrow: def.effects.throws,
@@ -289,8 +290,12 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
       switch (a.k) {
         case "operand":
           return a.v;
+        case "undefined":
+          return constant(span, { op: "valueConst", raw: UNDEFINED_BITS });
         case "number":
           return constant(span, { op: "valueConst", raw: numberValueBits(a.n) });
+        case "i32":
+          return constant(span, { op: "int", bits: 32, v: BigInt(a.n) });
         case "i1":
           return constant(span, { op: "int", bits: 1, v: a.b ? 1n : 0n });
         case "string":

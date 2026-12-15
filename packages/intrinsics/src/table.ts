@@ -16,6 +16,7 @@ import {
   type CellKind,
   type IntrinsicLowering,
   type IntrinsicResult,
+  type ParamType,
   type LTypeTemplate,
   type MachineOrJs,
   type MachineType,
@@ -58,7 +59,7 @@ const lTypeOf = (t: MachineType): LTypeTemplate => {
 const a0 = argIndex(0);
 const a1 = argIndex(1);
 
-const rowOf = (name: string, params: readonly MachineOrJs[], result: IntrinsicResult, effects: Effects, lower: IntrinsicLowering): Row => ({
+const rowOf = (name: string, params: readonly ParamType[], result: IntrinsicResult, effects: Effects, lower: IntrinsicLowering): Row => ({
   name,
   params,
   result,
@@ -144,7 +145,7 @@ const refRows = ([set, kinds]: readonly [string, readonly CellKind[]]): readonly
     rowOf(`unboxRef${set}`, [JS], ref, PURE, { k: "lop", template: { op: "unboxRef", a: a0, kinds } }),
     rowOf(`loadShape${set}`, [ref], m("ptr"), READS, { k: "lop", template: { op: "loadShape", a: a0 } }),
     rowOf(`loadRef${set}`, [m("ptr")], ref, READS, { k: "lop", template: { op: "loadRawOwned", ptr: a0, offset: 0, ty: { k: "ref", kinds } } }),
-    rowOf(`storeRef${set}`, [m("ptr"), ref], null, WRITES, { k: "lop", template: { op: "storeRawOwned", ptr: a0, offset: 0, val: a1 } }),
+    rowOf(`storeRef${set}`, [m("ptr"), { k: "owned", of: { k: "ref", kinds } }], null, WRITES, { k: "lop", template: { op: "storeRawOwned", ptr: a0, offset: 0, val: a1 } }),
   ];
 };
 

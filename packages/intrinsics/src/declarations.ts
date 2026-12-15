@@ -1,4 +1,4 @@
-import { CELL_KINDS, MACHINE_TYPES, type IntrinsicDef, type IntrinsicResult, type MachineOrJs, type MachineType } from "./def.js";
+import { CELL_KINDS, MACHINE_TYPES, paramType, type IntrinsicDef, type IntrinsicResult, type MachineOrJs, type MachineType } from "./def.js";
 
 export const MODULE_NAME = "tsnc:intrinsics";
 
@@ -18,7 +18,7 @@ const tsType = (t: MachineOrJs): string => {
 const resultType = (r: IntrinsicResult): string => (r === null ? "void" : r.k === "never" ? "never" : tsType(r));
 
 const signature = (def: IntrinsicDef): string =>
-  `  export function ${def.name}(${def.params.map((p, i) => `a${i}: ${tsType(p)}`).join(", ")}): ${resultType(def.result)};`;
+  `  export function ${def.name}(${def.params.map((p, i) => `a${i}: ${tsType(paramType(p))}`).join(", ")}): ${resultType(def.result)};`;
 
 export const declarationFile = (table: readonly IntrinsicDef[]): string =>
   [

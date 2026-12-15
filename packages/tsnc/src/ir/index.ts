@@ -14,3 +14,5 @@ export { parseHir, parseLir, printHir, printLir } from "./text.js";
 export type { WithStrings } from "./text.js";
 export { ParseError } from "./codec.js";
 export type { IntrinsicListsAgree, SameKeys, Within } from "./intrinsicsAgree.js";
+export { templateConsumes, verifyIntrinsicRows } from "./verifyIntrinsics.js";
+export type { IntrinsicRowProblem } from "./verifyIntrinsics.js";

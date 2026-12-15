@@ -9,7 +9,7 @@ How the IR and the intrinsics table can disagree, and what this file checks (D16
 */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { CELL_KINDS as DEF_CELL_KINDS, MACHINE_TYPES as DEF_MACHINE_TYPES } from "tsnc-intrinsics/def";
+import { CELL_KINDS as DEF_CELL_KINDS, MACHINE_TYPES as DEF_MACHINE_TYPES, paramType } from "tsnc-intrinsics/def";
 import { INTRINSICS } from "tsnc-intrinsics/table";
 import {
   CELL_KINDS,
@@ -22,6 +22,7 @@ import {
   stringId,
   valueId,
   verifyHirModule,
+  verifyIntrinsicRows,
   verifyLirModule,
 } from "../src/ir/index.js";
 import type {
@@ -53,7 +54,7 @@ const returnsValue = (def: IntrinsicDef): boolean => def.result !== null && def.
 const hirFunc = (def: IntrinsicDef): HFunc0 => {
   const params = [
     { id: valueId(0), ty: fromMachineOrJs({ k: "js" }) },
-    ...def.params.map((p, i) => ({ id: valueId(i + 1), ty: fromMachineOrJs(p) })),
+    ...def.params.map((p, i) => ({ id: valueId(i + 1), ty: fromMachineOrJs(paramType(p)) })),
   ];
   const call: HInst0 = {
     result: returnsValue(def) ? valueId(params.length) : null,
@@ -77,7 +78,7 @@ const hirFunc = (def: IntrinsicDef): HFunc0 => {
 };
 
 const lirFunc = (def: IntrinsicDef, index: number): LFunc => {
-  const params = def.params.map((p, i) => ({ id: valueId(i), ty: fromMachineOrJsL(p) }));
+  const params = def.params.map((p, i) => ({ id: valueId(i), ty: fromMachineOrJsL(paramType(p)) }));
   const call: LInst = {
     result: returnsValue(def) ? valueId(params.length) : null,
     span,
@@ -151,6 +152,24 @@ describe("the IR accepts the intrinsics table (D163)", () => {
     ]);
     assert.ok(found.some(([rule, why, f]) => rule === "L4" && why === "rcResult" && f === 1));
     assert.ok(!found.some(([, , f]) => f === 0));
+  });
+  test("owned parameter marks match what each row's lowering consumes (RA2)", () => {
+    assert.deepStrictEqual(verifyIntrinsicRows(INTRINSICS), []);
+    const storeRef = INTRINSICS.find((d) => d.name === "storeRefObject")!;
+    assert.deepStrictEqual(storeRef.params.map((p) => p.k), ["machine", "owned"]);
+    const unmarked: IntrinsicDef = { ...storeRef, params: [storeRef.params[0]!, { k: "ref", kinds: ["object"] }] };
+    const boxRef = INTRINSICS.find((d) => d.name === "boxRefObject")!;
+    const markedBox: IntrinsicDef = { ...boxRef, params: [{ k: "owned", of: { k: "ref", kinds: ["object"] } }] };
+    const llvm: IntrinsicDef = { ...markedBox, lower: { k: "llvm", name: "x" } };
+    const runtime: IntrinsicDef = { ...markedBox, lower: { k: "runtime", name: "x" } };
+    assert.deepStrictEqual(
+      verifyIntrinsicRows([unmarked, markedBox, llvm, runtime]).map((p) => [p.param, p.why]),
+      [
+        [1, "consumedNotOwned"],
+        [0, "ownedNotConsumed"],
+        [0, "ownedLlvm"],
+      ],
+    );
   });
   test("the compile-time agreement checks hold, and would fail on a mismatch", () => {
     const agree: IntrinsicListsAgree["length"] = 11;

@@ -62,7 +62,7 @@ export type LirWhy = {
   readonly L1: "order" | "entryParams";
   readonly L2: "undefined" | "notDominated";
   readonly L3: "argCount" | "argType";
-  readonly L3a: "tupleUse" | "extractIndex";
+  readonly L3a: "tupleUse" | "extractIndex" | "tupleElem";
   readonly L4: "operandType" | "operandCount" | "resultPresence" | "badRef" | "callForm" | "rcResult" | "constRange" | "neverFollow";
   readonly L5: "unproven" | "kindUnproven";
   readonly L6: "stackEscapes" | "stackAcrossSuspend";

@@ -2,6 +2,7 @@ import type { Callee, Conv, LModule, LOp, LSig, LTerm, LType } from "./lir.js";
 import type { BlockId, ValueId } from "./skeleton.js";
 import type { IntrinsicDef, MachineOrJs } from "./tables.js";
 import { CELL_KINDS } from "./tables.js";
+import { paramType } from "tsnc-intrinsics/def";
 
 export const L_VALUE: LType = { k: "value" };
 export const L_RAW: LType = { k: "raw" };
@@ -245,7 +246,7 @@ export const typeLOp = (
       const def = intrinsics[op.id];
       if (def === undefined || def.effects.throws || def.effects.callsJs || def.params.length !== op.args.length) return { checks: [], result: "bad" };
       return {
-        checks: op.args.map((v, i) => ({ v, ok: (t: LType) => lSubtype(t, fromMachineOrJsL(def.params[i]!)) })),
+        checks: op.args.map((v, i) => ({ v, ok: (t: LType) => lSubtype(t, fromMachineOrJsL(paramType(def.params[i]!))) })),
         result: def.result === null || def.result.k === "never" ? null : fromMachineOrJsL(def.result),
       };
     }
@@ -268,13 +269,13 @@ export const GENERIC_CLOSURE: LType = { k: "ref", kinds: CELL_KINDS };
 export const GENERIC_SIG: LSig = {
   params: [
     { ty: GENERIC_CLOSURE, conv: "borrowed" },
-    { ty: L_VALUE, conv: "borrowed" },
+    { ty: L_VALUE, conv: "owned" },
     { ty: L_VALUE, conv: "borrowed" },
     { ty: L_I32, conv: "borrowed" },
-    { ty: L_VALUE, conv: "borrowed" },
-    { ty: L_VALUE, conv: "borrowed" },
-    { ty: L_VALUE, conv: "borrowed" },
-    { ty: L_VALUE, conv: "borrowed" },
+    { ty: L_VALUE, conv: "owned" },
+    { ty: L_VALUE, conv: "owned" },
+    { ty: L_VALUE, conv: "owned" },
+    { ty: L_VALUE, conv: "owned" },
     { ty: L_VALUE, conv: "owned" },
   ],
   ret: { ty: L_VALUE, conv: "owned" },

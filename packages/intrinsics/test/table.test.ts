@@ -1,6 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { CELL_KINDS, MACHINE_TYPES } from "../src/def.js";
+import { CELL_KINDS, MACHINE_TYPES, paramType } from "../src/def.js";
 import { INTRINSICS, INTRINSICS_BY_NAME, indexByName, withIds } from "../src/table.js";
 
 describe("intrinsics table", () => {
@@ -21,7 +21,7 @@ describe("intrinsics table", () => {
   test("operand and result types name known machine types and cell kinds", () => {
     const known = (t: (typeof INTRINSICS)[number]["result"]) =>
       t === null || t.k === "js" || t.k === "never" || (t.k === "machine" ? MACHINE_TYPES.includes(t.m) : t.kinds.length > 0 && t.kinds.every((k) => CELL_KINDS.includes(k)));
-    INTRINSICS.forEach((def) => assert.ok([...def.params, def.result].every(known), def.name));
+    INTRINSICS.forEach((def) => assert.ok([...def.params.map(paramType), def.result].every(known), def.name));
   });
 
   test("a refcounted result comes only from the LIR op a row lowers to (D155, D199)", () => {
