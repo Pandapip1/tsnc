@@ -224,3 +224,51 @@ From the review of `ir-d150`. A static `array` cell (D150) lists its elements as
 - **B. No holes in static arrays:** an array literal with elisions is built at run time. Cost: those literals are never static cells.
 
 Recommendation: **A**: one array representation whether static or not (principle 7).
+
+### HB1. Machine constants and JS-to-machine conversions in runtime source
+
+From U1b (`u1b-hir-build` 8bab833). Runtime code (D8) needs machine constants and must pass JS numbers to intrinsics taking `i32` etc. Today any JS value meeting a machine slot is the D126 error "conversion from a JS value to i32".
+
+- **A. A checker-typed literal becomes `machineInt`** (`1 as i32`). Cost: literals only; no general conversion.
+- **B. Explicit conversion intrinsics** (for example `toI32(x)`). Cost: every conversion is written out.
+- **C. Only intrinsic results produce machine values.** Cost: constants need an intrinsic call each.
+
+Recommendation: **B for conversions plus A for literals**.
+
+### HB2. Branching on an `i1` in runtime code
+
+From U1b. `if (lt32(a, b))` is a D126 error because HIR `branch` needs a JS boolean.
+
+- **A. A HIR op or intrinsic converting `i1` to a JS boolean,** then branch on it. Cost: an extra op on every machine condition.
+- **B. `branch` takes `machine i1` in intrinsic modules** (a verifier rule change). Cost: one more operand type for `branch`.
+
+Recommendation: **B**. Relates to LW3 (branching on a JS boolean in LIR).
+
+### HB3. Machine-typed function parameters and results in intrinsic modules
+
+From U1b. HIR₀ makes every parameter and result `value`, so `function f(x: i32)` gets a JS `x` and `add32(x, x)` is a D126 error. This blocks writing the U1f runtime as ordinary functions.
+
+- **A. Functions in intrinsic-using modules get machine signatures** from their TS parameter types (direct entries only; no generic entry for machine-typed functions). Cost: a second kind of function signature in HIR and LIR.
+- **B. Runtime code converts at entry** (parameters arrive as JS values and are converted by HB1's intrinsics). Cost: a conversion per parameter per call in the runtime's hot paths.
+
+Recommendation: **A**.
+
+### HB4. Self- and mutually recursive function declarations under flat closures (D52)
+
+From U1b. With flat closures, a function capturing itself, or two functions capturing each other, cannot be copied by value. Today any capture is a D126 error (U4), which blocks module-level runtime helpers that call each other.
+
+- **A. The binding's home is a box** (the closure captures the box). Cost: an indirection per call and a reference cycle collected by the cycle collector.
+- **B. A `letrec` closure group:** the mutually recursive functions share one environment cell created once. Cost: a new HIR construct.
+- **C. Module-level functions are reached through the module's static cells (D150)** and are never captured. Cost: only covers module-level functions; nested recursive closures still need A or B.
+
+Recommendation: **C for module-level functions plus A for nested ones**.
+
+### HB5. Which goal the U1 e2e programs compile under
+
+From U1b. By Node's rules (D174) a `.ts` file with no `type` field is CommonJS, which is U10 work (D126 error today).
+
+- **A. The e2e runner passes `--goal=script`** (D194) for U1 programs. Cost: e2e tests do not use Node's default goal.
+- **B. U1 programs are `.mts` files (module goal).** Cost: module semantics (imports, top-level await) earlier than U10 plans.
+- **C. Implement the CommonJS goal in U1.** Cost: U10 work pulled into U1.
+
+Recommendation: **A**.
