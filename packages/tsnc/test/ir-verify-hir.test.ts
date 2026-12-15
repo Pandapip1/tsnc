@@ -13,7 +13,7 @@ Diagnostics are compared as data, not as text.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { swap } from "./ir-swap.js";
-import { parseHir, ParseError, verifyHir, verifyHirModule } from "../src/ir/index.js";
+import { assumptionId, fileId, icSiteId, parseHir, ParseError, privateNameId, stringId, verifyHir, verifyHirModule } from "../src/ir/index.js";
 import type { HFunc0, HirDiagnostic, HirRule, HirWhy, HModule, IntrinsicDef, VerifyContext } from "../src/ir/index.js";
 
 const parseIntrinsic = (): IntrinsicDef => ({
@@ -445,6 +445,52 @@ b2: handler=none
     expectRule(diagnose(swap(ok, "  intrinsic intr0", "  %4 = intrinsic intr0"), opts), "H4", "resultPresence");
     expectRule(diagnose(swap(ok, "  unreachable", "  return %1"), opts), "H4", "neverFollow");
     expectRule(diagnose(swap(ok, `  unreachable`, `  %4 = undefined${sp}\n  unreachable`), opts), "H4", "neverFollow");
+  });
+  test("H21 every StringId in the HIR tables and functions is in the string table (D128)", () => {
+    const m = moduleOf(VALID["branchAndPhi"]!);
+    const bad = stringId(9);
+    const tables = (mm: HModule) =>
+      verifyHirModule(mm, ctx())
+        .filter((d) => d.rule === "H21")
+        .map((d) => (d.at.k === "module" ? `${d.at.table}${d.at.index}` : `func:${d.at.where.k}`));
+    assert.deepStrictEqual(tables(m), []);
+    const file = m.files[0]!;
+    assert.deepStrictEqual(tables({ ...m, files: [{ ...file, path: bad }] }), ["files0"]);
+    assert.deepStrictEqual(tables({ ...m, files: [{ ...file, package: bad }] }), ["files0"]);
+    assert.deepStrictEqual(tables({ ...m, files: [{ ...file, version: bad }] }), ["files0"]);
+    assert.deepStrictEqual(tables({ ...m, bindings: [{ ...m.bindings[0]!, name: bad }] }), ["bindings0"]);
+    const shape = m.shapes[0]!;
+    assert.deepStrictEqual(tables({ ...m, shapes: [{ ...shape, origin: { k: "builtin", name: bad } }] }), ["shapes0"]);
+    assert.deepStrictEqual(tables({ ...m, shapes: [{ ...shape, proto: { k: "builtin", name: bad } }] }), ["shapes0"]);
+    const span = { file: fileId(0), start: 0, end: 1 };
+    assert.deepStrictEqual(tables({ ...m, icSites: [{ id: icSiteId(0), access: "get", key: { k: "string", s: bad }, capacity: 4, span }] }), ["icSites0"]);
+    const env = m.envLayouts[0]!;
+    assert.deepStrictEqual(tables({ ...m, envLayouts: [{ ...env, slots: [{ ...env.slots[0]!, name: bad }] }] }), ["envLayouts0"]);
+    const contract = m.evalContracts[0]!;
+    const scope = contract.scopes[0]!;
+    assert.deepStrictEqual(
+      tables({ ...m, evalContracts: [{ ...contract, scopes: [{ ...scope, bindings: [{ ...scope.bindings[0]!, name: bad }] }] }] }),
+      ["evalContracts0"],
+    );
+    assert.deepStrictEqual(
+      tables({ ...m, evalContracts: [{ ...contract, privateNames: [{ name: bad, id: privateNameId(0), brandSlot: 0 }] }] }),
+      ["evalContracts0"],
+    );
+    assert.deepStrictEqual(tables({ ...m, assumptions: [{ id: assumptionId(0), fact: { k: "builtinIntact", builtin: bad } }] }), ["assumptions0"]);
+    assert.deepStrictEqual(tables({ ...m, heapLocs: [{ k: "global", name: bad }] }), ["heapLocs0"]);
+    assert.deepStrictEqual(tables({ ...m, heapLocs: [{ k: "propAny", site: { k: "builtin", name: bad } }] }), ["heapLocs0"]);
+    const f = m.generic[0]!;
+    const renamed = { ...f, name: bad };
+    assert.deepStrictEqual(tables({ ...m, generic: [renamed], funcs: [renamed] }), ["func:func"]);
+    const blk = f.graph.blocks[0]!;
+    const op = { ...blk, insts: [{ ...blk.insts[0]!, op: { op: "string" as const, s: bad } }, ...blk.insts.slice(1)] };
+    const withOp = { ...f, graph: { blocks: [op, ...f.graph.blocks.slice(1)] } };
+    assert.deepStrictEqual(tables({ ...m, generic: [withOp], funcs: [withOp] }), ["func:inst"]);
+    const spec = moduleOf(generic);
+    const sf = parseHir(header() + "generic\nfuncs\n" + VALID_SPECULATED).module.funcs[0]!;
+    if (sf.stage !== "speculated") throw new Error("expected a speculated function");
+    const badState = { ...sf, frameStates: [{ ...sf.frameStates[0]!, slots: [{ k: "const" as const, c: { op: "string" as const, s: bad } }] }] };
+    assert.ok(verifyHir(spec, badState, ctx()).some((d) => d.rule === "H21" && d.at.k === "func" && d.at.where.k === "frameState"));
   });
   test("H14 boxed binding whose home is ssa", () => {
     const text = body(`b0: handler=none\n  %4 = boxNew %1, bind0${sp}\n  return %1`);

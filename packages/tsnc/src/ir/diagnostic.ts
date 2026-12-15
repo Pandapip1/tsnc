@@ -26,18 +26,37 @@ export type HirWhy = {
   readonly H16: "unreachable" | "badBlock";
   readonly H17: "emptyOperand";
   readonly H20: "nanNotCanonical";
+  readonly H21: "badString";
 };
 export type HirRule = keyof HirWhy;
 
-export type HirDiagnostic = {
+export type HirFuncDiagnostic = {
   readonly [R in HirRule]: {
     readonly rule: R;
     readonly why: HirWhy[R];
-    readonly func: FuncId;
-    readonly where: Where;
+    readonly at: { readonly k: "func"; readonly func: FuncId; readonly where: Where };
     readonly values: readonly ValueId[];
   };
 }[HirRule];
+
+export type HirTable =
+  | "files"
+  | "bindings"
+  | "shapes"
+  | "icSites"
+  | "envLayouts"
+  | "evalContracts"
+  | "assumptions"
+  | "heapLocs";
+
+export type HirModuleDiagnostic = {
+  readonly rule: "H21";
+  readonly why: "badString";
+  readonly at: { readonly k: "module"; readonly table: HirTable; readonly index: number };
+  readonly values: readonly ValueId[];
+};
+
+export type HirDiagnostic = HirFuncDiagnostic | HirModuleDiagnostic;
 
 export type LirWhy = {
   readonly L1: "order" | "entryParams";

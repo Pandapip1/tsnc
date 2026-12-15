@@ -1,7 +1,8 @@
 import type { LirDiagnostic, LirFuncDiagnostic, LirModuleDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
 import type { VerifyContext } from "./verifyHir.js";
 import type { LBlock, LFunc, LModule, LOp, LTerm, LType, StaticSlot, TagTest } from "./lir.js";
-import type { CellKind, IntrinsicDef, PropKey, Shape } from "./tables.js";
+import type { CellKind, IntrinsicDef } from "./tables.js";
+import { propKeyStrings, shapeStrings } from "./tables.js";
 import { CELL_KINDS } from "./tables.js";
 import { calleeArgChecks, calleeDecl, convOf, GENERIC_CLOSURE, isRc, lEqual, lSubtype, lSuccs, typeLOp } from "./lirTypes.js";
 import type { Check } from "./lirTypes.js";
@@ -618,13 +619,6 @@ export const verifyStaticCells = (module: LModule): readonly LirModuleDiagnostic
     }
   });
 };
-
-const propKeyStrings = (k: PropKey): readonly StringId[] => (k.k === "string" ? [k.s] : []);
-const shapeStrings = (s: Shape): readonly StringId[] => [
-  ...(s.proto.k === "builtin" ? [s.proto.name] : []),
-  ...s.props.flatMap((p) => propKeyStrings(p.key)),
-  ...(s.origin.k === "tsType" ? [s.origin.typeName] : s.origin.k === "transition" ? [s.origin.key] : s.origin.k === "builtin" ? [s.origin.name] : []),
-];
 
 export const verifyStringRefs = (module: LModule, strings: readonly string[]): readonly LirModuleDiagnostic[] => {
   type Table = "files" | "shapes" | "icSites" | "staticCells" | "runtimeFns";

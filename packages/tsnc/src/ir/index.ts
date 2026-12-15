@@ -7,7 +7,7 @@ export { effectsOf, isSubtype, operandUses, resultType } from "./hirTypes.js";
 export type { Effects, HeapPart } from "./hirTypes.js";
 export { lSubtype, typeLOp } from "./lirTypes.js";
 export type { CalleeDecl } from "./lirTypes.js";
-export { verifyHir, verifyHirModule } from "./verifyHir.js";
+export { hOpStrings, verifyHir, verifyHirModule, verifyHirStrings } from "./verifyHir.js";
 export type { VerifyContext } from "./verifyHir.js";
 export { verifyLir, verifyLirModule, verifyLirCounted, verifyLirCountedModule, verifyResumeTable, verifyStaticCells, verifyStringRefs } from "./verifyLir.js";
 export { parseHir, parseLir, printHir, printLir } from "./text.js";
