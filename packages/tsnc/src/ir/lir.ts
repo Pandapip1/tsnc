@@ -79,6 +79,8 @@ export type LOp =
   | { readonly op: "loadField"; readonly base: ValueId; readonly layout: LayoutId; readonly field: number }
   | { readonly op: "storeField"; readonly base: ValueId; readonly layout: LayoutId; readonly field: number; readonly val: ValueId }
   | { readonly op: "initField"; readonly base: ValueId; readonly layout: LayoutId; readonly field: number; readonly val: ValueId }
+  | { readonly op: "loadElem"; readonly base: ValueId; readonly layout: LayoutId; readonly index: ValueId }
+  | { readonly op: "storeElem"; readonly base: ValueId; readonly layout: LayoutId; readonly index: ValueId; readonly val: ValueId }
   | { readonly op: "loadSlot"; readonly obj: ValueId; readonly slot: ValueId }
   | { readonly op: "storeSlot"; readonly obj: ValueId; readonly slot: ValueId; readonly val: ValueId }
   | { readonly op: "loadShape"; readonly a: ValueId }

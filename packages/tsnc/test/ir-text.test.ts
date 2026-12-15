@@ -318,6 +318,8 @@ const lOps: LOpSamples = {
   loadField: { op: "loadField", base: v(0), layout: L, field: 1 },
   storeField: { op: "storeField", base: v(0), layout: L, field: 1, val: v(1) },
   initField: { op: "initField", base: v(0), layout: L, field: 1, val: v(1) },
+  loadElem: { op: "loadElem", base: v(0), layout: L, index: v(1) },
+  storeElem: { op: "storeElem", base: v(0), layout: L, index: v(1), val: v(2) },
   loadSlot: { op: "loadSlot", obj: v(0), slot: v(1) },
   storeSlot: { op: "storeSlot", obj: v(0), slot: v(1), val: v(2) },
   loadShape: { op: "loadShape", a: v(0) },

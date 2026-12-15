@@ -62,6 +62,10 @@ export const opOperands = (op: LOp): readonly ValueId[] => {
     case "storeField":
     case "initField":
       return [op.base, op.val];
+    case "loadElem":
+      return [op.base, op.index];
+    case "storeElem":
+      return [op.base, op.index, op.val];
     case "loadSlot":
     case "clearSlot":
       return [op.obj, op.slot];
@@ -133,7 +137,7 @@ const implied = (t: TagTest): readonly TagTest[] =>
 
 const RC_PRODUCERS: ReadonlySet<LOp["op"]> = new Set([
   "alloc", "allocVar", "allocReuse", "staticCell", "valueConst", "retain", "boxInt32", "boxF64", "boxBool", "boxRef",
-  "unboxRef", "loadField", "loadSlot", "loadRaw", "loadRawOwned", "callRuntimeNT", "extract", "exnValue",
+  "unboxRef", "loadField", "loadElem", "loadSlot", "loadRaw", "loadRawOwned", "callRuntimeNT", "extract", "exnValue",
 ]);
 const isRcType = (t: LType | undefined): boolean => t !== undefined && isRc(t);
 const canonicalFloat = (bits: 32 | 64, raw: bigint): boolean => {
@@ -280,6 +284,7 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
         inst.op.op === "storeField" ||
         inst.op.op === "storeSlot" ||
         inst.op.op === "initField" ||
+        inst.op.op === "storeElem" ||
         inst.op.op === "storeRaw" ||
         inst.op.op === "storeRawOwned"
       ) {

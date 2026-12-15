@@ -76,6 +76,7 @@ const isValue = is((t) => t.k === "value");
 const isRaw = is((t) => t.k === "raw");
 const isCellLike = is((t) => t.k === "ref" || t.k === "value" || t.k === "stack");
 const isRef = is((t) => t.k === "ref");
+const isI64 = is((t) => t.k === "int" && t.bits === 64);
 
 export const typeLOp = (
   op: LOp,
@@ -91,6 +92,10 @@ export const typeLOp = (
     ];
   };
   const field = (layout: number, index: number): LType | undefined => module.layouts[layout]?.fields[index]?.ty;
+  const elem = (layout: number): LType | undefined => {
+    const tail = module.layouts[layout]?.tail;
+    return tail?.k === "array" ? tail.elem : undefined;
+  };
   switch (op.op) {
     case "int":
       return { checks: [], result: { k: "int", bits: op.bits } };
@@ -189,6 +194,21 @@ export const typeLOp = (
           { v: op.val, ok: (t) => f !== undefined && lSubtype(t, f) },
         ],
         result: f === undefined ? "bad" : null,
+      };
+    }
+    case "loadElem": {
+      const e = elem(op.layout);
+      return { checks: [{ v: op.base, ok: isRef }, { v: op.index, ok: isI64 }], result: e ?? "bad" };
+    }
+    case "storeElem": {
+      const e = elem(op.layout);
+      return {
+        checks: [
+          { v: op.base, ok: isRef },
+          { v: op.index, ok: isI64 },
+          { v: op.val, ok: (t) => e !== undefined && lSubtype(t, e) },
+        ],
+        result: e === undefined ? "bad" : null,
       };
     }
     case "clearField": {

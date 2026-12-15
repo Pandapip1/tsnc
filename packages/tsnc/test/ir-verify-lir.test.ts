@@ -25,7 +25,9 @@ shapes []
 icSites []
 layouts [
   (id=layout0 kind=box fields=[(ty=value offset=16)] tail=none),
-  (id=layout1 kind=stackObject fields=[(ty=value offset=0)] tail=none)
+  (id=layout1 kind=stackObject fields=[(ty=value offset=0)] tail=none),
+  (id=layout2 kind=array fields=[(ty=i64 offset=16)] tail=array(elem=value lengthField=0)),
+  (id=layout3 kind=stringFlat8 fields=[(ty=i64 offset=16)] tail=array(elem=i8 lengthField=0))
 ]
 staticCells []
 runtimeFns [
@@ -684,6 +686,18 @@ b3(): normal
     expectRule(intrinsicModule(onRef("owned", `  %1 = retireCell %0${sp}\n  %2 = cellKey %0${sp}\n  return %2`), verifyLirCountedModule), "L13", "borrowInvalid");
     for (const op of ["cellPage", "cellKey", "retireCell"])
       expectRule(intrinsicModule(one(`b0(%0: value): normal\n  %1 = ${op} %0${sp}\n  %2 = retain %0${sp}\n  return %2`)), "L4", "operandType");
+  });
+  test("L4, L13 and L16 tail elements: loadElem borrows, storeElem is barriered and consumes an RC element (FA3)", () => {
+    const SIG_REF = "sig=(params=[(ty=ref(kinds=[array]) conv=borrowed), (ty=value conv=owned)] ret=(ty=i64 conv=owned))";
+    const onArray = (body: string) => one(`b0(%0: ref(kinds=[array]), %1: value): normal\n${body}`, SIG_REF, "plain");
+    const ok = onArray(`  %2 = int i64, 0${sp}\n  %3 = loadElem %0, layout2, %2${sp}\n  storeElem %0, layout2, %2, %1${sp}\n  return %2`);
+    assert.deepStrictEqual(pre(ok), []);
+    assert.deepStrictEqual(counted(ok), []);
+    expectRule(counted(onArray(`  %2 = int i64, 0${sp}\n  storeElem %0, layout2, %2, %1${sp}\n  storeElem %0, layout2, %2, %1${sp}\n  return %2`)), "L13", "consumedNotOwned");
+    expectRule(pre(onArray(`  %2 = int i32, 0${sp}\n  %3 = loadElem %0, layout2, %2${sp}\n  release %1${sp}\n  %4 = int i64, 0${sp}\n  return %4`)), "L4", "operandType");
+    expectRule(pre(onArray(`  %2 = int i64, 0${sp}\n  %3 = loadElem %0, layout0, %2${sp}\n  release %1${sp}\n  return %2`)), "L4", "badRef");
+    expectRule(pre(onArray(`  %2 = int i64, 0${sp}\n  storeElem %0, layout3, %2, %1${sp}\n  release %1${sp}\n  return %2`)), "L4", "operandType");
+    expectRule(pre(one(`b0(%0: value): normal\n  %1 = int i64, 0${sp}\n  %2 = loadElem %0, layout2, %1${sp}\n  %3 = retain %0${sp}\n  return %3`)), "L4", "operandType");
   });
   test("L4 bitcast never takes or makes raw; ptrToInt and intToPtr are 64-bit (D196)", () => {
     const intrinsicModule = (text: string) =>
