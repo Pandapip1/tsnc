@@ -233,65 +233,6 @@ Under libc, `poll` reports regular files always ready, and `getaddrinfo` has no 
 
 Recommendation: **A**, which is what "libc" gives; B if real programs stall.
 
-### MS1. Machine signatures in HIR (D219)
-
-D219 gives functions in intrinsic-using modules machine signatures from their TS parameter types, direct entries only. Three parts are open.
-
-- **Part 1, which functions are direct-only:** **A.** those whose annotations name a machine type or `Cell<K>`; **B.** every function in an intrinsic module. Cost of B: ordinary JS helpers in the runtime lose their generic entry and cannot be passed as values.
-- **Part 2, the shape:** `HFuncBase` gains `result: HType | null` and `entries: "both" | "direct"`, with each parameter typed `machine`, `cell` or `value`. Cost: two new fields that every pass and the text form carry.
-- **Part 3, how they are called:** **A.** a new op `callDirect { func, args }`; **B.** `callKnown` with typed arguments. A direct-only function is never a JS value (H15), and recursion through `callDirect` needs no box (unlike D220). Cost of A: one more call op; cost of B: `callKnown`'s typing rules depend on the callee's entries.
-
-Recommendation: **1A, the part 2 shape, 3A**.
-
-### NC1. A nested direct-only function that captures (fence, MS1)
-
-A direct-only function (MS1) has no closure cell, so a nested one that captures variables has nowhere to keep them. The U1b proposal makes that a D126 error "for now".
-
-- **A. Allow it with an explicit environment parameter:** the captured values are passed as extra machine or cell parameters at each `callDirect`. Cost: lambda lifting in HIR.
-- **B. A D126 error with no planned end.** Cost: a fence (principle 3) that needs the user's OK, as D135 and D136 did.
-- **C. Nested direct-only functions may not capture,** stated as a language rule for intrinsic modules (an error naming the captured binding). Cost: a restriction on runtime source, not a gap that later work closes.
-
-Recommendation: **A** when nested direct-only functions are needed; until then **C**, which states a rule rather than a temporary gap.
-
-### RS1. Where runtime machine state lives
-
-The runtime keeps machine-typed state across calls (page tables, free lists, the overflow side table of D109, the remembered set of D183).
-
-- **A. A module-level machine-typed `let` becomes a static data word** in the image, with a new HIR binding home and LIR load and store ops. Cost: a new home and two ops; module state reads like TS.
-- **B. `runtimeRoot(): ptr`,** a raw block whose offsets are laid out by hand. Cost: offsets written and kept in step by hand; no types.
-- **C. A root `ptr` parameter on every runtime function.** Cost: every call passes it; generated code too.
-
-Recommendation: **A**.
-
-### RW2. Cell identity and page (D204)
-
-D204 gives typed header access. The allocator, the page table (D209) and the collector also need a cell's page, a stable key for side tables (D109's overflow table) and the memory of a cell being freed.
-
-- **A. Three intrinsics:** `cellPage(ref): ptr`, `cellKey(ref): i64`, and `retireCell(ref owned): ptr`, which consumes the last reference and returns the cell's memory as `raw` for the allocator. Cost: three typed escape points, each with one purpose; no general ref-to-raw conversion.
-- **B. `cellAddress(ref): raw`** (RW1's option A). Cost: the general conversion D204 chose against.
-- **C. The slow paths take `raw`** from the lowering. Cost: as RW1 B; runtime entries split between `ref` and `raw`.
-
-Recommendation: **A**.
-
-### FA1. Cell body and tail access, and allocation
-
-Runtime code must read and write a cell's fields and its variable tail (strings, arrays, slot arrays) and allocate cells of each layout.
-
-- **A. D122's layout table generates intrinsic rows per layout** (typed field loads and stores, allocation), plus LIR ops `loadElem` and `storeElem` for tails. Cost: generated rows and two ops.
-- **B. Layouts as TS types on `Cell<K>`,** lowered by the frontend from property access. Cost: TS types gain semantics in intrinsic modules (against D7's "types are hints").
-- **C. Hand-written rows per field.** Cost: many rows kept in step with the layouts by hand.
-
-Recommendation: **A**.
-
-### NB1. Running runtime source under Node for tests (14.1, D198)
-
-The runtime's TS source imports `tsnc:intrinsics`. Its unit tests run under Node on the simulated heap (14.1, D198).
-
-- **A. A `module.registerHooks` loader** that maps `tsnc:intrinsics` to the Node implementations on the simulated heap, plus a simulated shim. Cost: a loader hook in the test setup.
-- **B. Intrinsics passed in as a parameter object** to every runtime module. Cost: runtime source shaped for tests; the compiled code would also have to accept the object.
-
-Recommendation: **A**.
-
 ## Answered
 
 The question texts, options and costs of these are in git history (this file before plan-d134). Each answer is a DESIGN.md record.
@@ -405,3 +346,9 @@ The question texts, options and costs of these are in git history (this file bef
 | CV6. Does D133's race check change now that tsnc fixes the order? (D133, D142, D226) | D236 |
 | TC1. The generic entry's link to its direct entry | D238 |
 | TC2. Borrowed arguments at tail calls | D239 |
+| MS1. Machine signatures in HIR (D219) | D240 |
+| NC1. A nested direct-only function that captures (fence, MS1) | D241 |
+| RS1. Where runtime machine state lives | D242 |
+| RW2. Cell identity and page (D204) | D243 |
+| FA1. Cell body and tail access, and allocation | D244 |
+| NB1. Running runtime source under Node for tests (14.1, D198) | D245 |

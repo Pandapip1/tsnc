@@ -380,6 +380,15 @@ Recommendations taken (the recommended option of each question as written in doc
 - **BA1 (principle 8, D113 pattern).** llvm-bindings emission APIs that are missing go on a `feat/emission-api` branch of our fork, merged into `ours` by its single owner.
 - **RA1 (D122, D211).** The runtime ABI rows that emission needs live in U1f's table in `packages/runtime`.
 
+## Decisions on MS1, NC1, RS1, RW2, FA1, NB1 (user, 2026-12-15)
+
+- **D240 (MS1).** Direct-only functions are those whose annotations name a machine type or `Cell<K>` (part 1, option A). `HFuncBase` gains `result: HType | null` and `entries: "both" | "direct"`, with parameters typed `machine`, `cell` or `value` (part 2, as written). They are called through a new op `callDirect { func, args }` (part 3, option A); a direct-only function is never a JS value (H15), and recursion through `callDirect` needs no box.
+- **D241 (NC1).** "Pass captures as params." A nested direct-only function's captured variables are lambda-lifted into extra direct parameters, passed at each `callDirect`. There is no fence.
+- **D242 (RS1).** A module-level machine-typed `let` in runtime source becomes a static data word in the image, with a new HIR binding home and LIR load and store ops (option A).
+- **D243 (RW2).** Three intrinsics: `cellPage(ref): ptr`, `cellKey(ref): i64`, and `retireCell(ref owned): ptr` returning a freed cell's memory to the allocator (option A).
+- **D244 (FA1).** D122's layout table generates intrinsic rows per layout (typed field loads and stores, allocation), plus LIR ops `loadElem` and `storeElem` for variable tails (option A).
+- **D245 (NB1).** Runtime source runs under Node for tests through a `module.registerHooks` loader that maps `tsnc:intrinsics` to the Node implementations on the simulated heap, plus a simulated shim (option A).
+
 ## Open questions for the user
 
 None at the moment.
