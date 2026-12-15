@@ -6,6 +6,73 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### ND1. Do spec-fixed incidental orders count as non-deterministic? (D246)
+
+ECMA-262 fixes ordinary-object key order (integer keys ascending, then insertion order) and Map and Set order (insertion). A program whose output depends on them is deterministic on every engine, but its result can change when an unrelated edit changes insertion order. The user's example, "iterating across an object's keys in a non-commutative way", reads either way.
+
+- **A. No:** only orders the spec leaves to the implementation or environment count, as D142 says for D133. Cost: a result that depends on insertion order passes, even when that order is accidental.
+- **B. Yes:** any result that depends on an iteration order (even a spec-fixed one) is flagged unless the use is commutative (proven by the solver). Cost: many correct programs are flagged (`JSON.stringify` of an object, printing `Object.keys`), and tsnc's own source would need changes to pass.
+- **C. Only key order of ordinary objects is flagged;** Map and Set order is treated as intended. Cost: a distinction the spec does not make.
+
+Recommendation: **A**, matching D142; the coordinator is asking the user now.
+
+### ND2. Clock and randomness (D246)
+
+`Math.random`, `Date.now`, `new Date()` and `performance.now` return values from the environment.
+
+- **A. Flag every use.** Cost: every timestamp and random value is flagged, including logging and timing code.
+- **B. Flag only where the value reaches output or a decision** (a branch, a key, stored state), as data-flow from the source. Cost: the analysis tracks these values; logging a timestamp is still output and is flagged.
+- **C. Treat them as explicit inputs** of the program, like stdin: never flagged. Cost: the check says nothing about them.
+
+Recommendation: **B**.
+
+### ND3. Sort comparators (D246)
+
+`Array.prototype.sort` with a comparator that is not a consistent total order gives an implementation-defined order.
+
+- **A. Prove the comparator consistent** (the solver shows it is a total preorder over the values it can see); flag when the proof fails or is unknown (D82). Cost: solver work per comparator; common comparators (`(a, b) => a - b` on numbers, string comparisons) prove easily.
+- **B. Flag only comparators proven inconsistent.** Cost: unknown comparators pass, which is not sound.
+- **C. Flag every `sort` with a comparator that is not one of a list of known shapes.** Cost: a list of patterns (principle 1).
+
+Recommendation: **A**.
+
+### ND4. Locale-dependent behaviour (D246)
+
+`Intl`, `localeCompare` and `toLocaleString` depend on the locale and the ICU version (D182, D203).
+
+- **A. Non-deterministic:** flagged wherever the result reaches output or a decision (as ND2 B). Cost: every locale-aware formatting is flagged, including TypeScript's own `Intl.Collator` use in the self-host set.
+- **B. Deterministic given the locale as an explicit input** (the locale is part of the program's input, like stdin). Cost: results still differ across ICU versions (D182), which the check then ignores.
+- **C. Deterministic given the locale and the ICU version** (both inputs). Cost: as B, with the ICU version named as an input.
+
+Recommendation: **C**, consistent with D182's recorded host dependence.
+
+### ND5. `for-in` over an object changed during the loop (D246)
+
+- **A. Statically, from effects:** flag a `for-in` whose body (or anything it calls) may add or delete properties of the enumerated object, by points-to (D161); a proven-absent mutation passes. Cost: imprecise points-to flags some loops that never mutate.
+- **B. A compile error whenever the absence of mutation is not proven.** Cost: the same check as A, stated as an error rather than a flag (see ND7).
+- **C. Fix the order in tsnc** (added properties never visited), and treat it as deterministic. Cost: deterministic in tsnc but different from other engines, which R5 counts as implementation-dependent.
+
+Recommendation: **A**.
+
+### ND6. Implementation-defined results tsnc fixes (D246, D142)
+
+`Date.parse` for non-ISO strings, `Error.prototype.stack`, built-in `Function.prototype.toString` and some number formatting are implementation-defined: tsnc gives one answer, other engines give others.
+
+- **A. Flag them where they reach output or a decision,** since they depend on the implementation (R5's rule). Cost: stack traces in logs and `Date.parse` of common non-ISO formats are flagged.
+- **B. Deterministic,** because tsnc's answer is fixed. Cost: programs that behave differently under Node pass the check.
+
+Recommendation: **A**, following D142's "depends on the implementation".
+
+### ND7. What "flag" means for D246
+
+D133 makes an unproven race a compile error. D246 says "flag".
+
+- **A. A compile error,** as D133, with a diagnostic naming the source and where it reaches output. Cost: tsnc's own source and npm dependencies must pass; programs that log timestamps fail to compile unless ND2 exempts them.
+- **B. A warning** (D70's level for type errors), fatal only when the project asks. Cost: non-determinism can ship unnoticed.
+- **C. An error by default, with a per-site acknowledgement** in the source (a comment or a call that marks the use as intended). Cost: an escape hatch, which D141 ruled out for races.
+
+Recommendation: **B** until the check exists and its false-positive rate is known; then the user decides between A and B.
+
 ### CVI. The shim's C interface for the condvar loop (D226, D231, D235)
 
 D226 puts one condvar interface in the shim, implemented with libc on POSIX (D231) and, per CV7, possibly IOCP on Windows. Its C shape is not decided.
