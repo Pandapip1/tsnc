@@ -1,4 +1,5 @@
 import type { Binding, HBlock0, HFunc0, HInst0, HModule, HOp0, HTerm0, HType, Key as HKey } from "../ir/hir.js";
+import { internal } from "./internal.js";
 import { resultType, T_CALLABLE, T_VALUE } from "../ir/hirTypes.js";
 import type { BindingId, BlockId, FuncId, Param, Span, StringId, ValueId } from "../ir/skeleton.js";
 import { blockId, fileId, stringId, valueId } from "../ir/skeleton.js";
@@ -42,10 +43,6 @@ type FuncState = {
 
 type Lazy = { id: BlockId | null };
 type Loop = { readonly brk: Lazy; readonly cont: Lazy };
-
-const internal = (what: string): never => {
-  throw new Error(`internal: ${what}`);
-};
 
 const intern = (it: Interner, s: string): StringId => {
   const known = it.index.get(s);

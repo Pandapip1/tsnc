@@ -1,4 +1,5 @@
 import type { HBlock0, HTerm0, ResumePoint } from "../ir/hir.js";
+import { internal } from "./internal.js";
 import { effectsOf, operandUses } from "../ir/hirTypes.js";
 import type { BlockId, ValueId } from "../ir/skeleton.js";
 import { blockId, cfgOf, dominates, resumeId } from "../ir/skeleton.js";
@@ -43,10 +44,6 @@ const normalTargets = (term: HTerm0): readonly BlockId[] => {
 
 const suspendTargets = (term: HTerm0): readonly BlockId[] =>
   term.t === "yield" ? [term.next, term.ret, term.thr] : term.t === "await" ? [term.next, term.thr] : [];
-
-const internal = (what: string): never => {
-  throw new Error(`internal: ${what}`);
-};
 
 const sameSet = (a: ReadonlySet<ValueId>, b: ReadonlySet<ValueId>): boolean => a.size === b.size && [...a].every((v) => b.has(v));
 
