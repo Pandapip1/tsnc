@@ -8,9 +8,11 @@
     "./package.json": "./package.json",
     "./frontend": "./dist/src/frontend.js",
     "./result": "./dist/src/result.js",
-    "./ir": "./dist/src/ir/index.js"
+    "./ir": "./dist/src/ir/index.js",
+    "./llvm": "./dist/src/llvm/index.js"
   },
   "dependencies": {
+    "@designliquido/llvm-bindings": "git+https://github.com/Pandapip1/llvm-bindings.git#633df0ef8f3b9b1d4322bdd702ef958d044b8c32",
     "tsnc-intrinsics": "0.1.0",
     "typescript": "6.0.3"
   },
