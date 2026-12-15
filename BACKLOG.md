@@ -49,6 +49,7 @@ Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U
 - U1b copies `Goal` and `hasUseStrict` from early-errors and now uses a sum-type `SourceKind`; early-errors goal.ts adopts the same sum type, then U1b imports from it and deletes the copies.
 - Reviewed and waiting for the merge tool, in landing order: ir-d196 e58384a, u1a-intrinsics 2557071, ir-d150 218169f (rebased on main+ir-d196, section 24 resolved), u1c-strings dd72975 (rebased onto ir-d150 218169f, no conflicts, fresh-clone 228/228), ir-hir-strings 174e920. Merge tool fdf0bcf failed final review on three exit-path holes; fixing.
 - Shape prediction for interface/class type hints (7.3 `obj: shapes [predicted]`): U3; U1b gives anyObject until then.
+- U1b `u1b-hir-build` 0dcf166 (on ir-d155): review fixes complete (230/230 fresh clone); merge waits on NM1, PM1 and early-errors caff589 being tested.
 - D110: specify the combined colour state of cycle collection during a full trace in docs/ir.md (every combination of the two scopes' states). Not needed by the slice (trace runs to completion there) but needed before the incremental tracer (D90).
 - Done: LLVM frame maps, Pandapip1/llvm-project `ours` = `coro-frame-maps` e603d6083d (tag 23.1.5 + patch), `coro-frame-maps-main` 2b22520aa2; all suites green on both (Coroutines 166/177, Transforms, Bitcode, Verifier, X86, AArch64, 0 failures). Nix packaging question pending from the LLVM agent.
 - Upstream the CoroSplit frame-map patch (needs approval to send).
