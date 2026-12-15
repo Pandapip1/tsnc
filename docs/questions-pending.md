@@ -332,3 +332,24 @@ From the U1c review. LIR's L5 requires an unbox (`unboxInt32`, `unboxF64`, `unbo
 - **C. Unbox intrinsics take the tag test themselves** (a checked unbox that branches to a failure path). Cost: a different intrinsic shape; the check costs a branch at every unbox.
 
 Recommendation: **A**, since the user writes HIR-level runtime code and principle 6 says catch it where it is written.
+
+### LB1. How the LLVM bindings proof judges a leak (D19, D105)
+
+From the `llvm-proof` review. The dispose-loop check allows 32 MiB of RSS growth over 5000 iterations, but the node-addon-api leak it was written to catch grew 18.0 MiB, so the check passes with the bug present. With the fix, a longer run steps up about 6 MiB between 5500 and 15500 iterations (allocator warm-up) and is then flat to 30500.
+
+- **A. Bound the growth after warm-up:** run long enough (for example 30500 iterations), and require growth over the second half to stay under a small bound (for example 1 MiB). Cost: a longer proof run.
+- **B. Fit a slope over the whole curve** and require it to be near zero. Cost: a statistical threshold to choose.
+- **C. Count live LLVM objects** through the binding instead of RSS (no wrappers left after dispose and GC). Cost: needs a counting hook in the binding; RSS no longer measured.
+
+Recommendation: **A**, plus C later when the binding can count.
+
+### GL1. How the TypeScript fork learns a `.js` file's goal (D147, D174, D194)
+
+From the D147 fork review: the fork still derives `.js`/`.cjs`/`.mjs` strictness from TypeScript's `externalModuleIndicator`, which reads `module`, `moduleResolution`, `moduleDetection` and `jsx`. Already settled: `.mjs` is Module, `.cjs` is CommonJS and sloppy, a `.js` file's goal comes from the nearest `package.json` `type` plus Node 26 syntax detection (D174), and `--goal` overrides (D194). tsnc already computes every goal; the open part is how the fork receives it.
+
+- **A. A host-set goal:** a new `goal: "script" | "module" | "commonjs"` on `CreateSourceFileOptions`, stored on the SourceFile and the only input to strictness. With no host value, `.js`/`.jsx` are Script, `.mjs` Module, `.cjs` CommonJS. Cost: plain `tsc` users of the fork get sloppy `.js` unless they pass a goal; a small fork change.
+- **A'. Reuse `impliedNodeFormat`** (ESNext means Module). Cost: TypeScript's program overwrites it from `moduleResolution` when the host doesn't set it, so tsconfig still leaks into strictness.
+- **B. The fork implements Node's rules itself** (`package.json` `type` through TS's cache, plus syntax detection). Cost: duplicates goal.ts (D174), the two can drift, and Node logic sits in the binder.
+- **C. Syntax only** (`isFileProbablyExternalModule`). Cost: wrong for `"type": "module"` files and modules without import/export; violates D174.
+
+Recommendation: **A**: the host already computes the goal, the field matches D194's three values, and nothing in the fork reads tsconfig for strictness.
