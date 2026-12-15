@@ -379,6 +379,30 @@ Recommendations taken (the recommended option of each question as written in doc
 
 - **BA1 (principle 8, D113 pattern).** llvm-bindings emission APIs that are missing go on a `feat/emission-api` branch of our fork, merged into `ours` by its single owner.
 - **RA1 (D122, D211).** The runtime ABI rows that emission needs live in U1f's table in `packages/runtime`.
+- **FA4 (D122, D205).** The layout table stays in `packages/runtime`, and `packages/intrinsics` imports it to generate the D244 rows.
+- **NIX1 (D192).** Cross links use an unwrapped clang with `--target` and `--sysroot`.
+- **LE1 (D61, 5.5, 6.2, 13.1): U1e's emission defaults.**
+  - (b) Calling conventions: plain functions, `cxxExport`, runtime and external callees use the C convention; `jsEntry` and twin functions use `tailcc` (D61).
+  - (c) A `RuntimeFn`'s symbol is its `name` string verbatim (for example `rt_free`).
+  - (d) IC data: one private, zero-initialised global per site, named `tsnc.ic.<id>`, typed `{i32, i32, [4 x {ptr, i32, i32, ptr, ptr}]}` as 6.2 lays out.
+  - (e) `thenCold` and `elseCold` branches get weights of 2000:1, LLVM's `__builtin_expect` numbers.
+  - (f) `resume` rebuilds the landing-pad pair with an undef selector, since `exn` is a `ptr` (13.1).
+  - (g) `toInt32` is branch-free: truncate, `frem` by 2^32, add 2^32 if negative, map NaN and infinities to 0, then `fptoui` and truncate. It must match ECMA-262 ToInt32 exactly, with tests for -0, ±2^31, ±2^32, NaN, ±Infinity and 2^53+1.
+  - (h) The `jsGeneric` code pointer is loaded at offset 16, from 5.5's `{ header, code: raw, env }`.
+  - (i) `allocStack` is an `alloca` of `[ceil(size / 8) x i64]`, where size is the end of the layout's last field.
+
+## Decisions on MS1, NC1, RS1, RW2, FA1, NB1 (user, 2026-12-15)
+
+- **D240 (MS1).** Direct-only functions are those whose annotations name a machine type or `Cell<K>` (part 1, option A). `HFuncBase` gains `result: HType | null` and `entries: "both" | "direct"`, with parameters typed `machine`, `cell` or `value` (part 2, as written). They are called through a new op `callDirect { func, args }` (part 3, option A); a direct-only function is never a JS value (H15), and recursion through `callDirect` needs no box.
+- **D241 (NC1).** "Pass captures as params." A nested direct-only function's captured variables are lambda-lifted into extra direct parameters, passed at each `callDirect`. There is no fence.
+- **D242 (RS1).** A module-level machine-typed `let` in runtime source becomes a static data word in the image, with a new HIR binding home and LIR load and store ops (option A).
+- **D243 (RW2).** Three intrinsics: `cellPage(ref): ptr`, `cellKey(ref): i64`, and `retireCell(ref owned): ptr` returning a freed cell's memory to the allocator (option A).
+- **D244 (FA1).** D122's layout table generates intrinsic rows per layout (typed field loads and stores, allocation), plus LIR ops `loadElem` and `storeElem` for variable tails (option A).
+- **D245 (NB1).** Runtime source runs under Node for tests through a `module.registerHooks` loader that maps `tsnc:intrinsics` to the Node implementations on the simulated heap, plus a simulated shim (option A).
+
+## Requirement: flag synchronous non-determinism (user, 2026-12-15)
+
+- **D246.** The user: "we should also flag non-determinisms in non-async too (like iterating across an object's keys in a non-commutative way)". D133's commutativity check extends to synchronous code: wherever a result depends on an order or a value that is not fixed, it is flagged. Like D133 (D134), it applies after self-hosting. What counts, and how it is flagged, is in docs/determinism.md; the open choices are ND1 to ND7 in docs/questions-pending.md.
 
 ## Open questions for the user
 

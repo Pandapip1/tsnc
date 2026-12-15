@@ -6,6 +6,154 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### LE1a. Visibility of exported symbols in LLVM (13.6, D154)
+
+- **A. Default visibility.** Cost: exported symbols can be preempted on ELF unless protected.
+- **B. Hidden.** Cost: libraries cannot import the executable's realm and runtime symbols, which D154 requires.
+
+Recommendation: **A**, because D154 libraries import the executable's realm symbols.
+
+### FA2. Flat string layouts (D12, D244)
+
+- **A. `length i32` plus an `i8` (Latin-1) or `i16` (UTF-16) tail;** no hash until U3 needs one. Cost: strings are limited to 2^31 - 1 code units, while the spec allows up to 2^53 - 1 (engines limit far lower in practice).
+- **B. A plus `hash i32`.** Cost: four bytes per string before anything uses them.
+- **C. `length i64`.** Cost: four more bytes per string for lengths no engine reaches.
+
+Recommendation: **A**, noting the spec's 2^53 - 1 limit.
+
+### FA3. Tails whose elements are RC types (D244, L16)
+
+D244 adds `loadElem` and `storeElem` for variable tails. Array and slot-array tails hold `value` elements, which L16 requires to go through barriered stores.
+
+- **A. A separate barriered pair** `loadElemRc` / `storeElemRc`. Cost: two more ops.
+- **B. One pair, barriered by element type,** with L16 listing `storeElem` among the barriered stores. Cost: the op's lowering depends on the tail's element type.
+- **C. Machine-typed tails only until U6** (arrays). Cost: slot arrays (U3) and arrays wait.
+
+Recommendation: **B**.
+
+### RS2. Initialisers of module machine `let` (D242)
+
+D242 makes a module-level machine-typed `let` a static data word in the image.
+
+- **A. Only machine constants** (`machineInt`, float constants) as initialisers; anything else is an error. Cost: runtime state that needs a computed start value is set by an init function.
+- **B. Zeroed in the image, with the initialiser run at module start.** Cost: module start-up code in the runtime, and an ordering question between modules.
+- **C. No initialiser at all; always zero.** Cost: every non-zero start value needs code.
+
+Recommendation: **A**.
+
+### RS3. Module machine `const` (D242)
+
+- **A. Inlined as `machineInt` at each use,** with no storage. Cost: none; a constant has no address.
+- **B. A read-only static word.** Cost: a load per use for a value known at compile time.
+- **C. Constants only through functions.** Cost: a call per use.
+
+Recommendation: **A**.
+
+### RS4. Static word types (D242)
+
+`ref` and `js` are excluded either way: a static word holding a counted reference would be a heap reference outside the barrier (24.2).
+
+- **A. `i1` to `i64`, `f32`, `f64` and `ptr`.** Cost: per-type load and store lowering.
+- **B. `i64` and `ptr` only.** Cost: smaller values are widened and narrowed by hand in runtime source.
+
+Recommendation: **A**.
+
+### ND1. Do spec-fixed incidental orders count as non-deterministic? (D246)
+
+ECMA-262 fixes ordinary-object key order (integer keys ascending, then insertion order) and Map and Set order (insertion). A program whose output depends on them is deterministic on every engine, but its result can change when an unrelated edit changes insertion order. The user's example, "iterating across an object's keys in a non-commutative way", reads either way.
+
+- **A. No:** only orders the spec leaves to the implementation or environment count, as D142 says for D133. Cost: a result that depends on insertion order passes, even when that order is accidental.
+- **B. Yes:** any result that depends on an iteration order (even a spec-fixed one) is flagged unless the use is commutative (proven by the solver). Cost: many correct programs are flagged (`JSON.stringify` of an object, printing `Object.keys`), and tsnc's own source would need changes to pass.
+- **C. Only key order of ordinary objects is flagged;** Map and Set order is treated as intended. Cost: a distinction the spec does not make.
+
+Recommendation: **A**, matching D142; the coordinator is asking the user now.
+
+### ND2. Clock and randomness (D246)
+
+`Math.random`, `Date.now`, `new Date()` and `performance.now` return values from the environment.
+
+- **A. Flag every use.** Cost: every timestamp and random value is flagged, including logging and timing code.
+- **B. Flag only where the value reaches output or a decision** (a branch, a key, stored state), as data-flow from the source. Cost: the analysis tracks these values; logging a timestamp is still output and is flagged.
+- **C. Treat them as explicit inputs** of the program, like stdin: never flagged. Cost: the check says nothing about them.
+
+Recommendation: **B**.
+
+### ND3. Sort comparators (D246)
+
+`Array.prototype.sort` with a comparator that is not a consistent total order gives an implementation-defined order.
+
+- **A. Prove the comparator consistent** (the solver shows it is a total preorder over the values it can see); flag when the proof fails or is unknown (D82). Cost: solver work per comparator; common comparators (`(a, b) => a - b` on numbers, string comparisons) prove easily.
+- **B. Flag only comparators proven inconsistent.** Cost: unknown comparators pass, which is not sound.
+- **C. Flag every `sort` with a comparator that is not one of a list of known shapes.** Cost: a list of patterns (principle 1).
+
+Recommendation: **A**.
+
+### ND4. Locale-dependent behaviour (D246)
+
+`Intl`, `localeCompare` and `toLocaleString` depend on the locale and the ICU version (D182, D203).
+
+- **A. Non-deterministic:** flagged wherever the result reaches output or a decision (as ND2 B). Cost: every locale-aware formatting is flagged, including TypeScript's own `Intl.Collator` use in the self-host set.
+- **B. Deterministic given the locale as an explicit input** (the locale is part of the program's input, like stdin). Cost: results still differ across ICU versions (D182), which the check then ignores.
+- **C. Deterministic given the locale and the ICU version** (both inputs). Cost: as B, with the ICU version named as an input.
+
+Recommendation: **C**, consistent with D182's recorded host dependence.
+
+### ND5. `for-in` over an object changed during the loop (D246)
+
+- **A. Statically, from effects:** flag a `for-in` whose body (or anything it calls) may add or delete properties of the enumerated object, by points-to (D161); a proven-absent mutation passes. Cost: imprecise points-to flags some loops that never mutate.
+- **B. A compile error whenever the absence of mutation is not proven.** Cost: the same check as A, stated as an error rather than a flag (see ND7).
+- **C. Fix the order in tsnc** (added properties never visited), and treat it as deterministic. Cost: deterministic in tsnc but different from other engines, which R5 counts as implementation-dependent.
+
+Recommendation: **A**.
+
+### ND6. Implementation-defined results tsnc fixes (D246, D142)
+
+`Date.parse` for non-ISO strings, `Error.prototype.stack`, built-in `Function.prototype.toString` and some number formatting are implementation-defined: tsnc gives one answer, other engines give others.
+
+- **A. Flag them where they reach output or a decision,** since they depend on the implementation (R5's rule). Cost: stack traces in logs and `Date.parse` of common non-ISO formats are flagged.
+- **B. Deterministic,** because tsnc's answer is fixed. Cost: programs that behave differently under Node pass the check.
+
+Recommendation: **A**, following D142's "depends on the implementation".
+
+### ND7. What "flag" means for D246
+
+D133 makes an unproven race a compile error. D246 says "flag".
+
+- **A. A compile error,** as D133, with a diagnostic naming the source and where it reaches output. Cost: tsnc's own source and npm dependencies must pass; programs that log timestamps fail to compile unless ND2 exempts them.
+- **B. A warning** (D70's level for type errors), fatal only when the project asks. Cost: non-determinism can ship unnoticed.
+- **C. An error by default, with a per-site acknowledgement** in the source (a comment or a call that marks the use as intended). Cost: an escape hatch, which D141 ruled out for races.
+
+Recommendation: **A**, a compile error as D133. D246 extends D133, whose words were "If we can't prove no races, compile error"; a warning would undercut that.
+
+### CVI. The shim's C interface for the condvar loop (D226, D231, D235)
+
+D226 puts one condvar interface in the shim, implemented with libc on POSIX (D231) and, per CV7, possibly IOCP on Windows. Its C shape is not decided.
+
+- **A. Readiness:** `watch(fd, events)`, `timer(deadline)`, `cancel(token)`, `wait()` returning ready tokens; the runtime does the reads and writes. Recommended by U1h: it keeps the shim OS glue only (D210). Cost: regular files are always ready under `poll`, so file I/O rests on CV8's answer; readiness does not map onto IOCP, which reports completions.
+- **A'. As A, but `wait(timeout_ns)` takes the timeout directly** and there are no timer tokens; the runtime keeps its own timer heap. Cost: as A, with timers moved into runtime code.
+- **B. Operations:** `read`, `write`, `accept`, `connect`, `timer`, `child`, each issued with its buffer or arguments, then `wait()` returning completions. Cost: the shim does the I/O calls and holds buffers in raw memory (D185); it matches D235's wording (one-shot operations, re-issued) and IOCP's completion model directly.
+
+The lead leans toward B; U1h recommends A. Recommendation left to the user between **A** (shim stays thinner) and **B** (one model on every OS, including IOCP).
+
+### NIX3. Linking executables for the host on NixOS
+
+On NixOS there is no global `/usr/lib` or `/lib`: the C runtime, crt files and libraries live in the nix store, and the system `c++` driver finds them only through nix's wrapper environment. tsnc's link step (U1h, D118) must find them the same way on NixOS and elsewhere.
+
+- **A. One mechanism: a nix host sysroot.** The flake provides the host toolchain's sysroot (libc, crt, compiler runtime) as a path, and `link()` uses it exactly as it uses a cross sysroot (D192), on NixOS and on other hosts alike. Cost: the flake carries a host sysroot; links outside the dev shell need the path passed in.
+- **B. Rely on nix's cc-wrapper environment** (`NIX_CFLAGS_COMPILE`, `NIX_LDFLAGS`) when running inside `nix develop`. Cost: links work only inside the dev shell, and the environment is implicit.
+- **C. Detect NixOS and add its paths.** Cost: a platform branch in shared code (principle 7) and a special case for one distribution.
+
+Recommendation: **A**.
+
+### XR1. Tuple elements that are RC types: 5.1 against L15
+
+5.1 says a `tuple`'s elements "are unowned, never tuples" (D48), so a tuple cannot carry a counted reference. L15's list of producers of RC types includes "`extract` of an RC element", which presumes one can. The two rules contradict each other.
+
+- **A. Follow 5.1:** tuple elements are never RC types; L15 drops "`extract` of an RC element", and the verifier rejects a tuple type with a `value` or `ref` element. Cost: a future multi-result op that returns a reference must return it some other way (a second result through a block parameter, or a separate op).
+- **B. Follow L15:** tuple elements may be RC types, with ownership rules for `extract` (owned once, the tuple consumed) added to 10.3 and 10.4. Cost: ownership through tuples in Perceus and the balance rule, for no op that needs it today (`iarithOvf` returns integers only).
+
+Recommendation: **A**.
+
 ### PT1. The page table's data model (D121, D209)
 
 From U1f (`u1f-pages`). The runtime's page table checks every unmap (D209) and owns which page runs are mapped.
@@ -233,65 +381,6 @@ Under libc, `poll` reports regular files always ready, and `getaddrinfo` has no 
 
 Recommendation: **A**, which is what "libc" gives; B if real programs stall.
 
-### MS1. Machine signatures in HIR (D219)
-
-D219 gives functions in intrinsic-using modules machine signatures from their TS parameter types, direct entries only. Three parts are open.
-
-- **Part 1, which functions are direct-only:** **A.** those whose annotations name a machine type or `Cell<K>`; **B.** every function in an intrinsic module. Cost of B: ordinary JS helpers in the runtime lose their generic entry and cannot be passed as values.
-- **Part 2, the shape:** `HFuncBase` gains `result: HType | null` and `entries: "both" | "direct"`, with each parameter typed `machine`, `cell` or `value`. Cost: two new fields that every pass and the text form carry.
-- **Part 3, how they are called:** **A.** a new op `callDirect { func, args }`; **B.** `callKnown` with typed arguments. A direct-only function is never a JS value (H15), and recursion through `callDirect` needs no box (unlike D220). Cost of A: one more call op; cost of B: `callKnown`'s typing rules depend on the callee's entries.
-
-Recommendation: **1A, the part 2 shape, 3A**.
-
-### NC1. A nested direct-only function that captures (fence, MS1)
-
-A direct-only function (MS1) has no closure cell, so a nested one that captures variables has nowhere to keep them. The U1b proposal makes that a D126 error "for now".
-
-- **A. Allow it with an explicit environment parameter:** the captured values are passed as extra machine or cell parameters at each `callDirect`. Cost: lambda lifting in HIR.
-- **B. A D126 error with no planned end.** Cost: a fence (principle 3) that needs the user's OK, as D135 and D136 did.
-- **C. Nested direct-only functions may not capture,** stated as a language rule for intrinsic modules (an error naming the captured binding). Cost: a restriction on runtime source, not a gap that later work closes.
-
-Recommendation: **A** when nested direct-only functions are needed; until then **C**, which states a rule rather than a temporary gap.
-
-### RS1. Where runtime machine state lives
-
-The runtime keeps machine-typed state across calls (page tables, free lists, the overflow side table of D109, the remembered set of D183).
-
-- **A. A module-level machine-typed `let` becomes a static data word** in the image, with a new HIR binding home and LIR load and store ops. Cost: a new home and two ops; module state reads like TS.
-- **B. `runtimeRoot(): ptr`,** a raw block whose offsets are laid out by hand. Cost: offsets written and kept in step by hand; no types.
-- **C. A root `ptr` parameter on every runtime function.** Cost: every call passes it; generated code too.
-
-Recommendation: **A**.
-
-### RW2. Cell identity and page (D204)
-
-D204 gives typed header access. The allocator, the page table (D209) and the collector also need a cell's page, a stable key for side tables (D109's overflow table) and the memory of a cell being freed.
-
-- **A. Three intrinsics:** `cellPage(ref): ptr`, `cellKey(ref): i64`, and `retireCell(ref owned): ptr`, which consumes the last reference and returns the cell's memory as `raw` for the allocator. Cost: three typed escape points, each with one purpose; no general ref-to-raw conversion.
-- **B. `cellAddress(ref): raw`** (RW1's option A). Cost: the general conversion D204 chose against.
-- **C. The slow paths take `raw`** from the lowering. Cost: as RW1 B; runtime entries split between `ref` and `raw`.
-
-Recommendation: **A**.
-
-### FA1. Cell body and tail access, and allocation
-
-Runtime code must read and write a cell's fields and its variable tail (strings, arrays, slot arrays) and allocate cells of each layout.
-
-- **A. D122's layout table generates intrinsic rows per layout** (typed field loads and stores, allocation), plus LIR ops `loadElem` and `storeElem` for tails. Cost: generated rows and two ops.
-- **B. Layouts as TS types on `Cell<K>`,** lowered by the frontend from property access. Cost: TS types gain semantics in intrinsic modules (against D7's "types are hints").
-- **C. Hand-written rows per field.** Cost: many rows kept in step with the layouts by hand.
-
-Recommendation: **A**.
-
-### NB1. Running runtime source under Node for tests (14.1, D198)
-
-The runtime's TS source imports `tsnc:intrinsics`. Its unit tests run under Node on the simulated heap (14.1, D198).
-
-- **A. A `module.registerHooks` loader** that maps `tsnc:intrinsics` to the Node implementations on the simulated heap, plus a simulated shim. Cost: a loader hook in the test setup.
-- **B. Intrinsics passed in as a parameter object** to every runtime module. Cost: runtime source shaped for tests; the compiled code would also have to accept the object.
-
-Recommendation: **A**.
-
 ## Answered
 
 The question texts, options and costs of these are in git history (this file before plan-d134). Each answer is a DESIGN.md record.
@@ -405,3 +494,9 @@ The question texts, options and costs of these are in git history (this file bef
 | CV6. Does D133's race check change now that tsnc fixes the order? (D133, D142, D226) | D236 |
 | TC1. The generic entry's link to its direct entry | D238 |
 | TC2. Borrowed arguments at tail calls | D239 |
+| MS1. Machine signatures in HIR (D219) | D240 |
+| NC1. A nested direct-only function that captures (fence, MS1) | D241 |
+| RS1. Where runtime machine state lives | D242 |
+| RW2. Cell identity and page (D204) | D243 |
+| FA1. Cell body and tail access, and allocation | D244 |
+| NB1. Running runtime source under Node for tests (14.1, D198) | D245 |

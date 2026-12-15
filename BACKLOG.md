@@ -116,6 +116,7 @@ Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U
 
 ## Later
 
+- Synchronous non-determinism check (D246, docs/determinism.md), after self-hosting like the race check (D134); open choices ND1 to ND7.
 - Report to TC39 (EE7, D148): `await` in a class field initializer is valid by the spec text (FieldDefinition's Initializer takes [?Await]; no early error forbids it), while engines and test262 `staging/sm/fields/await-identifier-module-3.js` reject it; likely a spec bug. tsnc follows the spec text; the staging test is a recorded divergence. Sending the report needs the user's approval.
 - Recorded fact (EE8, D149): identifier (ID_Start, ID_Continue) and RegExp Unicode data come from the system ICU found through pkg-config, as Intl does (D21). Early-error and RegExp results therefore depend on the host's ICU version; two hosts with different ICU versions can disagree on the same source. The user may revisit D149.
 - Drop the vendored `packages/tsm/src/vendor/npm-get-workspaces.ts` once npm exports get-workspaces.
