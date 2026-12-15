@@ -265,7 +265,7 @@ User's own answers:
 - **D141 (R4).** No order declarations: only awaits and data dependencies order activities. Placement is superseded by D134 (after self-hosting).
 - **D142 (R5).** Only orders that depend on the implementation or environment count as concurrent; orders fixed by ECMA-262 (promise jobs) or by Node (same-deadline timers, nextTick) are sequential.
 - **D143 (R6).** Promise.race, timeouts and cancellation are allowed when the code handles both outcomes: an exception to D133. What "handles both outcomes" means is defined precisely in the docs; any real choice in that definition goes to the user.
-- **D144 (EL1).** One scheduler with arrival-order delivery, like Node. Loop-and-wait is compiled only where the deferred continuations do no I/O. docs/ir.md 19.5's determinism promise is updated honestly for async programs (collection timing varies with arrival order).
+- **D144 (EL1, mechanism superseded by D226).** One scheduler with arrival-order delivery, like Node. Loop-and-wait is compiled only where the deferred continuations do no I/O. docs/ir.md 19.5's determinism promise is updated honestly for async programs (collection timing varies with arrival order).
 - **D145 (EE3).** test262 tests for proposals not in ECMA-262 count as correct rejections; every test counts.
 - **D146 (ST3).** The root walk reaches static cells holding heap references through a remembered set kept by the store barrier (option B).
 - **D147 (EE6).** Strictness by file kind: `.ts`, `.mts`, `.cts` are strict; `.js`, `.cjs`, `.mjs` follow the spec rules (Module goal, directives, class bodies). No tsconfig option is read.
