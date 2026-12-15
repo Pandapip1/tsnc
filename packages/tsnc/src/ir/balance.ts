@@ -1,3 +1,4 @@
+import { paramConv } from "tsnc-intrinsics/def";
 import type { LirFuncDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
 import type { LFunc, LModule, LOp, LTerm, LType } from "./lir.js";
 import type { IntrinsicDef } from "./tables.js";
@@ -54,7 +55,7 @@ type InstOwnership = {
   readonly result: "owned" | "borrow" | "move" | "none";
 };
 
-const ownershipOf = (op: LOp, rc: (v: ValueId) => boolean, module: LModule): InstOwnership => {
+const ownershipOf = (op: LOp, rc: (v: ValueId) => boolean, module: LModule, intrinsics: readonly IntrinsicDef[]): InstOwnership => {
   const rcOnly = (vs: readonly ValueId[]): ValueId[] => vs.filter(rc);
   switch (op.op) {
     case "release":
@@ -90,6 +91,11 @@ const ownershipOf = (op: LOp, rc: (v: ValueId) => boolean, module: LModule): Ins
     case "boxF64":
     case "boxBool":
       return { consumes: [], borrows: [], result: "borrow" };
+    case "intrinsic": {
+      const def = intrinsics[op.id];
+      const consumes = def === undefined ? [] : op.args.filter((v, i) => rc(v) && def.params[i] !== undefined && paramConv(def.params[i]!) === "owned");
+      return { consumes, borrows: op.args.filter((v) => rc(v) && !consumes.includes(v)), result: "none" };
+    }
     case "callNT": {
       const d = calleeDecl(op.callee, module);
       const consumes = d === undefined ? [] : op.args.filter((v, i) => rc(v) && convOf(d.sig, i) === "owned");
@@ -206,7 +212,7 @@ export const checkBalance = (module: LModule, func: LFunc, intrinsics: readonly 
 
     blk.insts.forEach((inst, i) => {
       const where: Where = { k: "inst", block: b, index: i };
-      const o = ownershipOf(inst.op, rc, module);
+      const o = ownershipOf(inst.op, rc, module, intrinsics);
       o.borrows.forEach((v) => borrow(v, where));
       if (inst.op.op === "retain" && !valid(inst.op.a)) diags.push(diag("L13", "retainInvalid", where, [inst.op.a]));
       o.consumes.forEach((v) => consume(v, where));
