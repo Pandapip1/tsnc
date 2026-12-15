@@ -6,6 +6,33 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### RS2. Initialisers of module machine `let` (D242)
+
+D242 makes a module-level machine-typed `let` a static data word in the image.
+
+- **A. Only machine constants** (`machineInt`, float constants) as initialisers; anything else is an error. Cost: runtime state that needs a computed start value is set by an init function.
+- **B. Zeroed in the image, with the initialiser run at module start.** Cost: module start-up code in the runtime, and an ordering question between modules.
+- **C. No initialiser at all; always zero.** Cost: every non-zero start value needs code.
+
+Recommendation: **A**.
+
+### RS3. Module machine `const` (D242)
+
+- **A. Inlined as `machineInt` at each use,** with no storage. Cost: none; a constant has no address.
+- **B. A read-only static word.** Cost: a load per use for a value known at compile time.
+- **C. Constants only through functions.** Cost: a call per use.
+
+Recommendation: **A**.
+
+### RS4. Static word types (D242)
+
+`ref` and `js` are excluded either way: a static word holding a counted reference would be a heap reference outside the barrier (24.2).
+
+- **A. `i1` to `i64`, `f32`, `f64` and `ptr`.** Cost: per-type load and store lowering.
+- **B. `i64` and `ptr` only.** Cost: smaller values are widened and narrowed by hand in runtime source.
+
+Recommendation: **A**.
+
 ### ND1. Do spec-fixed incidental orders count as non-deterministic? (D246)
 
 ECMA-262 fixes ordinary-object key order (integer keys ascending, then insertion order) and Map and Set order (insertion). A program whose output depends on them is deterministic on every engine, but its result can change when an unrelated edit changes insertion order. The user's example, "iterating across an object's keys in a non-commutative way", reads either way.
