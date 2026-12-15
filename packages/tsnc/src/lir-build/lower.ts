@@ -1,0 +1,341 @@
+import { blockId, funcId, runtimeFnId, stringId, valueId } from "../ir/index.js";
+import type {
+  BlockId,
+  BlockKind,
+  HBlock0,
+  HFunc0,
+  HInst0,
+  HModule,
+  HTerm0,
+  HType,
+  IntrinsicDef,
+  LEdge,
+  LFunc,
+  LInst,
+  LModule,
+  LOp,
+  LSig,
+  LTerm,
+  LType,
+  Param,
+  RuntimeFn,
+  RuntimeFnId,
+  Span,
+  Symbol_,
+  ValueId,
+  WithStrings,
+} from "../ir/index.js";
+import { fromMachineOrJsL, GENERIC_CLOSURE, L_VALUE } from "../ir/lirTypes.js";
+import { err, ok } from "../result.js";
+import type { Result } from "../result.js";
+import { EMPTY_BITS, FALSE_BITS, int32Bits, NULL_BITS, numberBits, TRUE_BITS, UNDEFINED_BITS } from "./encoding.js";
+import { genericLowering } from "./generic.js";
+import type { RtArg } from "./generic.js";
+import { renameBlock } from "./renumber.js";
+
+export type RuntimeDecl = Omit<RuntimeFn, "id" | "name">;
+
+export type EntryKind = "direct";
+
+export type LowerError =
+  | { readonly k: "notYetImplemented"; readonly construct: string; readonly span: Span }
+  | { readonly k: "runtimeMissing"; readonly name: string; readonly span: Span }
+  | { readonly k: "runtimeResult"; readonly name: string; readonly span: Span };
+
+export type LowerInput = {
+  readonly strings: readonly string[];
+  readonly module: HModule;
+  readonly runtime: ReadonlyMap<string, RuntimeDecl>;
+  readonly intrinsics: readonly IntrinsicDef[];
+  readonly symbolOf: (func: HFunc0, entry: EntryKind) => Symbol_;
+};
+
+const ref = (kind: "box" | "env" | "dynEnv" | "iterRecord" | "forInIter"): LType => ({ k: "ref", kinds: [kind] });
+
+export const lType = (t: HType): LType => {
+  switch (t.k) {
+    case "js":
+      return L_VALUE;
+    case "machine":
+      return fromMachineOrJsL(t);
+    case "box":
+    case "env":
+    case "dynEnv":
+    case "iterRecord":
+    case "forInIter":
+      return ref(t.k);
+    case "cell":
+      return { k: "ref", kinds: t.kinds };
+  }
+};
+
+type Runtime = {
+  readonly idOf: (name: string, decl: RuntimeDecl) => RuntimeFnId;
+  readonly rows: () => readonly { readonly name: string; readonly decl: RuntimeDecl }[];
+};
+
+const runtimeRegistry = (): Runtime => {
+  const rows: { name: string; decl: RuntimeDecl }[] = [];
+  return {
+    idOf: (name, decl) => {
+      const found = rows.findIndex((r) => r.name === name);
+      if (found >= 0) return runtimeFnId(found);
+      rows.push({ name, decl });
+      return runtimeFnId(rows.length - 1);
+    },
+    rows: () => rows,
+  };
+};
+
+type PreBlock = {
+  readonly join: Param<LType>[];
+  readonly insts: LInst[];
+  term: LTerm;
+  readonly extra: BlockKind;
+  readonly group: number;
+};
+
+const PROLOGUE_GROUP = -1;
+
+const directSig = (func: HFunc0): LSig => {
+  const declared = func.params.slice(3 + func.captures.length);
+  return {
+    params: [
+      { ty: GENERIC_CLOSURE, conv: "borrowed" },
+      { ty: lType(func.params[1]!.ty), conv: "owned" },
+      ...declared.map((p) => ({ ty: lType(p.ty), conv: "owned" as const })),
+    ],
+    ret: { ty: L_VALUE, conv: "owned" },
+  };
+};
+
+const unsupportedKind = (func: HFunc0): string | null => {
+  switch (func.kind.k) {
+    case "normal":
+    case "script":
+      return null;
+    case "module":
+      return func.kind.topLevelAwait ? "top-level await" : null;
+    case "generator":
+      return func.kind.async ? "async generator function" : "generator function";
+    case "async":
+      return "async function";
+    case "classFieldInit":
+      return "class field initialiser";
+    case "evalCode":
+      return "eval code";
+  }
+};
+
+const lowerFunc = (input: LowerInput, runtime: Runtime, func: HFunc0, errors: LowerError[]): LFunc => {
+  const notYet = (construct: string, span: Span): void => {
+    errors.push({ k: "notYetImplemented", construct, span });
+  };
+  const hBlocks = func.graph.blocks;
+  const maxHir = Math.max(
+    -1,
+    ...func.params.map((p) => p.id),
+    ...hBlocks.flatMap((b) => [...b.join.map((p) => p.id), ...b.insts.flatMap((i) => (i.result === null ? [] : [i.result]))]),
+  );
+  let nextTemp = maxHir + 1;
+  const fresh = (): ValueId => valueId(nextTemp++);
+
+  const kindProblem = unsupportedKind(func);
+  if (kindProblem !== null) notYet(kindProblem, func.span);
+  if (func.captures.length > 0) notYet("closure captures", func.span);
+  if (func.restParam) notYet("rest parameter", func.span);
+
+  const blocks: PreBlock[] = [];
+  const newBlock = (join: Param<LType>[], group: number): number => {
+    blocks.push({ join, insts: [], term: { t: "trap", reason: "internal" }, extra: { k: "normal" }, group });
+    return blocks.length - 1;
+  };
+  const hirBlock = (b: BlockId): BlockId => blockId(b + 1);
+
+  const sig = directSig(func);
+  const closure = fresh();
+  const declared = func.params.slice(3 + func.captures.length);
+  const prologue = newBlock(
+    [
+      { id: closure, ty: sig.params[0]!.ty },
+      { id: func.params[1]!.id, ty: sig.params[1]!.ty },
+      ...declared.map((p, i) => ({ id: p.id, ty: sig.params[i + 2]!.ty })),
+    ],
+    PROLOGUE_GROUP,
+  );
+  hBlocks.forEach((b, i) => newBlock(b.join.map((phi) => ({ id: phi.id, ty: lType(phi.ty) })), i));
+  blocks[prologue]!.insts.push(
+    { result: func.params[0]!.id, span: func.span, op: { op: "boxRef", a: closure } },
+    { result: func.params[2]!.id, span: func.span, op: { op: "valueConst", raw: UNDEFINED_BITS } },
+  );
+  blocks[prologue]!.term = { t: "jump", edge: { to: hirBlock(blockId(0)), args: [] } };
+
+  const phiArgs = (from: BlockId, to: BlockId, occurrence: number): readonly ValueId[] =>
+    hBlocks[to]!.join.map((phi) => phi.incoming.filter((x) => x.from === from)[occurrence]!.v);
+  const edgeTo = (from: BlockId, to: BlockId, occurrence: number): LEdge => ({ to: hirBlock(to), args: phiArgs(from, to, occurrence) });
+
+  hBlocks.forEach((hb: HBlock0, bi) => {
+    const b = blockId(bi);
+    let cur = hirBlock(b);
+    const emit = (result: ValueId | null, span: Span, op: LOp): void => {
+      blocks[cur]!.insts.push({ result, span, op });
+    };
+    const constant = (span: Span, op: LOp): ValueId => {
+      const v = fresh();
+      emit(v, span, op);
+      return v;
+    };
+    const argValue = (a: RtArg, span: Span): ValueId => {
+      switch (a.k) {
+        case "operand":
+          return a.v;
+        case "undefined":
+          return constant(span, { op: "valueConst", raw: UNDEFINED_BITS });
+        case "int32":
+          return constant(span, { op: "valueConst", raw: int32Bits(a.i) });
+        case "i32":
+          return constant(span, { op: "int", bits: 32, v: BigInt(a.n) });
+        case "i1":
+          return constant(span, { op: "int", bits: 1, v: a.b ? 1n : 0n });
+      }
+    };
+    const callRuntime = (name: string, args: readonly RtArg[], result: ValueId | null, span: Span): void => {
+      const decl = input.runtime.get(name);
+      if (decl === undefined) {
+        errors.push({ k: "runtimeMissing", name, span });
+        return;
+      }
+      const ret = decl.sig.ret;
+      if (result !== null && ret === null) {
+        errors.push({ k: "runtimeResult", name, span });
+        return;
+      }
+      const values = args.map((a) => argValue(a, span));
+      const fn = runtime.idOf(name, decl);
+      const out = ret === null ? null : (result ?? fresh());
+      if (decl.mayThrow || decl.mayCallJs) {
+        const cont = newBlock(out === null || ret === null ? [] : [{ id: out, ty: ret.ty }], bi);
+        blocks[cur]!.term = { t: "invoke", callee: { k: "runtime", fn }, args: values, normal: { to: blockId(cont), args: [] }, unwind: null };
+        cur = blockId(cont);
+      } else emit(out, span, { op: "callRuntimeNT", fn, args: values });
+    };
+    const lowerInst = (inst: HInst0): void => {
+      const op = inst.op;
+      switch (op.op) {
+        case "undefined":
+          return emit(inst.result, inst.span, { op: "valueConst", raw: UNDEFINED_BITS });
+        case "null":
+          return emit(inst.result, inst.span, { op: "valueConst", raw: NULL_BITS });
+        case "empty":
+          return emit(inst.result, inst.span, { op: "valueConst", raw: EMPTY_BITS });
+        case "bool":
+          return emit(inst.result, inst.span, { op: "valueConst", raw: op.b ? TRUE_BITS : FALSE_BITS });
+        case "number":
+          return emit(inst.result, inst.span, { op: "valueConst", raw: numberBits(op.bits) });
+        case "machineInt": {
+          const t = fromMachineOrJsL({ k: "machine", m: op.m });
+          return t.k === "int" ? emit(inst.result, inst.span, { op: "int", bits: t.bits, v: op.v }) : undefined;
+        }
+        case "isEmpty": {
+          const test = constant(inst.span, { op: "tagTest", a: op.v, test: "empty" });
+          return emit(inst.result, inst.span, { op: "boxBool", a: test });
+        }
+        case "intrinsic": {
+          const def = input.intrinsics[op.id]!;
+          switch (def.lower.k) {
+            case "llvm":
+              return emit(inst.result, inst.span, { op: "intrinsic", id: op.id, args: op.args });
+            case "runtime":
+              return callRuntime(def.lower.name, op.args.map((v) => ({ k: "operand", v })), inst.result, inst.span);
+            case "lop":
+              return notYet("intrinsic lowered to a LIR op", inst.span);
+          }
+          break;
+        }
+        default: {
+          const g = genericLowering(op);
+          if (g === null) return notYet(op.op, inst.span);
+          if (g.k === "notYet") return notYet(g.construct, inst.span);
+          return callRuntime(g.name, g.args, inst.result, inst.span);
+        }
+      }
+    };
+    if (hb.extra.handler !== null) notYet("exception handler", func.span);
+    hb.insts.forEach(lowerInst);
+    const lowerTerm = (t: HTerm0): LTerm => {
+      switch (t.t) {
+        case "jump":
+          return { t: "jump", edge: edgeTo(b, t.edge.to, 0) };
+        case "return":
+          return { t: "return", v: t.v };
+        case "throw":
+          return { t: "throw", v: t.v, unwind: null };
+        case "unreachable":
+          return { t: "trap", reason: "unreachable" };
+        case "branch":
+        case "switch":
+        case "tailCall":
+        case "yield":
+        case "await":
+          notYet(t.t, func.span);
+          return { t: "trap", reason: "internal" };
+      }
+    };
+    blocks[cur]!.term = lowerTerm(hb.term);
+  });
+
+  const order = blocks.map((_, i) => i).sort((x, y) => blocks[x]!.group - blocks[y]!.group || x - y);
+  const blockMap = new Map(order.map((pre, i) => [pre, blockId(i)]));
+  const valueMap = new Map<ValueId, ValueId>();
+  order.forEach((pre) => {
+    const blk = blocks[pre]!;
+    blk.join.forEach((p) => valueMap.set(p.id, valueId(valueMap.size)));
+    blk.insts.forEach((inst) => {
+      if (inst.result !== null) valueMap.set(inst.result, valueId(valueMap.size));
+    });
+  });
+  const renaming = { v: (v: ValueId): ValueId => valueMap.get(v) ?? v, b: (b: BlockId): BlockId => blockMap.get(b) ?? b };
+  return {
+    id: funcId(func.id),
+    name: input.symbolOf(func, "direct"),
+    linkage: "internal",
+    sig,
+    kind: { k: "jsEntry", generic: false },
+    graph: { blocks: order.map((pre) => renameBlock(blocks[pre]!, renaming)) },
+    span: func.span,
+  };
+};
+
+export const lowerModule = (input: LowerInput): Result<WithStrings<LModule>, readonly LowerError[]> => {
+  const errors: LowerError[] = [];
+  const runtime = runtimeRegistry();
+  const funcs = input.module.funcs.map((f): LFunc | null => {
+    if (f.stage === "speculated") {
+      errors.push({ k: "notYetImplemented", construct: "speculated function", span: f.span });
+      return null;
+    }
+    return lowerFunc(input, runtime, f, errors);
+  });
+  if (errors.length > 0) return err(errors);
+  const strings = [...input.strings];
+  const nameId = (name: string): number => {
+    const found = strings.indexOf(name);
+    if (found >= 0) return found;
+    strings.push(name);
+    return strings.length - 1;
+  };
+  const runtimeFns: RuntimeFn[] = runtime.rows().map((r, i) => ({ id: runtimeFnId(i), name: stringId(nameId(r.name)), ...r.decl }));
+  return ok({
+    strings,
+    module: {
+      files: input.module.files,
+      shapes: input.module.shapes,
+      icSites: input.module.icSites,
+      layouts: [],
+      runtimeFns,
+      externals: [],
+      resumePoints: [],
+      funcs: funcs.filter((f): f is LFunc => f !== null),
+    },
+  });
+};

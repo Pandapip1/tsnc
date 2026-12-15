@@ -1115,6 +1115,29 @@ A pure function per HIR function. Each HIR op becomes a fixed LIR sequence; the 
 
 Generic ops (`binary`, `getProp`, `call`, `toNumber`, `dyn*`, `getIterator`, ...) become an `invoke` of a runtime function with the same name (`rt_add`, `rt_getProp`, ...), arguments borrowed, result owned. Runtime functions are TS code in `packages/runtime` compiled by tsnc (D8). Generic `getProp`/`setProp`/`call` sites with an IC record lower to the inline IC sequence of section 6.2 with the runtime call on the miss path.
 
+The call is an `invoke` exactly when the runtime function's declaration says it may throw or run JS, and `callRuntimeNT` otherwise (section 21.3). The `invoke`'s normal block takes the result as its first parameter (section 21.8). For `unary` and `binary` the operator picks the function:
+
+| Operator | Runtime function |
+|---|---|
+| `+ - * / % **` | `rt_add rt_sub rt_mul rt_div rt_mod rt_pow` |
+| `<< >> >>>` | `rt_shl rt_sar rt_shr` |
+| `& \| ^` | `rt_and rt_or rt_xor` |
+| `== != === !==` | `rt_looseEq rt_looseNe rt_strictEq rt_strictNe` |
+| `< <= > >=`, `instanceof` | `rt_lt rt_le rt_gt rt_ge`, `rt_instanceof` |
+| unary `neg plus bitnot not typeof` | `rt_neg rt_plus rt_bitnot rt_not rt_typeof` |
+
+Pure HIR₀ ops that are not JS operations:
+
+| HIR | LIR |
+|---|---|
+| `undefined`, `null`, `bool`, `empty` | `valueConst` with the section 3.1 immediate |
+| `number` | `valueConst` with the section 3.1 encoding of the number |
+| `machineInt m v` | `int` of `m`'s width |
+| `isEmpty v` (D158) | `tagTest v empty`, then `boxBool` |
+| `intrinsic` with an `llvm` lowering | LIR `intrinsic` |
+| `intrinsic` with a `runtime` lowering (D169) | a call of that runtime function, as for a generic op |
+| `unreachable` | `trap unreachable` |
+
 ### 9.2 Speculated ops
 
 | HIR | LIR |
