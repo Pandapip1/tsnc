@@ -17,6 +17,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { CELL_KINDS, parseHir, parseLir, verifyHirModule, verifyLirModule } from "../src/ir/index.js";
 import type { HFunc0, IntrinsicDef, IntrinsicId } from "../src/ir/index.js";
+import { argIndex } from "tsnc-intrinsics/def";
 import { lowerModule } from "../src/lir-build/index.js";
 import type { LowerError, RuntimeDecl } from "../src/lir-build/index.js";
 
@@ -75,7 +76,7 @@ const INTRINSICS: readonly IntrinsicDef[] = [
     ],
     result: { k: "machine", m: "i32" },
     effects: { throws: false, allocates: false, reads: false, writes: false },
-    lower: { k: "lop", op: "iarith" },
+    lower: { k: "lop", template: { op: "iarith", o: "add", a: argIndex(0), b: argIndex(1) } },
   },
 ];
 

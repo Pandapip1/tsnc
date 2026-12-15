@@ -2,7 +2,7 @@
 How the IR and the intrinsics table can disagree, and what this file checks (D163):
 - a row's params or result have a shape the IR cannot type (a MachineOrJs case it does not map);
 - a call to a row is rejected by the HIR verifier in an intrinsic-using module (operand types, result presence, never rows);
-- a row that is not lowered to a LIR op (llvm, runtime, c) is rejected as a LIR intrinsic call;
+- an llvm row, the only kind that stays a LIR intrinsic call (D155), is rejected by the LIR verifier;
 - the IR and the table disagree on a shared definition (CellKind, MachineType) because one kept its own copy.
 */
 import assert from "node:assert/strict";
@@ -21,7 +21,24 @@ import {
   verifyHirModule,
   verifyLirModule,
 } from "../src/ir/index.js";
-import type { HFunc0, HInst0, HModule, HTerm0, IntrinsicDef, LFunc, LInst, LModule, LTerm, Span } from "../src/ir/index.js";
+import type {
+  HFunc0,
+  HInst0,
+  HModule,
+  HTerm0,
+  IArithOp,
+  IntrinsicDef,
+  IntrinsicListsAgree,
+  LFunc,
+  LInst,
+  LModule,
+  LTerm,
+  SameKeys,
+  Span,
+  TagTest,
+  Within,
+} from "../src/ir/index.js";
+import type { IArithOp as DefIArithOp, TagTest as DefTagTest } from "tsnc-intrinsics/def";
 
 const span: Span = { file: fileId(0), start: 0, end: 1 };
 const strings = ["intrinsics", "pkg", "0.0.0"];
@@ -98,9 +115,8 @@ describe("the IR accepts the intrinsics table (D163)", () => {
     const bad = verifyHirModule(module, ctx).map((d) => `${d.rule} ${d.why} ${d.at.k === "func" ? INTRINSICS[d.at.func]?.name : ""}`);
     assert.deepStrictEqual(bad, []);
   });
-  test("every row not lowered to a LIR op verifies as a LIR intrinsic call", () => {
-    const rows = INTRINSICS.filter((d) => d.lower.k !== "lop");
-    assert.ok(rows.length > 0);
+  test("every llvm row verifies as a LIR intrinsic call", () => {
+    const rows = INTRINSICS.filter((d) => d.lower.k === "llvm");
     const module: LModule = {
       files: [file],
       shapes: [],
@@ -114,5 +130,14 @@ describe("the IR accepts the intrinsics table (D163)", () => {
     };
     const bad = verifyLirModule(module, ctx).map((d) => `${d.rule} ${d.why} ${d.at.k === "func" ? rows[d.at.func]?.name : ""}`);
     assert.deepStrictEqual(bad, []);
+  });
+  test("the compile-time agreement checks hold, and would fail on a mismatch", () => {
+    const agree: IntrinsicListsAgree["length"] = 10;
+    const contained: Within<DefIArithOp, IArithOp> = true;
+    const extraOp: Within<DefIArithOp | "pow", IArithOp> = false;
+    const tagTests: Within<DefTagTest, TagTest> = true;
+    const tagTestsBack: Within<TagTest, DefTagTest> = false;
+    const sameKeys: SameKeys<"loadRaw"> = true;
+    assert.deepStrictEqual([agree, contained, extraOp, tagTests, tagTestsBack, sameKeys], [10, true, false, true, false, true]);
   });
 });
