@@ -66,10 +66,10 @@ The grammar and every early-error rule are tsnc's own; only these answers come f
 
 ### Reproducing the RegExp results
 
-Three tools in `tools/regexp-proof/` check the pattern checker after `npm run build`, run from the repository root against test262 e4a5a93:
+Three tools in `tools/regexp-proof/` check the pattern checker after `npm run build`, run from the repository root against the test262 fork at 527ac46 (each tool prints the suite revision it ran against, and exits nonzero on any miss, false positive or disagreement):
 
-- `node tools/regexp-proof/scan.ts <test262 checkout> [-v] [directories...]` runs the pass alone over test262's RegExp tests (default `test/built-ins/RegExp` and `test/language/literals/regexp`) and counts negative tests it misses and valid tests it flags, separating tests TypeScript's parser already rejects (the CLI reports those as parse-phase SyntaxErrors); `-v` lists them.
-- `node tools/regexp-proof/differential.ts <test262 checkout>` compares every distinct regular expression literal and string-literal `RegExp(...)` pattern in test262 with the verdict of the RegExp engine running the tool. Result on Node 26.13 (Unicode 17): 5749 patterns, all agree.
+- `node tools/regexp-proof/scan.ts <test262 checkout> [-v] [directories...]` runs the pass alone over test262's RegExp tests (default `test/built-ins/RegExp`, `test/language/literals/regexp` and their `test/annexB` counterparts) and counts negative tests it misses and valid tests it flags, separating tests TypeScript's parser already rejects (the CLI reports those as parse-phase SyntaxErrors); `-v` lists them. Result on Node 26.13 (ICU 78.3, Unicode 17): 2193 files; 380 negative, of which 19 TypeScript's parser rejects and 0 are missed; 1813 valid, 0 flagged.
+- `node tools/regexp-proof/differential.ts <test262 checkout>` compares every distinct regular expression literal and string-literal `RegExp(...)` pattern in test262 with the verdict of the RegExp engine running the tool. Result on Node 26.13 (ICU 78.3, Unicode 17): 5749 patterns, all agree.
 - `node tools/regexp-proof/fuzz.ts <count> <seed>` does the same for random patterns built from regex-significant pieces, each without flags and with `u` and `v`. Result for `1000000 1` on Node 26.13: 3,000,000 checks, no disagreement (44 s on edamame).
 
 The engine running the tools is the reference for these checks. tsnc consults the engine only for the Unicode data above, never for the grammar or the early-error rules.
