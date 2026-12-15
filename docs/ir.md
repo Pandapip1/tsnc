@@ -1245,6 +1245,15 @@ For each function, given each RC value's origin (owned: allocation, call result,
 - Each unwind edge gets a cleanup block that releases the values owned at that edge and not consumed by the call.
 - Reuse: a `release` of a unique cell followed (on the same path, with no intervening allocation of the same layout) by an `alloc` of the same layout becomes `releaseReuse` + `allocReuse`.
 
+How U1d builds this:
+
+- Releases on an edge go at the start of the successor when that edge is its only incoming edge. Otherwise the edge gets its own block, which is that edge's successor start: a `cleanup` block (`exn` param, releases, `jump` to the handler) on an unwind edge, a `normal` block (the invoke result as its param when there is one, releases, `jump` to the target with the original args) on any other edge. An `invoke` that unwinds out of the function (`unwind: null`) while the function owns something gets a `cleanup` block that releases it and `resume`s.
+- A load used in a block other than its own, or after an instruction that may write its field or free its base, is retained right after the load (conservative: some cross-block borrows the checker accepts are retained too).
+- A value passed to one call both at an owned and at a borrowed parameter is retained for the owned position and released after the call, so the callee cannot free it while borrowing it.
+- Tail calls: valid LIR-pre already passes only the caller's own borrowed parameters at borrowed positions (L10, D239), so Perceus keeps every `tailCall` and only retains arguments at owned positions.
+- Drop-reuse scope (pending PC1): a release pairs only with a later `alloc` of the same layout in the same block, and only when the released cell's layout is proven by its origin (`alloc`/`allocReuse` of a fixed-size layout, through `retain`, `boxRef`, `unboxRef` and block params).
+- Edge-argument copies (pending PC2): a borrowed value, or an owned value still needed, passed to an owned block parameter is retained in the predecessor before the terminator; edges that do not consume the copy release it.
+
 Stack-allocated objects (`allocStack`, type `stack`) are never counted; L6 guarantees they cannot escape.
 
 ### 10.4 The refcount-balance rule (D2)
