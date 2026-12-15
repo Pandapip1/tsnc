@@ -170,3 +170,4 @@ The incremental tracer (D90, D112) once D110's combined colour state is written 
 | CY1 the bootstrap build of a package cycle | U1a (intrinsics and tsnc) |
 | CY2, CY3 tsm's build and outputs for a package cycle | U10 and U18 (tsm builds the self-host set) |
 | BM1 libuv on bare metal | U1h on bare metal |
+| EE10 how the early-error pass reaches the system ICU | U1b (identifiers), test262 step 3 |
