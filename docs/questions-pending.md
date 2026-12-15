@@ -6,6 +6,26 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### DL2. How D63's non-integral address spaces reach code generation
+
+D63 declares tsnc's tracked address space non-integral in the datalayout (`ni:`). The TargetMachine's datalayout has no `ni:` entries, and LLVM refuses to emit a module whose layout differs from the target's.
+
+- **A. Strip `ni:` from the module's layout right before `addPassesToEmitFile`,** after the full IR pipeline, including CoroSplit and CoroCleanup. Sound because only the coroutine frame-map fork reads the address space, at CoroSplit (D29), and refcounting is explicit in the IR; Julia's RemoveNI pass does the same. No fork needed. Cost: the IR emitted to the backend no longer carries the non-integral marking.
+- **B. Fork the TargetMachine** to carry the `ni:` specs. Cost: a fork change in every target's TargetMachine.
+- **C. Fork the compatibility check** to ignore `ni:`. Cost: a fork change that weakens a check LLVM relies on.
+
+Recommendation: **A**.
+
+### NC2. Assigning to a lifted capture inside a direct-only function (D241)
+
+D241 lambda-lifts a nested direct-only function's captures into extra parameters. A parameter is a copy, so an assignment to the captured variable inside the function would not reach the enclosing scope.
+
+- **A. A language rule:** captures are read-only inside direct-only functions; an assignment is an error naming the binding. Cost: runtime code that needs to update enclosing state returns the new value instead.
+- **B. Write-back through extra results:** the function returns updated captures, and the caller stores them. Cost: multi-result direct calls, which HIR has only as LIR tuples (D48).
+- **C. A machine-typed box cell kind** captured by reference. Cost: a new cell kind and an allocation per captured, assigned variable in runtime code.
+
+Recommendation: **A**.
+
 ### TC3a. `newTarget` between the generic and direct entries (D249, D212)
 
 D249 makes `f.generic`'s `newTarget` owned, while D212 gave `f.direct` a borrowed `newTarget`. Under D239 an owned value cannot pass into a borrowed parameter at a tail call, so every generic-to-direct tail call fails L10.
@@ -88,58 +108,6 @@ D251 and D252 route calls that cannot be nonblocking, and Windows I/O, through p
 - **A. C, with a fixed pool of OS threads** (pthreads on POSIX; on Windows, IOCP's own completion threads), posting each completion to `wait` through the shim's wake channel (a self-pipe on POSIX; `PostQueuedCompletionStatus` on Windows). Completion data stays in raw memory and crosses threads by handing over ownership of the buffer (D185). Cost: C threads in the shim's layer; a bounded pool can queue blocking calls behind each other.
 - **B. TS on intrinsics,** calling the OS through `c` rows, with threads started through C calls. Cost: runtime code running on other threads, which the single-agent heap (3.2: counts are not atomic) forbids touching; it could only use raw memory.
 - **C. C, one thread per blocking operation.** Cost: thread creation per call, unbounded threads under load.
-
-Recommendation: **A**.
-
-### LE1a. Visibility of exported symbols in LLVM (13.6, D154)
-
-- **A. Default visibility.** Cost: exported symbols can be preempted on ELF unless protected.
-- **B. Hidden.** Cost: libraries cannot import the executable's realm and runtime symbols, which D154 requires.
-
-Recommendation: **A**, because D154 libraries import the executable's realm symbols.
-
-### FA2. Flat string layouts (D12, D244)
-
-- **A. `length i32` plus an `i8` (Latin-1) or `i16` (UTF-16) tail;** no hash until U3 needs one. Cost: strings are limited to 2^31 - 1 code units, while the spec allows up to 2^53 - 1 (engines limit far lower in practice).
-- **B. A plus `hash i32`.** Cost: four bytes per string before anything uses them.
-- **C. `length i64`.** Cost: four more bytes per string for lengths no engine reaches.
-
-Recommendation: **A**, noting the spec's 2^53 - 1 limit.
-
-### FA3. Tails whose elements are RC types (D244, L16)
-
-D244 adds `loadElem` and `storeElem` for variable tails. Array and slot-array tails hold `value` elements, which L16 requires to go through barriered stores.
-
-- **A. A separate barriered pair** `loadElemRc` / `storeElemRc`. Cost: two more ops.
-- **B. One pair, barriered by element type,** with L16 listing `storeElem` among the barriered stores. Cost: the op's lowering depends on the tail's element type.
-- **C. Machine-typed tails only until U6** (arrays). Cost: slot arrays (U3) and arrays wait.
-
-Recommendation: **B**.
-
-### RS2. Initialisers of module machine `let` (D242)
-
-D242 makes a module-level machine-typed `let` a static data word in the image.
-
-- **A. Only machine constants** (`machineInt`, float constants) as initialisers; anything else is an error. Cost: runtime state that needs a computed start value is set by an init function.
-- **B. Zeroed in the image, with the initialiser run at module start.** Cost: module start-up code in the runtime, and an ordering question between modules.
-- **C. No initialiser at all; always zero.** Cost: every non-zero start value needs code.
-
-Recommendation: **A**.
-
-### RS3. Module machine `const` (D242)
-
-- **A. Inlined as `machineInt` at each use,** with no storage. Cost: none; a constant has no address.
-- **B. A read-only static word.** Cost: a load per use for a value known at compile time.
-- **C. Constants only through functions.** Cost: a call per use.
-
-Recommendation: **A**.
-
-### RS4. Static word types (D242)
-
-`ref` and `js` are excluded either way: a static word holding a counted reference would be a heap reference outside the barrier (24.2).
-
-- **A. `i1` to `i64`, `f32`, `f64` and `ptr`.** Cost: per-type load and store lowering.
-- **B. `i64` and `ptr` only.** Cost: smaller values are widened and narrowed by hand in runtime source.
 
 Recommendation: **A**.
 
@@ -347,3 +315,9 @@ The question texts, options and costs of these are in git history (this file bef
 | PT3. D193's OS query against D209's page table | D273 |
 | PT4. Keeping `tsm_pages_map` and `tsm_pages_unmap` to the page table | D274 |
 | NIX3. Linking executables for the host on NixOS | D275 |
+| FA2. Flat string layouts (D12, D244) | D276 (i64, not the recommendation) |
+| RS2. Initialisers of module machine `let` (D242) | D277 |
+| RS3. Module machine `const` (D242) | D278 |
+| RS4. Static word types (D242) | D279 |
+| FA3. Tails whose elements are RC types (D244, L16) | D280 |
+| LE1a. Visibility of exported symbols in LLVM (13.6, D154) | D281 |
