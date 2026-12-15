@@ -6,6 +6,24 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### RA2. How runtime rows express per-parameter ownership (D211, D61)
+
+From U1c. D211 writes runtime ABI rows in the intrinsics vocabulary (`MachineOrJs`), which has no ownership mark. Most runtime parameters are borrowed, but `rt_call`'s `rest` is owned (D61, 9.3).
+
+- **A. An owned/borrowed mark on `MachineOrJs` parameters.** Cost: the intrinsics vocabulary grows a field that intrinsic rows mostly leave at its default.
+- **B. A separate ownership list beside each runtime row.** Cost: a second list per row kept in step with the parameters.
+- **C. Every runtime parameter borrowed;** the runtime retains what it keeps. Cost: breaks D61's owned `rest`, and adds a retain inside the runtime where the caller already owns the value.
+
+Recommendation: **A**.
+
+### RA2b. What U1c does if RA2 is not answered soon
+
+- **A. Hold the U1c landing** until RA2 is answered. Cost: U1c's follow-ups wait.
+- **B. Make `call` a D126 error** until then. Cost: a regression of a working construct; needs the user's explicit OK.
+- **C. Keep the pre-D211 `rt_call` row** until RA2. Cost: one row outside D211's vocabulary for a while.
+
+Recommendation: **A**.
+
 ### TC3. How JS-to-JS tail calls keep D97 under TC2 (D239)
 
 From U1c. The generic entry takes `this`, `newTarget` and `a0` to `a3` borrowed (9.3, D61). Under TC2 (D239) a tail call may pass to a borrowed parameter only one of the caller's own borrowed parameters, passed through. So `return f(n - 1)` cannot be `musttail` (its argument is a new owned value), and neither can a plain call whose `this` and `newTarget` are a fresh `undefined`. Lowering these as "invoke, then return" would be a fallback, which D97 forbids.
