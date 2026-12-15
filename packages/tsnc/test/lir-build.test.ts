@@ -16,36 +16,42 @@ hand-written text, compared as data after parsing.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { CELL_KINDS, parseHir, parseLir, verifyHirModule, verifyLirModule } from "../src/ir/index.js";
-import type { HFunc0, IntrinsicDef, IntrinsicId } from "../src/ir/index.js";
+import type { IntrinsicDef, IntrinsicId, MachineOrJs, MachineType } from "../src/ir/index.js";
 import { INTRINSICS as TABLE, INTRINSICS_BY_NAME } from "tsnc-intrinsics/table";
 import { lowerModule } from "../src/lir-build/index.js";
-import type { LowerError, RuntimeDecl } from "../src/lir-build/index.js";
+import type { LowerError, RuntimeRow } from "../src/lir-build/index.js";
 
 const B = "(ty=value conv=borrowed)";
 const RET = "ret=(ty=value conv=owned)";
 const JS = "mayThrow=true mayCallJs=true allocates=true reads=true writes=true";
 const PURE = "mayThrow=false mayCallJs=false allocates=false reads=false writes=false";
 
-const RUNTIME_ROWS: Readonly<Record<string, string>> = {
-  rt_add: `sig=(params=[${B}, ${B}] ${RET}) ${JS}`,
-  rt_strictEq: `sig=(params=[${B}, ${B}] ${RET}) ${PURE}`,
-  rt_getProp: `sig=(params=[${B}, ${B}] ${RET}) ${JS}`,
-  rt_setProp: `sig=(params=[${B}, ${B}, ${B}, (ty=i1 conv=borrowed)] ret=none) ${JS}`,
-  rt_call: `sig=(params=[${B}, ${B}, (ty=i32 conv=borrowed), ${B}, ${B}, ${B}, ${B}, (ty=value conv=owned)] ${RET}) ${JS}`,
-  rt_globalLoad: `sig=(params=[${B}, (ty=i1 conv=borrowed)] ${RET}) ${JS}`,
-  rt_globalStore: `sig=(params=[${B}, ${B}, (ty=i1 conv=borrowed)] ret=none) ${JS}`,
-  rt_liveCells: `sig=(params=[] ret=(ty=i32 conv=owned)) ${PURE}`,
+const V: MachineOrJs = { k: "js" };
+const M = (m: MachineType): MachineOrJs => ({ k: "machine", m });
+const JS_FX: RuntimeRow["effects"] = { throws: true, callsJs: true, allocates: true, reads: true, writes: true };
+const PURE_FX: RuntimeRow["effects"] = { throws: false, callsJs: false, allocates: false, reads: false, writes: false };
+
+const RUNTIME_ROWS: Readonly<Record<string, { readonly row: RuntimeRow; readonly lir: string }>> = {
+  rt_add: { row: { params: [V, V], result: V, effects: JS_FX }, lir: `sig=(params=[${B}, ${B}] ${RET}) ${JS}` },
+  rt_strictEq: { row: { params: [V, V], result: V, effects: PURE_FX }, lir: `sig=(params=[${B}, ${B}] ${RET}) ${PURE}` },
+  rt_getProp: { row: { params: [V, V], result: V, effects: JS_FX }, lir: `sig=(params=[${B}, ${B}] ${RET}) ${JS}` },
+  rt_setProp: {
+    row: { params: [V, V, V, M("i1")], result: null, effects: JS_FX },
+    lir: `sig=(params=[${B}, ${B}, ${B}, (ty=i1 conv=borrowed)] ret=none) ${JS}`,
+  },
+  rt_call: {
+    row: { params: [V, V, M("i32"), V, V, V, V, V], result: V, effects: JS_FX },
+    lir: `sig=(params=[${B}, ${B}, (ty=i32 conv=borrowed), ${B}, ${B}, ${B}, ${B}, ${B}] ${RET}) ${JS}`,
+  },
+  rt_globalLoad: { row: { params: [V, M("i1")], result: V, effects: JS_FX }, lir: `sig=(params=[${B}, (ty=i1 conv=borrowed)] ${RET}) ${JS}` },
+  rt_globalStore: {
+    row: { params: [V, V, M("i1")], result: null, effects: JS_FX },
+    lir: `sig=(params=[${B}, ${B}, (ty=i1 conv=borrowed)] ret=none) ${JS}`,
+  },
+  rt_liveCells: { row: { params: [], result: M("i32"), effects: PURE_FX }, lir: `sig=(params=[] ret=(ty=i32 conv=owned)) ${PURE}` },
 };
 
-const declOf = (row: string): RuntimeDecl => {
-  const { module } = parseLir(
-    `lir strings [s"x"] files [] shapes [] icSites [] layouts [] staticCells [] runtimeFns [(id=rt0 name=s"x" ${row})] externals [] resumePoints []`,
-  );
-  const { id: _id, name: _name, ...decl } = module.runtimeFns[0]!;
-  return decl;
-};
-
-const RUNTIME: ReadonlyMap<string, RuntimeDecl> = new Map(Object.entries(RUNTIME_ROWS).map(([name, row]) => [name, declOf(row)]));
+const RUNTIME: ReadonlyMap<string, RuntimeRow> = new Map(Object.entries(RUNTIME_ROWS).map(([name, r]) => [name, r.row]));
 
 const INTRINSICS: readonly IntrinsicDef[] = [
   {
@@ -88,7 +94,6 @@ const INTRINSICS: readonly IntrinsicDef[] = [
   },
 ];
 
-const symbolOf = (f: HFunc0, entry: string) => ({ mangled: `f${f.id}.${entry}` });
 
 const STRICT = "normal(strict=true thisMode=strict constructorKind=none)";
 const CLOSURE_H = "js(prims={} obj=callable)";
@@ -143,22 +148,26 @@ shapes []
 icSites []
 layouts []
 staticCells [${staticCells.map((s) => `string(s=s${JSON.stringify(s)})`).join(", ")}]
-runtimeFns [${runtimeNames.map((n, i) => `(id=rt${i} name=s"${n}" ${RUNTIME_ROWS[n]!})`).join(", ")}]
+runtimeFns [${runtimeNames.map((n, i) => `(id=rt${i} name=s"${n}" ${RUNTIME_ROWS[n]!.lir})`).join(", ")}]
 externals [${externals.join(", ")}]
 resumePoints []
 ${funcs.join("")}`;
 
+const mangled = (id: number): string => `_ZN1f1f${`f.direct.${id}`.length}f.direct.${id}Ev`;
+
 const lirFn = (id: number, declared: number, body: string): string => `
-func fn${id} name=(mangled="f${id}.direct") linkage=internal sig=(params=[(ty=${CLOSURE_L} conv=borrowed), ${Array.from(
-  { length: declared + 1 },
-  () => "(ty=value conv=owned)",
-).join(", ")}] ret=(ty=value conv=owned)) kind=jsEntry(generic=false) span=@0:0..9 {
+func fn${id} name=(mangled="${mangled(id)}") linkage=internal sig=(params=[${[
+  `(ty=${CLOSURE_L} conv=borrowed)`,
+  "(ty=value conv=owned)",
+  "(ty=value conv=borrowed)",
+  ...Array.from({ length: declared }, () => "(ty=value conv=owned)"),
+].join(", ")}] ret=(ty=value conv=owned)) kind=jsEntry(generic=false) span=@0:0..9 {
 ${body}
 }
 `;
 
 const prologue = (declared: number): string => {
-  const params = [`%0: ${CLOSURE_L}`, ...Array.from({ length: declared + 1 }, (_, i) => `%${i + 1}: value`)];
+  const params = [`%0: ${CLOSURE_L}`, ...Array.from({ length: declared + 2 }, (_, i) => `%${i + 1}: value`)];
   const n = params.length;
   return `b0(${params.join(", ")}): normal
   %${n} = boxRef %0 @0:0..9
@@ -167,10 +176,10 @@ const prologue = (declared: number): string => {
 
 const int32 = (i: number): string => `${0xfffe_0000_0000_0000n | BigInt.asUintN(32, BigInt(i))}`;
 
-const lower = (hir: string, runtime: ReadonlyMap<string, RuntimeDecl> = RUNTIME, intrinsics: readonly IntrinsicDef[] = INTRINSICS) => {
+const lower = (hir: string, runtime: ReadonlyMap<string, RuntimeRow> = RUNTIME, intrinsics: readonly IntrinsicDef[] = INTRINSICS) => {
   const { strings, module } = parseHir(hir);
   assert.deepEqual(verifyHirModule(module, { strings, intrinsics }), []);
-  return lowerModule({ strings, module, runtime, intrinsics, symbolOf });
+  return lowerModule({ strings, module, runtime, intrinsics });
 };
 
 const lowered = (hir: string, intrinsics: readonly IntrinsicDef[]) => {
@@ -191,7 +200,7 @@ const intr = (name: string): string => `intr${INTRINSICS_BY_NAME.get(name)!.id}`
 const failsWith = (
   hir: string,
   errors: readonly LowerError[],
-  runtime: ReadonlyMap<string, RuntimeDecl> = RUNTIME,
+  runtime: ReadonlyMap<string, RuntimeRow> = RUNTIME,
   intrinsics: readonly IntrinsicDef[] = INTRINSICS,
 ): void => {
   const r = lower(hir, runtime, intrinsics);
@@ -231,21 +240,21 @@ describe("generic ops become runtime calls (9.1)", () => {
             0,
             `${prologue(0)}
 b1(): normal
-  %3 = valueConst ${int32(1)} @0:0..1
-  %4 = valueConst ${int32(2)} @0:4..5
-  invoke callee=runtime(fn=rt0) args=[%3, %4] normal=b2() unwind=none
-b2(%5: value): normal
-  %6 = callRuntimeNT rt1 args=[%5, %3] @0:0..9
-  return %6`,
+  %4 = valueConst ${int32(1)} @0:0..1
+  %5 = valueConst ${int32(2)} @0:4..5
+  invoke callee=runtime(fn=rt0) args=[%4, %5] normal=b2() unwind=none
+b2(%6: value): normal
+  %7 = callRuntimeNT rt1 args=[%6, %4] @0:0..9
+  return %7`,
           ),
           lirFn(
             1,
             0,
             `${prologue(0)}
 b1(): normal
-  %3 = valueConst ${int32(1)} @0:0..1
-  invoke callee=runtime(fn=rt0) args=[%3, %3] normal=b2() unwind=none
-b2(%4: value): normal
+  %4 = valueConst ${int32(1)} @0:0..1
+  invoke callee=runtime(fn=rt0) args=[%4, %4] normal=b2() unwind=none
+b2(%5: value): normal
   trap unreachable`,
           ),
         ],
@@ -276,23 +285,23 @@ b2(%4: value): normal
             1,
             `${prologue(1)}
 b1(): normal
-  %4 = valueConst ${int32(0)} @0:1..2
-  invoke callee=runtime(fn=rt0) args=[%2, %4] normal=b2() unwind=none
-b2(%5: value): normal
-  invoke callee=runtime(fn=rt0) args=[%2, %5] normal=b3() unwind=none
-b3(%6: value): normal
-  %7 = valueConst ${int32(1)} @0:3..4
-  %8 = int i1, 1 @0:3..4
-  invoke callee=runtime(fn=rt1) args=[%2, %7, %6, %8] normal=b4() unwind=none
+  %5 = valueConst ${int32(0)} @0:1..2
+  invoke callee=runtime(fn=rt0) args=[%3, %5] normal=b2() unwind=none
+b2(%6: value): normal
+  invoke callee=runtime(fn=rt0) args=[%3, %6] normal=b3() unwind=none
+b3(%7: value): normal
+  %8 = valueConst ${int32(1)} @0:3..4
+  %9 = int i1, 1 @0:3..4
+  invoke callee=runtime(fn=rt1) args=[%3, %8, %7, %9] normal=b4() unwind=none
 b4(): normal
-  %9 = int i32, 1 @0:4..5
-  %10 = valueConst 10 @0:4..5
+  %10 = int i32, 1 @0:4..5
   %11 = valueConst 10 @0:4..5
   %12 = valueConst 10 @0:4..5
   %13 = valueConst 10 @0:4..5
-  invoke callee=runtime(fn=rt2) args=[%5, %2, %9, %6, %10, %11, %12, %13] normal=b5() unwind=none
-b5(%14: value): normal
-  return %14`,
+  %14 = valueConst 10 @0:4..5
+  invoke callee=runtime(fn=rt2) args=[%6, %3, %10, %7, %11, %12, %13, %14] normal=b5() unwind=none
+b5(%15: value): normal
+  return %15`,
           ),
         ],
       ),
@@ -323,16 +332,16 @@ describe("index keys are JS numbers (4.3, 3.1)", () => {
             1,
             `${prologue(1)}
 b1(): normal
-  %4 = valueConst ${int32(2147483647)} @0:1..2
-  invoke callee=runtime(fn=rt0) args=[%2, %4] normal=b2() unwind=none
-b2(%5: value): normal
-  %6 = valueConst ${0x41e2_0000_0000_0000n} @0:2..3
-  invoke callee=runtime(fn=rt0) args=[%2, %6] normal=b3() unwind=none
-b3(%7: value): normal
-  %8 = valueConst ${0x41f1_ffff_ffc0_0000n} @0:3..4
-  invoke callee=runtime(fn=rt0) args=[%2, %8] normal=b4() unwind=none
-b4(%9: value): normal
-  return %9`,
+  %5 = valueConst ${int32(2147483647)} @0:1..2
+  invoke callee=runtime(fn=rt0) args=[%3, %5] normal=b2() unwind=none
+b2(%6: value): normal
+  %7 = valueConst ${0x41e2_0000_0000_0000n} @0:2..3
+  invoke callee=runtime(fn=rt0) args=[%3, %7] normal=b3() unwind=none
+b3(%8: value): normal
+  %9 = valueConst ${0x41f1_ffff_ffc0_0000n} @0:3..4
+  invoke callee=runtime(fn=rt0) args=[%3, %9] normal=b4() unwind=none
+b4(%10: value): normal
+  return %10`,
           ),
         ],
       ),
@@ -341,6 +350,96 @@ b4(%9: value): normal
 });
 
 describe("control flow", () => {
+  test("a branch tests its boolean with the true tag test (D213); each edge passes its own phi values, also two edges to one block", () => {
+    lowersTo(
+      hirModule([
+        hirFn(
+          0,
+          "script",
+          3,
+          `b0: handler=none
+  %3 = bool true @0:1..2
+  %4 = number 1 @0:2..3
+  %5 = number 2 @0:3..4
+  branch %3, b1, b2
+b1: handler=none
+  jump b3
+b2: handler=none
+  jump b3
+b3: handler=none
+  %6 = phi value [b1: %4, b2: %5]
+  return %6`,
+        ),
+        hirFn(
+          1,
+          "script",
+          3,
+          `b0: handler=none
+  %3 = bool false @0:1..2
+  %4 = number 1 @0:2..3
+  %5 = number 2 @0:3..4
+  branch %3, b1, b1
+b1: handler=none
+  %6 = phi value [b0: %4, b0: %5]
+  return %6`,
+        ),
+      ]),
+      lirModule(
+        [],
+        [
+          lirFn(
+            0,
+            0,
+            `${prologue(0)}
+b1(): normal
+  %4 = valueConst 7 @0:1..2
+  %5 = valueConst ${int32(1)} @0:2..3
+  %6 = valueConst ${int32(2)} @0:3..4
+  %7 = tagTest %4, true @0:0..9
+  branch %7, b2(), b3(), none
+b2(): normal
+  jump b4(%5)
+b3(): normal
+  jump b4(%6)
+b4(%8: value): normal
+  return %8`,
+          ),
+          lirFn(
+            1,
+            0,
+            `${prologue(0)}
+b1(): normal
+  %4 = valueConst 6 @0:1..2
+  %5 = valueConst ${int32(1)} @0:2..3
+  %6 = valueConst ${int32(2)} @0:3..4
+  %7 = tagTest %4, true @0:0..9
+  branch %7, b2(%5), b2(%6), none
+b2(%8: value): normal
+  return %8`,
+          ),
+        ],
+      ),
+    );
+  });
+
+  test("new.target is the direct entry's borrowed third parameter (D212)", () => {
+    lowersTo(
+      hirModule([hirFn(0, STRICT, 3, "b0: handler=none\n  return %2")]),
+      lirModule(
+        [],
+        [
+          lirFn(
+            0,
+            0,
+            `${prologue(0)}
+b1(): normal
+  return %2`,
+          ),
+        ],
+      ),
+    );
+  });
+
   test("a phi on a loop header becomes a block parameter fed by the back edge from the invoke's continuation", () => {
     lowersTo(
       hirModule([
@@ -366,13 +465,13 @@ b1: handler=none
             0,
             `${prologue(0)}
 b1(): normal
-  %3 = valueConst ${int32(0)} @0:0..1
-  jump b2(%3)
-b2(%4: value): normal
-  %5 = valueConst ${int32(1)} @0:1..2
-  invoke callee=runtime(fn=rt0) args=[%4, %5] normal=b3() unwind=none
-b3(%6: value): normal
-  jump b2(%6)`,
+  %4 = valueConst ${int32(0)} @0:0..1
+  jump b2(%4)
+b2(%5: value): normal
+  %6 = valueConst ${int32(1)} @0:1..2
+  invoke callee=runtime(fn=rt0) args=[%5, %6] normal=b3() unwind=none
+b3(%7: value): normal
+  jump b2(%7)`,
           ),
         ],
       ),
@@ -417,22 +516,22 @@ describe("constants, isEmpty, machine integers and intrinsics", () => {
             0,
             `${prologue(0)}
 b1(): normal
-  %3 = valueConst 10 @0:0..1
-  %4 = valueConst 2 @0:1..2
-  %5 = valueConst 7 @0:2..3
-  %6 = valueConst 6 @0:3..4
-  %7 = valueConst ${0x8002_0000_0000_0000n} @0:4..5
-  %8 = valueConst ${0x3ffa_0000_0000_0000n} @0:5..6
-  %9 = valueConst ${0x41e2_0000_0000_0000n} @0:6..7
-  %10 = valueConst ${0xfffe_0000_8000_0000n} @0:7..8
-  %11 = valueConst ${0x7ffa_0000_0000_0000n} @0:8..9
-  %12 = valueConst 0 @0:0..1
-  %13 = tagTest %12, empty @0:1..2
-  %14 = boxBool %13 @0:1..2
-  %15 = int i32, 7 @0:2..3
-  %16 = intrinsic intr0 args=[%15, %15] @0:3..4
-  %17 = callRuntimeNT rt0 args=[] @0:4..5
-  throw %5, none`,
+  %4 = valueConst 10 @0:0..1
+  %5 = valueConst 2 @0:1..2
+  %6 = valueConst 7 @0:2..3
+  %7 = valueConst 6 @0:3..4
+  %8 = valueConst ${0x8002_0000_0000_0000n} @0:4..5
+  %9 = valueConst ${0x3ffa_0000_0000_0000n} @0:5..6
+  %10 = valueConst ${0x41e2_0000_0000_0000n} @0:6..7
+  %11 = valueConst ${0xfffe_0000_8000_0000n} @0:7..8
+  %12 = valueConst ${0x7ffa_0000_0000_0000n} @0:8..9
+  %13 = valueConst 0 @0:0..1
+  %14 = tagTest %13, empty @0:1..2
+  %15 = boxBool %14 @0:1..2
+  %16 = int i32, 7 @0:2..3
+  %17 = intrinsic intr0 args=[%16, %16] @0:3..4
+  %18 = callRuntimeNT rt0 args=[] @0:4..5
+  throw %6, none`,
           ),
         ],
         true,
@@ -484,27 +583,27 @@ describe("lop intrinsics fill their template (D164)", () => {
             0,
             `${prologue(0)}
 b1(): normal
-  %3 = int i32, 6 @0:0..1
-  %4 = int i32, 7 @0:0..1
-  %5 = iarith add, %3, %4 @0:1..2
-  %6 = icmp slt, %5, %4 @0:1..2
-  %7 = conv sitofp, %5 to=f64 @0:2..3
-  %8 = farith add, %7, %7 @0:2..3
-  %9 = farith neg, %8, none @0:2..3
-  %10 = fcmp oeq, %8, %9 @0:2..3
-  %11 = int i64, 4096 @0:3..4
-  %12 = conv intToPtr, %11 to=raw @0:3..4
-  %13 = loadRaw %12, 0 ty=i32 @0:4..5
-  storeRaw %12, 0, %13 @0:4..5
-  %14 = loadRawOwned %12, 0 ty=ref(kinds=[object]) @0:5..6
-  storeRawOwned %12, 0, %14 @0:5..6
-  %15 = loadShape %14 @0:6..7
-  %16 = boxRef %14 @0:6..7
-  %17 = tagTest %16, int32 @0:7..8
-  %18 = boxInt32 %5 @0:8..9
-  %19 = boxBool %6 @0:8..9
-  %20 = boxF64 %8 @0:8..9
-  return %16`,
+  %4 = int i32, 6 @0:0..1
+  %5 = int i32, 7 @0:0..1
+  %6 = iarith add, %4, %5 @0:1..2
+  %7 = icmp slt, %6, %5 @0:1..2
+  %8 = conv sitofp, %6 to=f64 @0:2..3
+  %9 = farith add, %8, %8 @0:2..3
+  %10 = farith neg, %9, none @0:2..3
+  %11 = fcmp oeq, %9, %10 @0:2..3
+  %12 = int i64, 4096 @0:3..4
+  %13 = conv intToPtr, %12 to=raw @0:3..4
+  %14 = loadRaw %13, 0 ty=i32 @0:4..5
+  storeRaw %13, 0, %14 @0:4..5
+  %15 = loadRawOwned %13, 0 ty=ref(kinds=[object]) @0:5..6
+  storeRawOwned %13, 0, %15 @0:5..6
+  %16 = loadShape %15 @0:6..7
+  %17 = boxRef %15 @0:6..7
+  %18 = tagTest %17, int32 @0:7..8
+  %19 = boxInt32 %6 @0:8..9
+  %20 = boxBool %7 @0:8..9
+  %21 = boxF64 %9 @0:8..9
+  return %17`,
           ),
         ],
         true,
@@ -571,12 +670,12 @@ describe("C intrinsics are External calls (D168)", () => {
             0,
             `${prologue(0)}
 b1(): normal
-  %3 = int i32, 1 @0:1..2
-  invoke callee=external(sym=(mangled="sample_c")) args=[%3, %3] normal=b2() unwind=none
-b2(%4: i32): normal
-  invoke callee=external(sym=(mangled="sample_c")) args=[%4, %3] normal=b3() unwind=none
-b3(%5: i32): normal
-  invoke callee=external(sym=(mangled="sample_exit")) args=[%5] normal=b4() unwind=none
+  %4 = int i32, 1 @0:1..2
+  invoke callee=external(sym=(mangled="sample_c")) args=[%4, %4] normal=b2() unwind=none
+b2(%5: i32): normal
+  invoke callee=external(sym=(mangled="sample_c")) args=[%5, %4] normal=b3() unwind=none
+b3(%6: i32): normal
+  invoke callee=external(sym=(mangled="sample_exit")) args=[%6] normal=b4() unwind=none
 b4(): normal
   trap unreachable`,
           ),
@@ -629,34 +728,34 @@ describe("strings through static cells (D150)", () => {
             0,
             `${prologue(0)}
 b1(): normal
-  %3 = staticCell static0 @0:0..1
-  %4 = int i1, 0 @0:0..1
-  invoke callee=runtime(fn=rt0) args=[%3, %4] normal=b2() unwind=none
-b2(%5: value): normal
-  %6 = staticCell static1 @0:1..2
-  invoke callee=runtime(fn=rt1) args=[%5, %6] normal=b3() unwind=none
-b3(%7: value): normal
-  %8 = valueConst ${int32(1)} @0:2..3
-  %9 = valueConst ${int32(2)} @0:3..4
-  invoke callee=runtime(fn=rt2) args=[%8, %9] normal=b4() unwind=none
-b4(%10: value): normal
-  %11 = int i32, 1 @0:0..5
-  %12 = valueConst 10 @0:0..5
+  %4 = staticCell static0 @0:0..1
+  %5 = int i1, 0 @0:0..1
+  invoke callee=runtime(fn=rt0) args=[%4, %5] normal=b2() unwind=none
+b2(%6: value): normal
+  %7 = staticCell static1 @0:1..2
+  invoke callee=runtime(fn=rt1) args=[%6, %7] normal=b3() unwind=none
+b3(%8: value): normal
+  %9 = valueConst ${int32(1)} @0:2..3
+  %10 = valueConst ${int32(2)} @0:3..4
+  invoke callee=runtime(fn=rt2) args=[%9, %10] normal=b4() unwind=none
+b4(%11: value): normal
+  %12 = int i32, 1 @0:0..5
   %13 = valueConst 10 @0:0..5
   %14 = valueConst 10 @0:0..5
   %15 = valueConst 10 @0:0..5
-  invoke callee=runtime(fn=rt3) args=[%7, %5, %11, %10, %12, %13, %14, %15] normal=b5() unwind=none
-b5(%16: value): normal
-  %17 = staticCell static2 @0:5..6
-  %18 = staticCell static3 @0:6..7
-  invoke callee=runtime(fn=rt2) args=[%17, %18] normal=b6() unwind=none
-b6(%19: value): normal
-  %20 = staticCell static2 @0:7..8
-  %21 = staticCell static1 @0:8..9
-  %22 = int i1, 1 @0:8..9
-  invoke callee=runtime(fn=rt4) args=[%21, %19, %22] normal=b7() unwind=none
+  %16 = valueConst 10 @0:0..5
+  invoke callee=runtime(fn=rt3) args=[%8, %6, %12, %11, %13, %14, %15, %16] normal=b5() unwind=none
+b5(%17: value): normal
+  %18 = staticCell static2 @0:5..6
+  %19 = staticCell static3 @0:6..7
+  invoke callee=runtime(fn=rt2) args=[%18, %19] normal=b6() unwind=none
+b6(%20: value): normal
+  %21 = staticCell static2 @0:7..8
+  %22 = staticCell static1 @0:8..9
+  %23 = int i1, 1 @0:8..9
+  invoke callee=runtime(fn=rt4) args=[%22, %20, %23] normal=b7() unwind=none
 b7(): normal
-  return %20`,
+  return %21`,
           ),
         ],
         false,
@@ -690,7 +789,6 @@ describe("what does not lower yet is reported, never lowered silently", () => {
       errors: [nyi("closure captures")],
     },
     { name: "rest parameter", hir: one(STRICT, "b0: handler=none\n  return %3", 4, { restParam: true }), errors: [nyi("rest parameter")] },
-    { name: "new.target read in the body", hir: one(STRICT, "b0: handler=none\n  return %2"), errors: [nyi("new.target in the direct entry")] },
     {
       name: "exception handler and caught",
       hir: one(
@@ -781,7 +879,7 @@ b2: handler=none
 
   test("a runtime function declared without a result for an op that has one is reported", () => {
     const noResult = new Map(RUNTIME);
-    noResult.set("rt_add", declOf(`sig=(params=[${B}, ${B}] ret=none) ${JS}`));
+    noResult.set("rt_add", { params: [V, V], result: null, effects: JS_FX });
     failsWith(
       one("script", `b0: handler=none\n  %3 = number 1 @0:1..2\n  %4 = binary "+", %3, %3 @0:2..3\n  return %4`),
       [{ k: "runtimeResult", name: "rt_add", span: at(2, 3) }],
@@ -789,7 +887,7 @@ b2: handler=none
     );
   });
 
-  test("well-known symbol keys and branches are not yet implemented (D126)", () => {
+  test("well-known symbol keys are not yet implemented (D126)", () => {
     failsWith(
       hirModule(
         [
@@ -799,19 +897,11 @@ b2: handler=none
             3,
             `b0: handler=none
   %3 = getProp %1 key=symbol(wk=iterator) @0:1..2
-  %4 = bool true @0:2..3
-  branch %4, b1, b2
-b1: handler=none
-  return %3
-b2: handler=none
-  return %4`,
+  return %3`,
           ),
         ],
       ),
-      [
-        { k: "notYetImplemented", construct: "well-known symbol key", span: at(1, 2) },
-        { k: "notYetImplemented", construct: "branch", span },
-      ],
+      [{ k: "notYetImplemented", construct: "well-known symbol key", span: at(1, 2) }],
     );
   });
 

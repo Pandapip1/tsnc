@@ -228,6 +228,24 @@ b1(%2: value): normal
   test("L4 call with the wrong argument count", () => {
     expectRule(pre(one(`b0(%0: value): normal\n  invoke callee=runtime(fn=rt0) args=[%0] normal=b1() unwind=none\nb1(%1: value): normal\n  return %1`)), "L4", "operandCount");
   });
+  test("L5 a true tag test proves bool on its then edge only (D213)", () => {
+    const text = (unboxIn: string) =>
+      one(`b0(%0: value): normal
+  %1 = tagTest %0, true${sp}
+  branch %1, b1(), b2(), none
+b1(): normal
+${unboxIn === "b1" ? `  %2 = unboxBool %0${sp}\n  %3 = boxBool %2${sp}\n  return %3` : "  return %0"}
+b2(): normal
+${unboxIn === "b2" ? `  %2 = unboxBool %0${sp}\n  %3 = boxBool %2${sp}\n  return %3` : "  return %0"}`);
+    assert.deepStrictEqual(pre(text("b1")), []);
+    expectRule(pre(text("b2")), "L5", "unproven");
+  });
+  test("L4 funcAddr names an existing function and gives raw (D214)", () => {
+    const text = (f: string) => one(`b0(%0: value): normal\n  %1 = funcAddr ${f}${sp}\n  return %0`);
+    assert.deepStrictEqual(pre(text("fn0")), []);
+    expectRule(pre(text("fn9")), "L4", "badRef");
+    expectRule(pre(one(`b0(%0: value): normal\n  %1 = funcAddr fn0${sp}\n  return %1`)), "L4", "operandType");
+  });
   test("L5 unbox without a tag test", () => {
     expectRule(pre(one(`b0(%0: value): normal\n  %1 = unboxInt32 %0${sp}\n  return %0`)), "L5", "unproven");
   });
@@ -764,6 +782,8 @@ b1(): normal
     for (const raw of invalid)
       assert.deepStrictEqual(withShape(`object(shape=shape0 slots=[immediate(raw=${raw})])`), [["L17", "notImmediate"]], `invalid ${raw.toString(16)}`);
     assert.deepStrictEqual(withShape("array(shape=shape0 elems=[cell(cell=static4)])"), [["L17", "badRef"]]);
+    assert.deepStrictEqual(withShape("array(shape=shape0 elems=[hole, immediate(raw=10), hole])"), []);
+    assert.deepStrictEqual(withShape("array(shape=shape0 elems=[immediate(raw=0)])"), [["L17", "notImmediate"]]);
   });
   test("L4 a staticCell op names an existing entry (D150)", () => {
     const text = one(`b0(%0: value): normal\n  %1 = staticCell static0${sp}\n  %2 = retain %1${sp}\n  return %2`);

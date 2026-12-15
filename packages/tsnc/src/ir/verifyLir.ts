@@ -1,6 +1,6 @@
 import type { LirDiagnostic, LirFuncDiagnostic, LirModuleDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
 import type { VerifyContext } from "./verifyHir.js";
-import type { LBlock, LFunc, LModule, LOp, LTerm, LType, StaticSlot, TagTest } from "./lir.js";
+import type { LBlock, LFunc, LModule, LOp, LTerm, LType, StaticElem, TagTest } from "./lir.js";
 import type { CellKind, IntrinsicDef } from "./tables.js";
 import { propKeyStrings, shapeStrings } from "./tables.js";
 import { CELL_KINDS } from "./tables.js";
@@ -24,6 +24,7 @@ export const opOperands = (op: LOp): readonly ValueId[] => {
     case "staticCell":
     case "icRead":
     case "allocStack":
+    case "funcAddr":
       return [];
     case "iarith":
     case "iarithOvf":
@@ -122,7 +123,13 @@ const UNBOX_NEEDS: Partial<Record<LOp["op"], readonly TagTest[]>> = {
 };
 
 const implied = (t: TagTest): readonly TagTest[] =>
-  t === "int32" || t === "double" ? [t, "number"] : t === "undefined" || t === "null" ? [t, "undefinedOrNull"] : [t];
+  t === "int32" || t === "double"
+    ? [t, "number"]
+    : t === "undefined" || t === "null"
+      ? [t, "undefinedOrNull"]
+      : t === "true"
+        ? [t, "bool"]
+        : [t];
 
 
 const RC_PRODUCERS: ReadonlySet<LOp["op"]> = new Set([
@@ -587,7 +594,7 @@ export const verifyStaticCells = (module: LModule): readonly LirModuleDiagnostic
   const cellOk = (id: number): boolean => id >= 0 && id < cells.length;
   const isString = (id: number): boolean => cells[id]?.k === "string";
   const shapeOk = (s: number): boolean => s >= 0 && s < module.shapes.length;
-  const slotsBad = (slots: readonly StaticSlot[]): StaticWhy | null => {
+  const slotsBad = (slots: readonly StaticElem[]): StaticWhy | null => {
     for (const slot of slots) {
       if (slot.k === "cell" && !cellOk(slot.cell)) return "badRef";
       if (slot.k === "immediate" && !isValidImmediate(slot.raw)) return "notImmediate";

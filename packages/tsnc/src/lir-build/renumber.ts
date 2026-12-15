@@ -10,6 +10,7 @@ const opValues = (op: LOp, v: (x: ValueId) => ValueId): LOp => {
     case "staticCell":
     case "icRead":
     case "allocStack":
+    case "funcAddr":
       return op;
     case "iarith":
     case "iarithOvf":
