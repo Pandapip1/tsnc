@@ -756,7 +756,7 @@ type LOp =
   | { op: "boxRef"; a: ValueId }                               // ref → value; ownership moves (no count change)
   | { op: "unboxInt32"; a: ValueId } | { op: "unboxF64"; a: ValueId } | { op: "unboxBool"; a: ValueId }
   | { op: "unboxRef"; a: ValueId; kinds: CellKind[] }          // value → ref; operand must be proven a cell of these kinds
-  | { op: "tagTest"; a: ValueId; test: "int32" | "double" | "number" | "cell" | "undefined" | "null" | "undefinedOrNull" | "bool" | "empty" }
+  | { op: "tagTest"; a: ValueId; test: "int32" | "double" | "number" | "cell" | "undefined" | "null" | "undefinedOrNull" | "bool" | "true" | "empty" }   // true: v == 0x7, a JS boolean branched on in one compare (D213); it implies bool
   | { op: "kindTest"; a: ValueId; kinds: CellKind[] }          // a: ref
   // memory
   | { op: "loadField"; base: ValueId; layout: LayoutId; field: number }   // borrowed result if RC-typed
@@ -776,6 +776,7 @@ type LOp =
   | { op: "alloc"; layout: LayoutId; shape: ValueId }           // → owned ref, every field uninitialised
   | { op: "allocVar"; layout: LayoutId; shape: ValueId; extra: ValueId } // variable-size tail (arrays, strings, envs)
   | { op: "allocStack"; layout: LayoutId }                     // → stack
+  | { op: "funcAddr"; func: FuncId }                           // D214: the function's code address → raw; L4 checks that the function exists
   | { op: "retain"; a: ValueId }                               // a: value or ref; result: owned copy (same bits)
   | { op: "release"; a: ValueId }                              // consumes a; may free, recursively releasing children
   | { op: "releaseReuse"; a: ValueId; layout: LayoutId }       // consumes a; → raw: its memory if it was unique, else null
@@ -806,6 +807,7 @@ Effects (LIR has no J: every call that may run JS is a terminator, section 5.4):
 | clearField, clearSlot | | | | | x (may free the old value) |
 | alloc, allocVar, allocReuse | owned | | x | | |
 | allocStack | unowned (stack) | | | | |
+| funcAddr | unowned (raw) | | | | |
 | retain | owned | | | | x (count) |
 | release, releaseReuse | consumes | | | | x (may free) |
 | callRuntimeNT, intrinsic | per declaration | | per declaration | per declaration | per declaration |
@@ -882,7 +884,7 @@ LIR has no frame states. HIR's `deopt` terminator is lowered to plain LIR code (
 | L14 | (D99, section 21.14) A `float` constant whose bits are a NaN is the canonical quiet NaN of its width (`0x7FF8000000000000` for `f64`, `0x7FC00000` for `f32`). |
 | L15 | (D104) No interior pointers in tracked address spaces: every `value` and `ref` holds a cell's start address or an immediate. Producers of RC types are only: function and block params, `alloc`, `allocVar`, `allocReuse`, `staticCell`, `valueConst`, `retain`, `box*`/`unboxRef`, RC-typed `loadField`/`loadSlot`/`loadRaw` (which read stored references), `loadRawOwned` (D199), call results, and `exnValue`. Tuple elements are never RC types (5.1, D262). No op turns a `raw` or integer into a `ref` or `value`; addresses inside cells (element storage, slot arrays) are always `raw`. |
 | L16 | (D90, D199) References enter and leave the heap, meaning cells (19.1), only through the barriered stores (`initField`, `storeField`, `storeSlot`, `storeElem` on RC-typed elements (D280), `clearField`, `clearSlot`); `storeRaw` never stores an RC-typed value. `loadRawOwned` and `storeRawOwned` (intrinsic modules only) load and store a counted reference in memory that is not a cell. `loadRawOwned` is `loadRaw` then `retain` (D167): the memory keeps its own count and the result is a new owned reference, so two loads from one address make two counts, never two owners of one. `storeRawOwned` consumes its value into the memory. For both, the address not being inside a cell is a precondition no verifier checks, and it rests on the runtime's code. |
-| L17 | (D150) `LModule.staticCells` is well formed (section 24.1): one `string` cell per distinct string, every `ShapeId`, `RuntimeFnId` and `StaticCellId` names an existing entry, the cells a template object names are `string` cells, and `immediate` slots hold a valid D30 value: a canonical double, an int32, `null`, `undefined`, `true` or `false` (not `empty` or `deleted`; SC1 may allow `empty` holes). Checked once per module; diagnostics name the table index. A `staticCell` op names an existing entry (L4). |
+| L17 | (D150) `LModule.staticCells` is well formed (section 24.1): one `string` cell per distinct string, every `ShapeId`, `RuntimeFnId` and `StaticCellId` names an existing entry, the cells a template object names are `string` cells, and `immediate` slots hold a valid D30 value: a canonical double, an int32, `null`, `undefined`, `true` or `false` (not `empty` or `deleted`; a hole in a static array is its own `hole` element, D216). Checked once per module; diagnostics name the table index. A `staticCell` op names an existing entry (L4). |
 | L18 | (D128) Every `StringId` in the LIR tables is in the global string table passed beside the module: a `SourceFile`'s `path`, `package` and `version`; a shape's builtin prototype name, its string property keys and its origin's type name, transition key or builtin name; an IC site's string key; a `string` static cell's string; a runtime function's name. Checked once per module; diagnostics name the table and index. |
 
 ### 5.8 Text form (LIR)
@@ -1120,6 +1122,8 @@ Generic ops (`binary`, `getProp`, `call`, `toNumber`, `dyn*`, `getIterator`, ...
 
 Fields that are not values are passed in field order: a property name, and the name of `globalLoad`/`globalStore`, as the `staticCell` of its `string` cell; an index key as the `valueConst` of that number (section 3.1: int32 below 2³¹, a double from there up); a boolean (`strict`, `typeofContext`) as an `int 1`. `call` passes the D61 generic register convention: callee, `this`, `argc`, `a₀`…`a₃` (undefined when absent) and `rest`.
 
+Runtime functions are declared by rows in the intrinsics table's vocabulary (D211): `params: MachineOrJs[]`, `result: MachineOrJs | null` and effects `throws`, `callsJs`, `allocates`, `reads`, `writes`. Lowering converts a row to its LIR `RuntimeFn`: each parameter becomes a borrowed parameter of the matching LIR type, the result is owned, and `throws` and `callsJs` become `mayThrow` and `mayCallJs`. The runtime's compiled bodies are checked against the same rows.
+
 The call is an `invoke` exactly when the runtime function's declaration says it may throw or run JS, and `callRuntimeNT` otherwise (section 21.3). The `invoke`'s normal block takes the result as its first parameter (section 21.8). For `unary` and `binary` the operator picks the function:
 
 | Operator | Runtime function |
@@ -1145,6 +1149,7 @@ Pure HIR₀ ops that are not JS operations:
 | `intrinsic` with a `lop` lowering (D164) | the template's LIR op, each argument index replaced by that operand of the call; an unbox row (`unboxInt32`, `unboxF64`, `unboxBool`, `unboxRef`) is not yet implemented (D126) until a branch can give it the tag proof L5 needs |
 | `intrinsic` with a `c` lowering (D168) | `invoke` of the `External` named by the C symbol (one row per symbol, parameters borrowed, `mayThrow` from the row's effects); the normal block takes the result; a `never` row's block ends in `trap` |
 | `unreachable` | `trap unreachable` |
+| `branch c then else` | `tagTest c true`, then `branch` on it (D213); each edge passes the target's phi values for that edge |
 
 ### 9.2 Speculated ops
 
@@ -1169,8 +1174,8 @@ Each JS function `f` becomes:
 
 | LIR function | Signature | Used by |
 |---|---|---|
-| `f.direct` | `(closure: ref borrowed, this: value, p₀ … pₙ₋₁: value or unboxed per speculation) → value` | `callKnown` with a matching argument count |
-| `f.generic` | `(closure: ref borrowed, this: value owned, newTarget: value owned, argc: i32, a₀ a₁ a₂ a₃: value owned, rest: value owned) → value` (D249) | every call through a closure; adapts to `f.direct` (fills missing params with undefined, builds `arguments`/rest from the extra args) |
+| `f.direct` | `(closure: ref borrowed, this: value, newTarget: value borrowed, p₀ … pₙ₋₁: value or unboxed per speculation) → value` (D212) | `callKnown` with a matching argument count |
+| `f.generic` | `(closure: ref borrowed, this: value borrowed, newTarget: value borrowed, argc: i32, a₀ a₁ a₂ a₃: value, rest: value) → value` | every call through a closure; adapts to `f.direct` (fills missing params with undefined, builds `arguments`/rest from the extra args) |
 | `f.twin` | `(resume: i32, s₀ … sₘ₋₁: owned) → value`, where the sᵢ are the union of the live values of the resume points that deopt sites use (D85) | deopt sequences only (section 9.7) |
 | `f.coro` | coroutine body (generators, async) | the generator/async runtime |
 
@@ -1498,7 +1503,7 @@ Each linked image may hold several concatenated frame-map blobs (one per object 
 
 ### 13.6 Symbols
 
-Itanium mangling with the package name as the namespace (D23, D36): `_ZN<len><package><len><module path parts>...<len><name>E<params>`. Internal LIR functions (`.direct`, `.generic`, `.deopt`, `.coro`) get a fixed suffix inside the name part so the C++-visible export (section 14.3) is the only symbol with the plain name. On ELF targets each package library's symbols get an ELF symbol version named after the package version, through the version script tsm passes to the linker (D68); this is a link step, and the IR carries only the package and version of each function's module, as `SourceFile.package` and `SourceFile.version` of the function's `span.file`. A static link of two versions of one package is a link error (D68). The exact grammar belongs to the C++ header generator, not to this document.
+Itanium mangling with the package name as the namespace (D23, D36): `_ZN<len><package><len><module path parts>...<len><name>E<params>`. Internal LIR functions (`.direct`, `.generic`, `.deopt`, `.coro`) get a fixed suffix inside the name part so the C++-visible export (section 14.3) is the only symbol with the plain name. An internal JS entry's name part is `<name>.<entry>.<FuncId>`, so same-named functions in one file get distinct symbols, and its parameters are always `v` (D215): `_ZN3app3src4main12fib.direct.3Ev` for `fib`, FuncId 3, in `src/main.ts` of package `app`. The module path parts are `SourceFile.path` without its extension, split at `/`. On ELF targets each package library's symbols get an ELF symbol version named after the package version, through the version script tsm passes to the linker (D68); this is a link step, and the IR carries only the package and version of each function's module, as `SourceFile.package` and `SourceFile.version` of the function's `span.file`. A static link of two versions of one package is a link error (D68). The exact grammar belongs to the C++ header generator, not to this document.
 
 ---
 
@@ -2085,6 +2090,7 @@ The realm (the global object, the intrinsic prototypes and constructors, the bui
 
   ```ts
   type StaticSlot = { k: "immediate"; raw: bigint } | { k: "cell"; cell: StaticCellId };
+  type StaticElem = StaticSlot | { k: "hole" };                     // D216: an array element may be a hole (empty)
   type CookedEntry = { k: "string"; cell: StaticCellId } | { k: "undefined" };
   type StaticCell =
     | { k: "string"; s: StringId }                                   // one per distinct string per module
@@ -2092,10 +2098,10 @@ The realm (the global object, the intrinsic prototypes and constructors, the bui
     | { k: "templateObject"; cooked: CookedEntry[]; raw: StaticCellId[] }   // raw: string cells
     | { k: "object"; shape: ShapeId; slots: StaticSlot[] }
     | { k: "function"; shape: ShapeId; runs: RuntimeFnId; slots: StaticSlot[] }
-    | { k: "array"; shape: ShapeId; elems: StaticSlot[] };
+    | { k: "array"; shape: ShapeId; elems: StaticElem[] };
   ```
 
-  Rule L17 checks the table: each string appears in at most one `string` cell; every `ShapeId`, `RuntimeFnId` and `StaticCellId` names an existing entry; the cells a template object names (its `raw` entries and its cooked `string` entries) are `string` cells; an `immediate` slot holds a valid D30 value (section 3.1): a canonical double, an int32, `null`, `undefined`, `true` or `false`, never a reserved pattern, a non-canonical NaN, `empty` or `deleted` (whether a static array may hold an `empty` hole is SC1; until then it is rejected). Rule L18 checks that every `StringId` in the LIR tables is in the global string table (D128).
+  Rule L17 checks the table: each string appears in at most one `string` cell; every `ShapeId`, `RuntimeFnId` and `StaticCellId` names an existing entry; the cells a template object names (its `raw` entries and its cooked `string` entries) are `string` cells; an `immediate` slot holds a valid D30 value (section 3.1): a canonical double, an int32, `null`, `undefined`, `true` or `false`, never a reserved pattern, a non-canonical NaN, `empty` or `deleted` (a static array's hole is a `hole` element, never an `empty` immediate, D216). Rule L18 checks that every `StringId` in the LIR tables is in the global string table (D128).
 - **Counts (D153).** The `static` bit means an infinite count. The rcword count is never read or written: `retain` and `release` test the `static` bit and do nothing (section 13.2). A static cell is never freed, never an ORC candidate, and never counted by the census or by `liveCells()` (19.6).
 - Its rcword carries the D88 allocation-site id of the `builtin` allocation site it stands for (section 16.2, `AllocSiteRef.builtin`), or of the literal's site for strings and template objects, so the allocation-site map (19.4) gives each of its fields a `HeapLoc` like any other cell's.
 - **Read-only or writable.** A static cell goes in a read-only section exactly when no word of it can be written at run time: its kind is `stringFlat8`, `stringFlat16`, `bigint` or `symbol`, or it is a template object (frozen, section 4.3). Any field of such a cell that the runtime would otherwise fill lazily (for example a string hash, if the layout has one) is filled by the compiler in the image. Every other static cell (realm objects, built-in functions, static shapes) goes in a writable section.
