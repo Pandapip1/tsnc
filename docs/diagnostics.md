@@ -40,6 +40,7 @@ tsnc has its own early-error pass, `packages/tsnc/src/early-errors/`, written ag
 | module | clauses |
 | --- | --- |
 | `lexical.ts` | identifier names, numeric and string literals, regular expression literals, template literals |
+| `regexp/` | regular expression literals: IsValidRegularExpressionLiteral and ParsePattern (`index.ts`), the Pattern grammar of 22.2.1 with the Annex B.1.2 changes (`parser.ts`, parse tree in `syntax.ts`), the 22.2.1.1 and B.1.2 early errors by production (`early-errors.ts`), the static semantics they use (`static-semantics.ts`), the Unicode property tables of 22.2.2.9 (`properties.ts`) and IdentifierStartChar / IdentifierPartChar (`identifiers.ts`) |
 | `expressions.ts` | identifiers, object initializer, left-hand-side expressions, `super`, meta properties, import calls, update, `delete`, `**`, `??`, assignment, destructuring assignment, `yield` and `await` |
 | `statements.ts` | block, `let`/`const`/`using`, binding patterns, statement positions, `if` (with Annex B function clauses), loops, `for-in`/`for-of` (with Annex B initializers), `continue`, `break`, `return`, `with`, `switch`, labels, `try` (with Annex B catch `var`) |
 | `functions.ts` | parameter lists, function, arrow, method, generator and async definitions, class definitions and static blocks |
@@ -49,9 +50,29 @@ tsnc has its own early-error pass, `packages/tsnc/src/early-errors/`, written ag
 
 `--goal=script|module|commonjs` sets the goal of every file (D194); without it, each file's goal follows Node's rules (D174, `packages/tsnc/src/goal.ts`): `.mjs` and `.mts` files and files under a `"type": "module"` package.json are modules; `.cjs` and `.cts` files and files under `"type": "commonjs"` are CommonJS; other files are modules when they contain syntax that only ESM allows, as Node's syntax detection decides (import or export declarations, `import.meta`, top-level `await`, or a top-level `let`, `const` or `class` declaration of a CommonJS wrapper name: `require`, `module`, `exports`, `__filename`, `__dirname`), and CommonJS otherwise. tsnc gives TypeScript the same goal through `setExternalModuleIndicator`, so TypeScript's notion of module code matches. CommonJS code is checked as the body of Node's wrapper function `(exports, require, module, __filename, __dirname)`. Strictness follows the file kind (D147): `.ts`, `.mts` and `.cts` files are strict; JavaScript files follow the spec (module code, `"use strict"` directives, class bodies). No tsconfig option is read for either.
 
-Each early error is an `error` with `code: null`, `negative: {"phase": "parse", "type": "SyntaxError"}`, and a first note naming its clause with a link to `https://tc39.es/ecma262/#<clause id>`. Regular expression patterns are checked by the RegExp parser of the engine running tsnc (ParsePattern), after the pass checks the flags itself.
+Each early error is an `error` with `code: null`, `negative: {"phase": "parse", "type": "SyntaxError"}`, and a first note naming its clause with a link to `https://tc39.es/ecma262/#<clause id>`. Regular expression literals are checked by the pass itself, never by the RegExp engine running tsnc: the flags by IsValidRegularExpressionLiteral, the pattern by ParsePattern with the Annex B grammar in non-Unicode mode (including the re-parse with [+NamedCaptureGroups] when the pattern has a group name). A pattern that does not match the grammar cites `sec-patterns` (u or v flag) or `sec-regular-expressions-patterns` (neither), an early error cites `sec-patterns-static-semantics-early-errors` or `sec-patterns-static-semantics-early-errors-annexb`, and `u` with `v` cites `sec-parsepattern`. The span of each is the offending part of the pattern.
 
 The pass owns each early error (D132). A TypeScript diagnostic whose code is in the table below or is one of the ambiguous codes becomes a note under the innermost tsnc error whose span contains it (D172), keeping its TS code (`= note[TS1101]: ...` in the human format) instead of being reported on its own.
+
+### Unicode data (EE8, D182, D203)
+
+The Unicode data comes from the engine running tsnc, through one typed interface, `UnicodeData` in `regexp/unicode.ts`. Nothing is pinned or generated in the repository, and there is no addon or ICU binding:
+
+- UnicodeIDStart and UnicodeIDContinue (identifier names with escapes, capture group names) are membership tests against `/^\p{ID_Start}$/u` and `/^\p{ID_Continue}$/u`.
+- A General_Category, Script or Script_Extensions value (`\p{Name=Value}`, and a lone `\p{Value}` as a General_Category value) is valid when `\p{<canonical property name>=<value>}` compiles under `u`.
+- Property names and their aliases are the spec's own tables (table-nonbinary-unicode-properties, table-binary-unicode-properties, table-binary-unicode-properties-of-strings), kept in `regexp/properties.ts`.
+
+The grammar and every early-error rule are tsnc's own; only these answers come from the engine. Under Node (stage 1) the results depend on how that Node was built and on the ICU and Unicode version it carries (`process.versions.icu`, `process.versions.unicode`). Self-hosted, the same calls go to tsnc's runtime, so the results depend on the system ICU.
+
+### Reproducing the RegExp results
+
+Three tools in `tools/regexp-proof/` check the pattern checker after `npm run build`, run from the repository root against test262 e4a5a93:
+
+- `node tools/regexp-proof/scan.ts <test262 checkout> [-v] [directories...]` runs the pass alone over test262's RegExp tests (default `test/built-ins/RegExp` and `test/language/literals/regexp`) and counts negative tests it misses and valid tests it flags, separating tests TypeScript's parser already rejects (the CLI reports those as parse-phase SyntaxErrors); `-v` lists them.
+- `node tools/regexp-proof/differential.ts <test262 checkout>` compares every distinct regular expression literal and string-literal `RegExp(...)` pattern in test262 with the verdict of the RegExp engine running the tool. Result on Node 26.13 (Unicode 17): 5749 patterns, all agree.
+- `node tools/regexp-proof/fuzz.ts <count> <seed>` does the same for random patterns built from regex-significant pieces, each without flags and with `u` and `v`. Result for `1000000 1` on Node 26.13: 3,000,000 checks, no disagreement (44 s on edamame).
+
+The engine running the tools is the reference for these checks. tsnc consults the engine only for the Unicode data above, never for the grammar or the early-error rules.
 
 ## Negative tests
 

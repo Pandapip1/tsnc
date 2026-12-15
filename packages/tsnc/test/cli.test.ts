@@ -295,6 +295,41 @@ describe("tsnc CLI", () => {
     assert.deepEqual(negatives, []);
   });
 
+  test("the early-error pass checks regular expression patterns with the spec grammar, citing each rule's clause", async () => {
+    await expectRules("early-regexp.ts", "export {};\n", [
+      ["sec-patterns", "const r0 = /]/u;"],
+      ["sec-regular-expressions-patterns", "const r1 = /a**/;"],
+      ["sec-parsepattern", "const r2 = /a/uv;"],
+      ["sec-patterns-static-semantics-early-errors", "const r3 = /a{2,1}/;"],
+      ["sec-patterns-static-semantics-early-errors", "const r4 = /(?<a>x)(?<a>y)/;"],
+      ["sec-patterns-static-semantics-early-errors", "const r5 = /(?<a>x)\\k<b>/;"],
+      ["sec-patterns-static-semantics-early-errors", "const r6 = /(a)\\2/u;"],
+      ["sec-patterns-static-semantics-early-errors", "const r7 = /(?i-i:a)/;"],
+      ["sec-patterns-static-semantics-early-errors", "const r8 = /[z-a]/;"],
+      ["sec-patterns-static-semantics-early-errors", "const r9 = /[\\d-z]/u;"],
+      ["sec-patterns-static-semantics-early-errors", "const r10 = /(?<\\u0030>.)/;"],
+      ["sec-patterns-static-semantics-early-errors", "const r11 = /\\p{Script=Foo}/u;"],
+      ["sec-patterns-static-semantics-early-errors", "const r12 = /\\p{RGI_Emoji}/u;"],
+      ["sec-patterns-static-semantics-early-errors", "const r13 = /[^\\q{ab}]/v;"],
+      ["sec-patterns-static-semantics-early-errors", "const r14 = /[z-a]/v;"],
+      ["sec-patterns-static-semantics-early-errors-annexb", "const r15 = /{1}/;"],
+      ["sec-regular-expressions-patterns", "const r16 = /(?<a/;"],
+    ]);
+  });
+
+  test("regular expression patterns valid under Annex B and the v flag are not early errors", async () => {
+    const { cwd, input } = await ownProject(
+      "regexp-valid.ts",
+      [
+        "export const patterns = [/a{/, /]/, /\\8/, /[\\d-a]/, /\\c/, /(?<a>x)|(?<a>y)/, /\\k/, /(?<𝒜>.)\\k<𝒜>/u,",
+        "  /\\p{scx=Hira}\\p{Script_Extensions=Latn}/u, /[\\p{RGI_Emoji}--\\q{x}]/v, /[^\\q{a|b}]/v, /(?i-m:a)/];",
+      ].join("\n") + "\n",
+    );
+    const result = run(cwd, [input, "--error-format=json"]);
+    const early = jsonLines(result.stderr).map(record).filter((diagnostic) => clauseOf(diagnostic) !== null);
+    assert.deepEqual(early, []);
+  });
+
   test("a TypeScript diagnostic at an early error's span becomes a note under it (D132)", async () => {
     const { cwd, input } = await ownProject("nested.ts", "export {};\nfunction f(eval: number) { return eval; }\n");
     const result = run(cwd, [input, "--error-format=json"]);
