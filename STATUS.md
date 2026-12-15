@@ -21,6 +21,7 @@ Questions in docs/questions-pending.md, each with options and a recommendation:
 - GL1a, GL1b, GL1c how the TypeScript fork learns a file's goal.
 - CV7 Windows under the condvar interface; CV8 libc calls that block.
 - WA1 wasm32 against D63 and D97.
+- TC3 JS-to-JS tail calls under D239; RA2 and RA2b ownership in runtime rows; HT2 object hints until U3; PC1, PC2 Perceus reuse and edge copies; PT1 to PT4 the page table.
 - EM1 stage output names; EG1 when e2e joins the merge gate; RC5 the rcword's type in D204.
 - AB1 allocation-site ids; AB2 allocation rows; AB3 barrier rows; AB4 shape cell layout and CellKind numbering; AB5 count-overflow rows.
 
@@ -29,14 +30,14 @@ Questions in docs/questions-pending.md, each with options and a recommendation:
 | Part | State | Waits on |
 | --- | --- | --- |
 | U1a intrinsics | landed; follow-ups for D204, D217, D227 rows | RW2, FA1, NB1 |
-| U1b frontend to HIR₀ | running | MS1, NC1, RS1 |
-| U1c HIR₀ to LIR-pre | on main in part; follow-ups running | MS1 part 3 |
-| U1d Perceus | running | nothing |
+| U1b frontend to HIR₀ | a3e542b, held on HT2 | HT2; MS1, NC1, RS1 |
+| U1c HIR₀ to LIR-pre | `u1c-lir-follow` 0ccc67f: 309/309, held on RA2 and an EMPTY_BITS fix | RA2 (RA2b), TC3, MS1 part 3 |
+| U1d Perceus | `u1d-perceus` 76a0eeb: 328/328, in review, held on PC1 and PC2 | PC1, PC2 |
 | U1e LLVM emission | running | WA1 (wasm32 only), AB1 to AB5 (allocation, barrier, shapes) |
-| U1f runtime core | running; D204 commit e54514d passed 301/301, in review | RS1, RW2, FA1, NB1, AB2 to AB5 |
+| U1f runtime core | 12c7851 passed review, held on RC5; `u1f-pages` raised PT1 to PT4 | RC5, PT1 to PT4, RS1, RW2, FA1, NB1, AB2 to AB5 |
 | U1g collector | ready | RW2, FA1 |
 | U1h shim and link | running | CV7 (Windows), CV8 |
-| U1i e2e runner | built: 6 programs, 0/6 natively, 6/6 under Node | nothing |
+| U1i e2e runner | 5635c41 passed review, held on EM1 and EG1 (6 programs: 0/6 natively, 6/6 under Node) | EM1, EG1 |
 
 ## Landed on main (all reviewed)
 
