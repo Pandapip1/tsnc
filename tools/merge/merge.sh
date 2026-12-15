@@ -75,7 +75,7 @@ drop_queue() {
 
 job="9$(date +%s)-tsnc-merge-$(printf '%s' "$branch" | tr -c 'A-Za-z0-9\n' '-' | tr 'A-Z' 'a-z' | cut -c1-40)"
 {
-  printf '#!/bin/sh\n# QD_MEM_MB=3000\n# QD_THREADS=4\n# QD_EST_MIN=3\n# QD_LIMIT_MIN=15\n# QD_PAUSE=rerun\nset -eu\n'
+  printf '#!/bin/sh\n# QD_MEM_MB=3000\n# QD_THREADS=4\n# QD_EST_MIN=5\n# QD_LIMIT_MIN=15\n# QD_PAUSE=rerun\nset -eu\n'
   printf 'remote=%s\nqueue=%s\ncommit=%s\n' "$(sq "$test_remote")" "$(sq "$queue")" "$commit"
   cat "$here/job.sh"
 } > "$work/job.sh"
@@ -88,6 +88,10 @@ submission=$(ssh -o BatchMode=yes "$host" "date -u +%Y-%m-%dT%H:%M:%SZ && $qd/qs
 }
 since=$(printf '%s\n' "$submission" | sed -n 1p)
 submitted=$(printf '%s\n' "$submission" | sed -n 2p)
+if ! printf '%s\n' "$since" | grep -Eqx '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'; then
+  echo "merge: $host did not report a UTC time before submitting (got: $since); the job may still run in qd as $submitted; main is unchanged" >&2
+  exit 3
+fi
 name=$(basename "$submitted" .sh)
 echo "merge: queued $name; waiting for its result (qd admits it when memory and CPU allow)" >&2
 result=$(ssh -o BatchMode=yes "$host" "$qd/qwait --since $since $(sq "$name")") || {
