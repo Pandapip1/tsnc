@@ -7,10 +7,20 @@
     let
       systems = [ "aarch64-darwin" "x86_64-darwin" "aarch64-linux" "x86_64-linux" ];
       forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      llvmFor = pkgs:
+        (pkgs.llvmPackages_23.libllvm.override {
+          devExtraCmakeFlags = [ (pkgs.lib.cmakeFeature "LLVM_TARGETS_TO_BUILD" "X86;AArch64") ];
+        }).overrideAttrs (old: {
+          patches = old.patches ++ [ ./nix/llvm/coro-frame-maps.patch ];
+        });
     in {
+      packages = forAll (pkgs: {
+        llvm = llvmFor pkgs;
+      });
+
       devShells = forAll (pkgs:
         let
-          llvm = pkgs.llvmPackages_23;
+          llvm = llvmFor pkgs;
         in {
           default = pkgs.mkShell {
             packages = [
@@ -21,7 +31,7 @@
               pkgs.libxml2
               pkgs.zlib
             ];
-            LLVM_DIR = "${llvm.llvm.dev}/lib/cmake/llvm";
+            LLVM_DIR = "${llvm.dev}/lib/cmake/llvm";
           };
         });
     };

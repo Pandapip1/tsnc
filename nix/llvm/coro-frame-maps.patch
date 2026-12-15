@@ -1,0 +1,1302 @@
+diff --git a/docs/Coroutines.md b/docs/Coroutines.md
+index eba5d458c0..241c075aff 100644
+--- a/docs/Coroutines.md
++++ b/docs/Coroutines.md
+@@ -1658,6 +1658,9 @@ default label.
+ If suspend intrinsic is marked as final, it can consider the `true` branch
+ unreachable and can perform optimizations that can take advantage of that fact.
+ 
++A `"coro-suspend-id"` operand bundle gives the suspend point an id that is
++recorded in the coroutine's {ref}`frame map<coro frame maps>`.
++
+ (coro.save)=
+ 
+ #### 'llvm.coro.save' Intrinsic
+@@ -2119,8 +2122,47 @@ or deallocations that may be guarded by `@llvm.coro.alloc` and `@llvm.coro.free`
+ CoroAnnotationElidePass performs the heap elision when possible. Note that for
+ recursive or mutually recursive functions this elision is usually not possible.
+ 
++### "coro-frame-map"
++
++The `"coro-frame-map"` function attribute on a switched-resume coroutine asks
++CoroSplit to describe, for each suspend point, which frame slots hold pointers
++in the listed address spaces. Its value is a comma-separated list of address
++spaces:
++
++```llvm
++define ptr @f(ptr addrspace(1) %p) presplitcoroutine "coro-frame-map"="1" {
++```
++
++See {ref}`Coroutine Frame Maps<coro frame maps>`. The attribute has no effect
++on other lowerings.
++
+ ## Metadata
+ 
++### '`coro.frame.map`' Metadata
++
++CoroSplit attaches `coro.frame.map` metadata to the resume function of a
++switched-resume coroutine that has the `"coro-frame-map"` attribute. It has
++the form:
++
++```text
++define internal fastcc void @f.resume(ptr %frame) !coro.frame.map !0
++
++!0 = !{ptr @f.destroy, i64 <frame size>, i64 <frame alignment>,
++       i64 <index offset>, i64 <index size>, i64 <promise offset>,
++       !1, !2, ...}
++!1 = !{i32 <suspend id>, !3, ...}
++!3 = !{i64 <offset>, i32 <address space>, i64 <size>}
++```
++
++The first six operands are the destroy function, the frame size and alignment,
++the byte offset and store size of the suspend index field, and the byte
++offset of the promise, or `null` if there is none. They are followed by one
++node per suspend index, in index order. Each starts with the suspend point's
++`"coro-suspend-id"`, or `null` if it has none, followed by one node per
++tracked frame slot live across that suspend point: its byte offset from the
++start of the frame, its address space and its size in bytes. The code
++generator emits this metadata as the frame map section.
++
+ ### '`coro.outside.frame`' Metadata
+ 
+ `coro.outside.frame` metadata may be attached to an alloca instruction to
+@@ -2136,6 +2178,98 @@ node must be empty.
+ !0 = !{}
+ ```
+ 
++(coro frame maps)=
++
++## Coroutine Frame Maps
++
++A collector that scans suspended coroutine frames, such as a garbage
++collector or a reference-counting cycle collector, needs to know which frame
++slots hold references. A switched-resume coroutine with the
++`"coro-frame-map"` attribute gets a frame map that answers this per suspend
++point.
++
++### What is recorded
++
++After the frame layout is fixed, CoroSplit records for each suspend index the
++frame slots that hold a pointer in one of the listed address spaces and that
++are live across that suspend point:
++
++- A value spilled to the frame is recorded at a suspend point when one of its
++  uses can be reached from the suspend point without passing through its
++  definition again. A spilled value of struct, array or vector type gives one
++  slot per tracked pointer it contains.
++- An alloca placed in the frame is recorded at every suspend point where it
++  may be alive according to its lifetime markers, or at every suspend point if
++  it has none, with one slot per tracked pointer its allocated type contains.
++  The frontend must keep such an alloca's tracked pointers valid (or null)
++  while it is alive.
++- The promise is not recorded as slots. Its offset is given separately.
++
++Every recorded slot is taken to hold a pointer to the start of an object, or
++null. A frontend that tracks an address space must not keep pointers into the
++middle of an object in it.
++
++Allocas that share a frame slot because their lifetimes do not overlap are
++recorded only at the suspend points where they are alive, so a slot that
++holds a tracked pointer at one suspend point and other data at another is
++recorded only at the first.
++
++### Finding the record of a frame
++
++The switch ABI stores the resume function at offset 0 of the frame and stores
++null there when the coroutine reaches its final suspend point. A collector
++reads that pointer, looks up the frame map record whose resume function
++address matches, reads the suspend index at the index offset (the low
++`ceil(log2(number of suspend points))` bits of `IndexSize` bytes, at least 1)
++and visits the slots of that suspend index. A coroutine that is running has no
++meaningful suspend index.
++
++### Section format
++
++The code generator emits the frame map of each coroutine, a header followed by
++one record, into the frame map section: on ELF `llvm_coroframemaps`, a C
++identifier, so linkers define `__start_` and `__stop_` symbols for it; on
++Mach-O `__LLVM,__coroframemap`; on COFF `.crfmap`. On ELF every resume function
++gets its own section, linked to the function with `SHF_LINK_ORDER`, so a
++linker that discards the function also discards its frame map; on COFF a
++resume function in a COMDAT gets an associative section. The data is in target
++byte order and naturally aligned, and every part is a multiple of 8 bytes
++long, so a linked section is a sequence of blocks:
++
++```text
++Header {
++  uint8  : Version = 1
++  uint8  : Reserved = 0
++  uint16 : Reserved = 0
++  uint32 : NumCoroutines
++}
++CoroRecord[NumCoroutines] {
++  uint64 : ResumeFnAddress
++  uint64 : DestroyFnAddress
++  uint32 : FrameSize
++  uint32 : FrameAlign
++  uint32 : IndexOffset
++  uint8  : IndexSize
++  uint8  : Reserved = 0
++  uint16 : NumSuspends
++  uint32 : PromiseOffset    // UINT32_MAX if there is no promise
++  uint32 : Reserved = 0
++  SuspendRecord[NumSuspends] {
++    uint16 : NumSlots
++    uint16 : Reserved = 0
++    uint32 : SuspendId      // UINT32_MAX if there is no id
++    Slot[NumSlots] {
++      uint32 : Offset
++      uint16 : AddrSpace
++      uint16 : Size
++    }
++  }
++}
++```
++
++Addresses are zero-extended to 64 bits on targets with smaller pointers. The
++final suspend point is included with the slots live there.
++
+ ## Areas Requiring Attention
+ 1. When coro.suspend returns -1, the coroutine is suspended, and it's possible
+    that the coroutine has already been destroyed (hence the frame has been freed).
+diff --git a/docs/LangRef.md b/docs/LangRef.md
+index 61d23eeee3..bd96707a01 100644
+--- a/docs/LangRef.md
++++ b/docs/LangRef.md
+@@ -3406,6 +3406,23 @@ value of its first argument instead of calling the specified function
+ or intrinsic. This is achieved with `PATCHINST` relocations on the
+ target instructions (see the AArch64 psABI for details).
+ 
++(coro_suspend_id)=
++
++#### Coroutine Suspend Id Operand Bundles
++
++A `"coro-suspend-id"` operand bundle is only valid on a call to the
++`llvm.coro.suspend` intrinsic. It must contain exactly one `i32` constant
++other than -1, which the frontend chooses to identify the suspend point. The
++id is recorded in the coroutine's frame map; see
++{ref}`Coroutine Frame Maps<coro frame maps>`. For example:
++
++```llvm
++%s = call i8 @llvm.coro.suspend(token %save, i1 false) ["coro-suspend-id"(i32 7)]
++```
++
++A suspend point that a transformation duplicates keeps its id, so one id may
++name several suspend points.
++
+ (moduleasm)=
+ 
+ ### Module-Level Inline Assembly
+diff --git a/include/llvm/CodeGen/AsmPrinter.h b/include/llvm/CodeGen/AsmPrinter.h
+index 335bf9de9a..9c71da8008 100644
+--- a/include/llvm/CodeGen/AsmPrinter.h
++++ b/include/llvm/CodeGen/AsmPrinter.h
+@@ -496,6 +496,10 @@ public:
+ 
+   void emitRemarksSection(remarks::RemarkStreamer &RS);
+ 
++  /// Emits the frame map of the current function, if it is the resume
++  /// function of a coroutine with one.
++  void emitCoroFrameMap();
++
+   /// Emits a label as reference for PC sections.
+   void emitPCSectionsLabel(const MachineFunction &MF, const MDNode &MD);
+ 
+diff --git a/include/llvm/IR/FixedMetadataKinds.def b/include/llvm/IR/FixedMetadataKinds.def
+index cb6ebfb5c0..461e91b49c 100644
+--- a/include/llvm/IR/FixedMetadataKinds.def
++++ b/include/llvm/IR/FixedMetadataKinds.def
+@@ -66,4 +66,5 @@ LLVM_FIXED_MD_KIND(MD_unique_id, "guid", 51)
+ LLVM_FIXED_MD_KIND(MD_mem_cache_hint, "mem.cache_hint", 52)
+ LLVM_FIXED_MD_KIND(MD_block_uniformity_profile, "block.uniformity.profile", 53)
+ LLVM_FIXED_MD_KIND(MD_callgraph, "callgraph", 54)
++LLVM_FIXED_MD_KIND(MD_coro_frame_map, "coro.frame.map", 55)
+ 
+diff --git a/include/llvm/IR/LLVMContext.h b/include/llvm/IR/LLVMContext.h
+index ced9b92275..542c2ebb33 100644
+--- a/include/llvm/IR/LLVMContext.h
++++ b/include/llvm/IR/LLVMContext.h
+@@ -100,7 +100,8 @@ public:
+     OB_kcfi,                   // "kcfi"
+     OB_convergencectrl,        // "convergencectrl"
+     OB_deactivation_symbol,    // "deactivation-symbol"
+-    OB_LastBundleID = OB_deactivation_symbol
++    OB_coro_suspend_id,        // "coro-suspend-id"
++    OB_LastBundleID = OB_coro_suspend_id
+   };
+ 
+   /// getMDKindID - Return a unique non-zero ID for the specified metadata kind.
+diff --git a/include/llvm/MC/MCObjectFileInfo.h b/include/llvm/MC/MCObjectFileInfo.h
+index 379c4e9094..049f8cb06e 100644
+--- a/include/llvm/MC/MCObjectFileInfo.h
++++ b/include/llvm/MC/MCObjectFileInfo.h
+@@ -169,6 +169,9 @@ protected:
+   /// FaultMap section.
+   MCSection *FaultMapSection = nullptr;
+ 
++  /// Coroutine frame map section.
++  MCSection *CoroFrameMapSection = nullptr;
++
+   /// Remarks section.
+   MCSection *RemarksSection = nullptr;
+ 
+@@ -361,6 +364,7 @@ public:
+ 
+   MCSection *getStackMapSection() const { return StackMapSection; }
+   MCSection *getFaultMapSection() const { return FaultMapSection; }
++  MCSection *getCoroFrameMapSection() const { return CoroFrameMapSection; }
+   MCSection *getRemarksSection() const { return RemarksSection; }
+ 
+   MCSection *getCallGraphSection(const MCSection &TextSec) const;
+diff --git a/include/llvm/Transforms/Coroutines/CoroShape.h b/include/llvm/Transforms/Coroutines/CoroShape.h
+index 534e63f28d..ac8f4173df 100644
+--- a/include/llvm/Transforms/Coroutines/CoroShape.h
++++ b/include/llvm/Transforms/Coroutines/CoroShape.h
+@@ -16,6 +16,7 @@
+ #include "llvm/IR/PassManager.h"
+ #include "llvm/Support/Compiler.h"
+ #include "llvm/Transforms/Coroutines/CoroInstr.h"
++#include <optional>
+ 
+ namespace llvm {
+ 
+@@ -63,6 +64,30 @@ struct Shape {
+   // Values invalidated by replaceSwiftErrorOps()
+   SmallVector<CallInst *, 2> SwiftErrorOps;
+ 
++  /// A frame slot that holds a pointer in one of the address spaces named by
++  /// the "coro-frame-map" attribute.
++  struct FrameMapSlot {
++    uint64_t Offset;
++    unsigned AddrSpace;
++    uint64_t Size;
++  };
++
++  /// The tracked slots live across one suspend point, and the suspend id
++  /// given by its "coro-suspend-id" operand bundle, if any.
++  struct FrameMapSuspend {
++    std::optional<uint32_t> SuspendId;
++    SmallVector<FrameMapSlot, 4> Slots;
++  };
++
++  /// The frame map of a switch-lowered coroutine with the "coro-frame-map"
++  /// attribute: the promise offset, if there is a promise, and the tracked
++  /// slots of each suspend point, indexed by suspend index.
++  struct FrameMapInfo {
++    std::optional<uint64_t> PromiseOffset;
++    SmallVector<FrameMapSuspend, 4> Suspends;
++  };
++  std::optional<FrameMapInfo> FrameMap;
++
+   void clear() {
+     CoroBegin = nullptr;
+     CoroEnds.clear();
+@@ -74,6 +99,7 @@ struct Shape {
+     SymmetricTransfers.clear();
+ 
+     SwiftErrorOps.clear();
++    FrameMap.reset();
+ 
+     FramePtr = nullptr;
+     AllocaSpillBlock = nullptr;
+diff --git a/lib/CodeGen/AsmPrinter/AsmPrinter.cpp b/lib/CodeGen/AsmPrinter/AsmPrinter.cpp
+index f3ac25f25f..d09dfd8317 100644
+--- a/lib/CodeGen/AsmPrinter/AsmPrinter.cpp
++++ b/lib/CodeGen/AsmPrinter/AsmPrinter.cpp
+@@ -2523,6 +2523,8 @@ void AsmPrinter::emitFunctionBody() {
+ 
+   emitPatchableFunctionEntries();
+ 
++  emitCoroFrameMap();
++
+   if (isVerbose())
+     OutStreamer->getCommentOS() << "-- End function\n";
+ 
+@@ -2771,6 +2773,105 @@ void AsmPrinter::emitGlobalIFunc(Module &M, const GlobalIFunc &GI) {
+   emitMachOIFuncStubHelperBody(M, GI, LazyPointer);
+ }
+ 
++void AsmPrinter::emitCoroFrameMap() {
++  const Function &F = MF->getFunction();
++  const MDNode *Map = F.getMetadata(LLVMContext::MD_coro_frame_map);
++  if (!Map)
++    return;
++
++  MCSection *Section = getObjFileLowering().getCoroFrameMapSection();
++  if (!Section) {
++    OutContext.reportError(
++        SMLoc(), "coroutine frame maps are not supported for this target");
++    return;
++  }
++  if (TM.getTargetTriple().isOSBinFormatELF()) {
++    auto *ELFSection = static_cast<MCSectionELF *>(Section);
++    unsigned Flags = ELFSection->getFlags();
++    const MCSymbolELF *LinkedToSym = nullptr;
++    StringRef GroupName;
++    // GNU as < 2.35 did not support section flag 'o'. GNU ld < 2.36 did not
++    // support mixed SHF_LINK_ORDER and non-SHF_LINK_ORDER sections.
++    if (MAI.useIntegratedAssembler() || MAI.binutilsIsAtLeast(2, 36)) {
++      Flags |= ELF::SHF_LINK_ORDER;
++      if (F.hasComdat()) {
++        Flags |= ELF::SHF_GROUP;
++        GroupName = F.getComdat()->getName();
++      }
++      LinkedToSym = static_cast<const MCSymbolELF *>(CurrentFnSym);
++    }
++    Section = OutContext.getELFSection(
++        ELFSection->getName(), ELFSection->getType(), Flags, 0, GroupName,
++        F.hasComdat(), MCSection::NonUniqueID, LinkedToSym);
++  } else if (TM.getTargetTriple().isOSBinFormatCOFF() && F.hasComdat()) {
++    Section = OutContext.getAssociativeCOFFSection(
++        static_cast<MCSectionCOFF *>(Section), CurrentFnSym);
++  }
++
++  auto GetInt = [](const MDOperand &Op) {
++    return mdconst::extract<ConstantInt>(Op)->getZExtValue();
++  };
++  auto EmitInt = [&](uint64_t Value, unsigned Size, StringRef Field) {
++    if (!isUIntN(Size * 8, Value))
++      OutContext.reportError(SMLoc(), Twine("coroutine frame map of '") +
++                                          F.getName() + "': " + Field +
++                                          " does not fit in " +
++                                          Twine(Size * 8) + " bits");
++    OutStreamer->emitIntValue(Value, Size);
++  };
++  const DataLayout &DL = F.getDataLayout();
++  unsigned PtrSize = DL.getPointerSize();
++  auto EmitAddress = [&](const MCSymbol *Sym) {
++    if (!Sym) {
++      OutStreamer->emitIntValue(0, 8);
++      return;
++    }
++    if (!DL.isLittleEndian())
++      OutStreamer->emitZeros(8 - PtrSize);
++    OutStreamer->emitSymbolValue(Sym, PtrSize);
++    if (DL.isLittleEndian())
++      OutStreamer->emitZeros(8 - PtrSize);
++  };
++  const auto *Destroy =
++      mdconst::dyn_extract_or_null<Function>(Map->getOperand(0));
++  unsigned NumSuspends = Map->getNumOperands() - 6;
++
++  OutStreamer->pushSection();
++  OutStreamer->switchSection(Section);
++  emitAlignment(Align(8));
++  OutStreamer->emitInt8(1);
++  OutStreamer->emitInt8(0);
++  OutStreamer->emitInt16(0);
++  OutStreamer->emitInt32(1);
++
++  EmitAddress(CurrentFnSym);
++  EmitAddress(Destroy ? getSymbol(Destroy) : nullptr);
++  EmitInt(GetInt(Map->getOperand(1)), 4, "frame size");
++  EmitInt(GetInt(Map->getOperand(2)), 4, "frame alignment");
++  EmitInt(GetInt(Map->getOperand(3)), 4, "index offset");
++  EmitInt(GetInt(Map->getOperand(4)), 1, "index size");
++  OutStreamer->emitInt8(0);
++  EmitInt(NumSuspends, 2, "number of suspend points");
++  const MDOperand &Promise = Map->getOperand(5);
++  EmitInt(Promise ? GetInt(Promise) : UINT32_MAX, 4, "promise offset");
++  OutStreamer->emitInt32(0);
++
++  for (const MDOperand &SuspendOp : drop_begin(Map->operands(), 6)) {
++    const auto *Suspend = cast<MDTuple>(SuspendOp);
++    EmitInt(Suspend->getNumOperands() - 1, 2, "number of slots");
++    OutStreamer->emitInt16(0);
++    const MDOperand &Id = Suspend->getOperand(0);
++    OutStreamer->emitInt32(Id ? GetInt(Id) : UINT32_MAX);
++    for (const MDOperand &SlotOp : drop_begin(Suspend->operands())) {
++      const auto *Slot = cast<MDTuple>(SlotOp);
++      EmitInt(GetInt(Slot->getOperand(0)), 4, "slot offset");
++      EmitInt(GetInt(Slot->getOperand(1)), 2, "slot address space");
++      EmitInt(GetInt(Slot->getOperand(2)), 2, "slot size");
++    }
++  }
++  OutStreamer->popSection();
++}
++
+ void AsmPrinter::emitRemarksSection(remarks::RemarkStreamer &RS) {
+   if (!RS.wantsSection())
+     return;
+diff --git a/lib/IR/LLVMContext.cpp b/lib/IR/LLVMContext.cpp
+index 3e1ad63859..671cbec47b 100644
+--- a/lib/IR/LLVMContext.cpp
++++ b/lib/IR/LLVMContext.cpp
+@@ -59,6 +59,8 @@ static StringRef knownBundleName(unsigned BundleTagID) {
+     return "convergencectrl";
+   case LLVMContext::OB_deactivation_symbol:
+     return "deactivation-symbol";
++  case LLVMContext::OB_coro_suspend_id:
++    return "coro-suspend-id";
+   default:
+     llvm_unreachable("unknown bundle id");
+   }
+diff --git a/lib/IR/Verifier.cpp b/lib/IR/Verifier.cpp
+index 9a455fbc92..ba90e5dc05 100644
+--- a/lib/IR/Verifier.cpp
++++ b/lib/IR/Verifier.cpp
+@@ -464,6 +464,7 @@ private:
+   void verifyFunctionAttrs(FunctionType *FT, AttributeList Attrs,
+                            const Value *V, bool IsIntrinsic, bool IsInlineAsm);
+   void verifyFunctionMetadata(ArrayRef<std::pair<unsigned, MDNode *>> MDs);
++  void verifyCoroFrameMap(const Function &F, const MDNode &MD);
+   void verifyUnknownProfileMetadata(MDNode *MD);
+   void visitConstantExprsRecursively(const Constant *EntryC);
+   void visitConstantExpr(const ConstantExpr *CE);
+@@ -2529,6 +2530,18 @@ void Verifier::verifyFunctionAttrs(FunctionType *FT, AttributeList Attrs,
+           "\"patchable-function-entry-section\" must not be empty");
+   checkUnsignedBaseTenFuncAttr(Attrs, "warn-stack-size", V);
+ 
++  if (Attribute A = Attrs.getFnAttr("coro-frame-map"); A.isValid()) {
++    SmallVector<StringRef, 2> AddrSpaces;
++    A.getValueAsString().split(AddrSpaces, ',');
++    for (StringRef AS : AddrSpaces) {
++      unsigned AddrSpace;
++      if (AS.getAsInteger(10, AddrSpace))
++        CheckFailed("\"coro-frame-map\" must be a comma-separated list of "
++                    "address spaces",
++                    V);
++    }
++  }
++
+   if (auto A = Attrs.getFnAttr("sign-return-address"); A.isValid()) {
+     StringRef S = A.getValueAsString();
+     if (S != "none" && S != "all" && S != "non-leaf")
+@@ -2706,6 +2719,44 @@ void Verifier::verifyFunctionMetadata(
+   }
+ }
+ 
++void Verifier::verifyCoroFrameMap(const Function &F, const MDNode &MD) {
++  auto IsConstInt = [](const MDOperand &Op, unsigned Bits) {
++    auto *CI = mdconst::dyn_extract_or_null<ConstantInt>(Op);
++    return CI && CI->getType()->isIntegerTy(Bits);
++  };
++  Check(MD.getNumOperands() >= 6,
++        "!coro.frame.map must have at least six operands", &F, &MD);
++  Check(!MD.getOperand(0) ||
++            isa_and_nonnull<Function>(
++                mdconst::dyn_extract_or_null<Constant>(MD.getOperand(0))),
++        "!coro.frame.map destroy function must be a function or null", &F, &MD);
++  for (unsigned I = 1; I != 5; ++I)
++    Check(IsConstInt(MD.getOperand(I), 64),
++          "!coro.frame.map frame layout operands must be i64 constants", &F,
++          &MD);
++  Check(!MD.getOperand(5) || IsConstInt(MD.getOperand(5), 64),
++        "!coro.frame.map promise offset must be an i64 constant or null", &F,
++        &MD);
++  for (const MDOperand &SuspendOp : drop_begin(MD.operands(), 6)) {
++    const auto *Suspend = dyn_cast_or_null<MDTuple>(SuspendOp.get());
++    Check(Suspend && Suspend->getNumOperands() >= 1,
++          "!coro.frame.map suspend points must be non-empty tuples", &F, &MD);
++    Check(!Suspend->getOperand(0) || IsConstInt(Suspend->getOperand(0), 32),
++          "!coro.frame.map suspend id must be an i32 constant or null", &F,
++          Suspend);
++    for (const MDOperand &SlotOp : drop_begin(Suspend->operands())) {
++      const auto *Slot = dyn_cast_or_null<MDTuple>(SlotOp.get());
++      Check(Slot && Slot->getNumOperands() == 3 &&
++                IsConstInt(Slot->getOperand(0), 64) &&
++                IsConstInt(Slot->getOperand(1), 32) &&
++                IsConstInt(Slot->getOperand(2), 64),
++            "!coro.frame.map slots must be {i64 offset, i32 address space, "
++            "i64 size} tuples",
++            &F, Suspend);
++    }
++  }
++}
++
+ void Verifier::visitConstantExprsRecursively(const Constant *EntryC) {
+   if (EntryC->getNumOperands() == 0)
+     return;
+@@ -3265,6 +3316,9 @@ void Verifier::visitFunction(const Function &F) {
+               "function must have a single !kcfi_type attachment", &F,
+               I.second);
+         break;
++      case LLVMContext::MD_coro_frame_map:
++        verifyCoroFrameMap(F, *I.second);
++        break;
+       }
+ 
+       // Verify the metadata itself.
+@@ -4035,7 +4089,7 @@ void Verifier::visitCallBase(CallBase &Call) {
+        FoundGCTransitionBundle = false, FoundCFGuardTargetBundle = false,
+        FoundPreallocatedBundle = false, FoundGCLiveBundle = false,
+        FoundPtrauthBundle = false, FoundKCFIBundle = false,
+-       FoundAttachedCallBundle = false;
++       FoundAttachedCallBundle = false, FoundCoroSuspendIdBundle = false;
+   for (unsigned i = 0, e = Call.getNumOperandBundles(); i < e; ++i) {
+     OperandBundleUse BU = Call.getOperandBundleAt(i);
+     uint32_t Tag = BU.getTagID();
+@@ -4098,6 +4152,21 @@ void Verifier::visitCallBase(CallBase &Call) {
+             "Multiple \"clang.arc.attachedcall\" operand bundles", Call);
+       FoundAttachedCallBundle = true;
+       verifyAttachedCallBundle(Call, BU);
++    } else if (Tag == LLVMContext::OB_coro_suspend_id) {
++      Check(!FoundCoroSuspendIdBundle,
++            "Multiple coro-suspend-id operand bundles", Call);
++      FoundCoroSuspendIdBundle = true;
++      Check(Call.getIntrinsicID() == Intrinsic::coro_suspend,
++            "coro-suspend-id operand bundle is only allowed on "
++            "llvm.coro.suspend",
++            Call);
++      Check(BU.Inputs.size() == 1,
++            "Expected exactly one coro-suspend-id bundle operand", Call);
++      auto *Id = dyn_cast<ConstantInt>(BU.Inputs[0]);
++      Check(Id && Id->getType()->isIntegerTy(32) && !Id->isMinusOne(),
++            "coro-suspend-id bundle operand must be an i32 constant other "
++            "than -1",
++            Call);
+     }
+   }
+ 
+diff --git a/lib/MC/MCObjectFileInfo.cpp b/lib/MC/MCObjectFileInfo.cpp
+index e9a8612046..380c3ce028 100644
+--- a/lib/MC/MCObjectFileInfo.cpp
++++ b/lib/MC/MCObjectFileInfo.cpp
+@@ -319,6 +319,10 @@ void MCObjectFileInfo::initMachOMCObjectFileInfo(const Triple &T) {
+   FaultMapSection = Ctx->getMachOSection("__LLVM_FAULTMAPS", "__llvm_faultmaps",
+                                          0, SectionKind::getMetadata());
+ 
++  CoroFrameMapSection =
++      Ctx->getMachOSection("__LLVM", "__coroframemap",
++                           MachO::S_ATTR_NO_DEAD_STRIP, SectionKind::getData());
++
+   RemarksSection = Ctx->getMachOSection(
+       "__LLVM", "__remarks", MachO::S_ATTR_DEBUG, SectionKind::getMetadata());
+ 
+@@ -562,6 +566,10 @@ void MCObjectFileInfo::initELFMCObjectFileInfo(const Triple &T, bool Large) {
+   FaultMapSection =
+       Ctx->getELFSection(".llvm_faultmaps", ELF::SHT_PROGBITS, ELF::SHF_ALLOC);
+ 
++  // A C identifier, so that linkers define __start_ and __stop_ symbols for it.
++  CoroFrameMapSection = Ctx->getELFSection(
++      "llvm_coroframemaps", ELF::SHT_PROGBITS, ELF::SHF_ALLOC | ELF::SHF_WRITE);
++
+   EHFrameSection =
+       Ctx->getELFSection(".eh_frame", EHSectionType, EHSectionFlags);
+ 
+@@ -944,6 +952,10 @@ void MCObjectFileInfo::initCOFFMCObjectFileInfo(const Triple &T) {
+                                         COFF::IMAGE_SCN_CNT_INITIALIZED_DATA |
+                                             COFF::IMAGE_SCN_MEM_READ);
+ 
++  CoroFrameMapSection =
++      Ctx->getCOFFSection(".crfmap", COFF::IMAGE_SCN_CNT_INITIALIZED_DATA |
++                                         COFF::IMAGE_SCN_MEM_READ);
++
+   // Set IMAGE_SCN_MEM_DISCARDABLE so that lld will not truncate section name.
+   PseudoProbeSection = Ctx->getCOFFSection(
+       ".pseudo_probe", COFF::IMAGE_SCN_CNT_INITIALIZED_DATA |
+diff --git a/lib/Transforms/Coroutines/CoroFrame.cpp b/lib/Transforms/Coroutines/CoroFrame.cpp
+index 4a9727f100..d7c4477529 100644
+--- a/lib/Transforms/Coroutines/CoroFrame.cpp
++++ b/lib/Transforms/Coroutines/CoroFrame.cpp
+@@ -1997,6 +1997,153 @@ void coro::normalizeCoroutine(Function &F, coro::Shape &Shape,
+   rewritePHIs(F);
+ }
+ 
++/// Append a slot for every pointer in one of \p AddrSpaces that a value of
++/// type \p Ty stored at frame offset \p Offset contains.
++static void
++collectFrameMapSlots(const DataLayout &DL, Type *Ty, uint64_t Offset,
++                     ArrayRef<unsigned> AddrSpaces,
++                     SmallVectorImpl<coro::Shape::FrameMapSlot> &Slots) {
++  if (auto *PtrTy = dyn_cast<PointerType>(Ty)) {
++    if (is_contained(AddrSpaces, PtrTy->getAddressSpace()))
++      Slots.push_back(
++          {Offset, PtrTy->getAddressSpace(), DL.getPointerTypeSize(PtrTy)});
++    return;
++  }
++  if (auto *STy = dyn_cast<StructType>(Ty)) {
++    const StructLayout *Layout = DL.getStructLayout(STy);
++    for (auto [I, ElemTy] : enumerate(STy->elements()))
++      collectFrameMapSlots(DL, ElemTy,
++                           Offset + Layout->getElementOffset(I).getFixedValue(),
++                           AddrSpaces, Slots);
++    return;
++  }
++  if (auto *ATy = dyn_cast<ArrayType>(Ty)) {
++    uint64_t Stride =
++        DL.getTypeAllocSize(ATy->getElementType()).getFixedValue();
++    for (uint64_t I = 0, E = ATy->getNumElements(); I != E; ++I)
++      collectFrameMapSlots(DL, ATy->getElementType(), Offset + I * Stride,
++                           AddrSpaces, Slots);
++    return;
++  }
++  if (auto *VTy = dyn_cast<FixedVectorType>(Ty)) {
++    uint64_t Stride =
++        DL.getTypeSizeInBits(VTy->getElementType()).getFixedValue() / 8;
++    for (unsigned I = 0, E = VTy->getNumElements(); I != E; ++I)
++      collectFrameMapSlots(DL, VTy->getElementType(), Offset + I * Stride,
++                           AddrSpaces, Slots);
++  }
++}
++
++/// Set the bit of every suspend point that \p Def is live across. A suspend
++/// point is crossed when a use of \p Def is reachable from it without passing
++/// through the definition again.
++static void markSuspendsCrossedBy(
++    Value *Def, const SmallDenseMap<BasicBlock *, unsigned, 8> &SuspendIndex,
++    BitVector &Crossed) {
++  BasicBlock *DefBB = isa<Argument>(Def)
++                          ? &cast<Argument>(Def)->getParent()->getEntryBlock()
++                          : cast<Instruction>(Def)->getParent();
++  SmallVector<BasicBlock *, 16> Worklist;
++  SmallPtrSet<BasicBlock *, 16> Visited;
++  auto Push = [&](BasicBlock *BB) {
++    if (BB != DefBB && Visited.insert(BB).second)
++      Worklist.push_back(BB);
++  };
++  for (Use &U : Def->uses()) {
++    auto *UserInst = cast<Instruction>(U.getUser());
++    if (auto *PN = dyn_cast<PHINode>(UserInst))
++      Push(PN->getIncomingBlock(U));
++    else
++      Push(UserInst->getParent());
++  }
++  while (!Worklist.empty()) {
++    BasicBlock *BB = Worklist.pop_back_val();
++    if (auto It = SuspendIndex.find(BB); It != SuspendIndex.end())
++      Crossed.set(It->second);
++    for (BasicBlock *Pred : predecessors(BB))
++      Push(Pred);
++  }
++}
++
++/// Build the frame map requested by the "coro-frame-map" attribute: for each
++/// suspend index, the frame slots that hold a pointer in a tracked address
++/// space live across that suspend point.
++static void buildFrameMap(Function &F, coro::Shape &Shape,
++                          const FrameDataInfo &FrameData) {
++  Attribute Attr = F.getFnAttribute("coro-frame-map");
++  if (!Attr.isValid() || Shape.ABI != coro::ABI::Switch)
++    return;
++
++  SmallVector<unsigned, 2> AddrSpaces;
++  SmallVector<StringRef, 2> AddrSpaceStrs;
++  Attr.getValueAsString().split(AddrSpaceStrs, ',');
++  for (StringRef Str : AddrSpaceStrs) {
++    unsigned AddrSpace;
++    if (!Str.getAsInteger(10, AddrSpace))
++      AddrSpaces.push_back(AddrSpace);
++  }
++
++  unsigned NumSuspends = Shape.CoroSuspends.size();
++  coro::Shape::FrameMapInfo &Map = Shape.FrameMap.emplace();
++  if (AllocaInst *Promise = Shape.getPromiseAlloca())
++    Map.PromiseOffset = FrameData.getOffset(Promise);
++  Map.Suspends.resize(NumSuspends);
++  SmallDenseMap<BasicBlock *, unsigned, 8> SuspendIndex;
++  for (auto [Index, Suspend] : enumerate(Shape.CoroSuspends)) {
++    SuspendIndex[Suspend->getParent()] = Index;
++    if (auto Bundle =
++            Suspend->getOperandBundle(LLVMContext::OB_coro_suspend_id))
++      Map.Suspends[Index].SuspendId =
++          cast<ConstantInt>(Bundle->Inputs[0])->getZExtValue();
++  }
++
++  const DataLayout &DL = F.getDataLayout();
++  SmallVector<coro::Shape::FrameMapSlot, 4> Slots;
++  for (const auto &Spill : FrameData.Spills) {
++    Value *Def = Spill.first;
++    Type *Ty = Def->getType();
++    if (auto *Arg = dyn_cast<Argument>(Def); Arg && Arg->hasByValAttr())
++      Ty = Arg->getParamByValType();
++    Slots.clear();
++    collectFrameMapSlots(DL, Ty, FrameData.getOffset(Def), AddrSpaces, Slots);
++    if (Slots.empty())
++      continue;
++    BitVector Crossed(NumSuspends);
++    markSuspendsCrossedBy(Def, SuspendIndex, Crossed);
++    for (unsigned Index : Crossed.set_bits())
++      append_range(Map.Suspends[Index].Slots, Slots);
++  }
++
++  SmallVector<AllocaInst *, 4> TrackedAllocas;
++  SmallVector<SmallVector<coro::Shape::FrameMapSlot, 4>, 4> AllocaSlots;
++  for (const coro::AllocaInfo &A : FrameData.Allocas) {
++    if (A.Alloca == Shape.getPromiseAlloca())
++      continue;
++    Slots.clear();
++    collectFrameMapSlots(DL, A.Alloca->getAllocatedType(),
++                         FrameData.getOffset(A.Alloca), AddrSpaces, Slots);
++    if (Slots.empty())
++      continue;
++    TrackedAllocas.push_back(A.Alloca);
++    AllocaSlots.push_back(Slots);
++  }
++  if (!TrackedAllocas.empty()) {
++    StackLifetime Lifetimes(F, TrackedAllocas,
++                            StackLifetime::LivenessType::May);
++    Lifetimes.run();
++    for (auto [AI, AISlots] : zip_equal(TrackedAllocas, AllocaSlots))
++      for (auto [Index, Suspend] : enumerate(Shape.CoroSuspends))
++        if (Lifetimes.isReachable(Suspend) &&
++            Lifetimes.isAliveAfter(AI, Suspend))
++          append_range(Map.Suspends[Index].Slots, AISlots);
++  }
++
++  for (coro::Shape::FrameMapSuspend &Suspend : Map.Suspends)
++    llvm::sort(Suspend.Slots, [](const auto &A, const auto &B) {
++      return A.Offset < B.Offset;
++    });
++}
++
+ void coro::BaseABI::buildCoroutineFrame(bool OptimizeFrame) {
+   SuspendCrossingInfo Checker(F, Shape);
+   doRematerializations(F, Checker, IsMaterializable);
+@@ -2029,6 +2176,7 @@ void coro::BaseABI::buildCoroutineFrame(bool OptimizeFrame) {
+   // Build frame layout
+   FrameDataInfo FrameData(Spills, Allocas);
+   buildFrameLayout(F, DT, Shape, FrameData, OptimizeFrame);
++  buildFrameMap(F, Shape, FrameData);
+   Shape.FramePtr = Shape.CoroBegin;
+   // For now, this works for C++ programs only.
+   buildFrameDebugInfo(F, Shape, FrameData);
+diff --git a/lib/Transforms/Coroutines/CoroSplit.cpp b/lib/Transforms/Coroutines/CoroSplit.cpp
+index c788c16235..06ec8fa3db 100644
+--- a/lib/Transforms/Coroutines/CoroSplit.cpp
++++ b/lib/Transforms/Coroutines/CoroSplit.cpp
+@@ -1436,6 +1436,9 @@ struct SwitchCoroutineSplitter {
+     // Store addresses resume/destroy/cleanup functions in the coroutine frame.
+     updateCoroFrame(Shape, ResumeClone, DestroyClone, CleanupClone);
+ 
++    if (Shape.FrameMap)
++      setFrameMap(Shape, *ResumeClone, *DestroyClone);
++
+     assert(Clones.empty());
+     Clones.push_back(ResumeClone);
+     Clones.push_back(DestroyClone);
+@@ -1672,6 +1675,38 @@ private:
+     Builder.CreateStore(DestroyOrCleanupFn, DestroyAddr);
+   }
+ 
++  // Attach the frame map to the resume function, which identifies the
++  // coroutine of a suspended frame because the switch ABI stores it at offset
++  // 0 of the frame.
++  static void setFrameMap(const coro::Shape &Shape, Function &ResumeFn,
++                          Function &DestroyFn) {
++    LLVMContext &C = ResumeFn.getContext();
++    const DataLayout &DL = ResumeFn.getDataLayout();
++    auto ConstMD = [&](unsigned Bits, uint64_t V) -> Metadata * {
++      return ConstantAsMetadata::get(
++          ConstantInt::get(IntegerType::get(C, Bits), V));
++    };
++    const coro::Shape::FrameMapInfo &Map = *Shape.FrameMap;
++
++    SmallVector<Metadata *, 8> Ops = {
++        ValueAsMetadata::get(&DestroyFn),
++        ConstMD(64, Shape.FrameSize),
++        ConstMD(64, Shape.FrameAlign.value()),
++        ConstMD(64, Shape.SwitchLowering.IndexOffset),
++        ConstMD(64, DL.getTypeStoreSize(Shape.getIndexType()).getFixedValue()),
++        Map.PromiseOffset ? ConstMD(64, *Map.PromiseOffset) : nullptr};
++    for (const coro::Shape::FrameMapSuspend &Suspend : Map.Suspends) {
++      SmallVector<Metadata *, 4> SuspendOps = {
++          Suspend.SuspendId ? ConstMD(32, *Suspend.SuspendId) : nullptr};
++      for (const coro::Shape::FrameMapSlot &Slot : Suspend.Slots)
++        SuspendOps.push_back(MDTuple::get(C, {ConstMD(64, Slot.Offset),
++                                              ConstMD(32, Slot.AddrSpace),
++                                              ConstMD(64, Slot.Size)}));
++      Ops.push_back(MDTuple::get(C, SuspendOps));
++    }
++    ResumeFn.setMetadata(LLVMContext::MD_coro_frame_map, MDTuple::get(C, Ops));
++  }
++
+   // Create a global constant array containing pointers to functions provided
+   // and set Info parameter of CoroBegin to point at this constant. Example:
+   //
+diff --git a/test/Bitcode/operand-bundles-bc-analyzer.ll b/test/Bitcode/operand-bundles-bc-analyzer.ll
+index 2ef0e61dd1..d54b90ba8b 100644
+--- a/test/Bitcode/operand-bundles-bc-analyzer.ll
++++ b/test/Bitcode/operand-bundles-bc-analyzer.ll
+@@ -22,6 +22,7 @@
+ ; CHECK-NEXT:    <OPERAND_BUNDLE_TAG
+ ; CHECK-NEXT:    <OPERAND_BUNDLE_TAG
+ ; CHECK-NEXT:    <OPERAND_BUNDLE_TAG
++; CHECK-NEXT:    <OPERAND_BUNDLE_TAG
+ ; CHECK-NEXT:  </OPERAND_BUNDLE_TAGS_BLOCK
+ 
+ ; CHECK:   <FUNCTION_BLOCK
+diff --git a/test/CodeGen/AArch64/coro-frame-map.ll b/test/CodeGen/AArch64/coro-frame-map.ll
+new file mode 100644
+index 0000000000..c197a1be7c
+--- /dev/null
++++ b/test/CodeGen/AArch64/coro-frame-map.ll
+@@ -0,0 +1,39 @@
++; RUN: llc -mtriple=arm64-apple-macosx < %s | FileCheck %s --check-prefix=MACHO
++; RUN: llc -mtriple=aarch64-unknown-linux-gnu < %s | FileCheck %s --check-prefix=ELF
++
++define internal void @f.resume(ptr %frame) !coro.frame.map !0 {
++  ret void
++}
++
++define internal void @f.destroy(ptr %frame) {
++  ret void
++}
++
++!0 = !{ptr @f.destroy, i64 32, i64 8, i64 24, i64 1, null, !{i32 3, !{i64 16, i32 1, i64 8}}}
++
++; MACHO:      .section __LLVM,__coroframemap,regular,no_dead_strip
++; MACHO-NEXT: .p2align 3
++; MACHO-NEXT: .byte 1
++; MACHO-NEXT: .byte 0
++; MACHO-NEXT: .short 0
++; MACHO-NEXT: .long 1
++; MACHO-NEXT: .quad _f.resume
++; MACHO-NEXT: .quad _f.destroy
++; MACHO-NEXT: .long 32
++; MACHO-NEXT: .long 8
++; MACHO-NEXT: .long 24
++; MACHO-NEXT: .byte 1
++; MACHO-NEXT: .byte 0
++; MACHO-NEXT: .short 1
++; MACHO-NEXT: .long 4294967295
++; MACHO-NEXT: .long 0
++; MACHO-NEXT: .short 1
++; MACHO-NEXT: .short 0
++; MACHO-NEXT: .long 3
++; MACHO-NEXT: .long 16
++; MACHO-NEXT: .short 1
++; MACHO-NEXT: .short 8
++
++; ELF:      .section llvm_coroframemaps,"awo",@progbits,f.resume
++; ELF:      .xword f.resume
++; ELF-NEXT: .xword f.destroy
+diff --git a/test/CodeGen/X86/coro-frame-map.ll b/test/CodeGen/X86/coro-frame-map.ll
+new file mode 100644
+index 0000000000..0fc43a4ec4
+--- /dev/null
++++ b/test/CodeGen/X86/coro-frame-map.ll
+@@ -0,0 +1,126 @@
++; RUN: llc -mtriple=x86_64-unknown-linux-gnu < %s | FileCheck %s --check-prefixes=CHECK,ELF
++; RUN: llc -mtriple=x86_64-pc-windows-msvc < %s | FileCheck %s --check-prefixes=CHECK,COFF
++; RUN: llc -mtriple=i686-unknown-linux-gnu < %s | FileCheck %s --check-prefix=ELF32
++; RUN: llc -mtriple=x86_64-unknown-linux-gnu -filetype=obj < %s \
++; RUN:   | llvm-readobj --sections --relocations - | FileCheck %s --check-prefix=OBJ
++
++$h.resume = comdat any
++
++define internal fastcc void @f.resume(ptr %frame) !coro.frame.map !0 {
++  ret void
++}
++
++define internal fastcc void @f.destroy(ptr %frame) {
++  ret void
++}
++
++define internal fastcc void @g.resume(ptr %frame) !coro.frame.map !4 {
++  ret void
++}
++
++define internal fastcc void @g.destroy(ptr %frame) {
++  ret void
++}
++
++define linkonce_odr void @h.resume(ptr %frame) comdat !coro.frame.map !5 {
++  ret void
++}
++
++define linkonce_odr void @h.destroy(ptr %frame) comdat($h.resume) {
++  ret void
++}
++
++!0 = !{ptr @f.destroy, i64 48, i64 8, i64 40, i64 1, i64 16, !1, !3}
++!1 = !{i32 10, !2, !{i64 32, i32 1, i64 8}}
++!2 = !{i64 24, i32 1, i64 8}
++!3 = !{null}
++!4 = !{ptr @g.destroy, i64 24, i64 8, i64 16, i64 1, null, !{i32 0, !{i64 8, i32 2, i64 8}}}
++!5 = !{ptr @h.destroy, i64 24, i64 8, i64 16, i64 1, null, !{null}}
++
++; Each resume function gets its own section: a header for one coroutine,
++; then its record.
++; ELF:        .section llvm_coroframemaps,"awo",@progbits,f.resume
++; COFF:       .section .crfmap,"dr"
++; CHECK-NEXT: .p2align 3
++; CHECK-NEXT: .byte 1
++; CHECK-NEXT: .byte 0
++; CHECK-NEXT: .short 0
++; CHECK-NEXT: .long 1
++; CHECK-NEXT: .quad f.resume
++; CHECK-NEXT: .quad f.destroy
++; CHECK-NEXT: .long 48
++; CHECK-NEXT: .long 8
++; CHECK-NEXT: .long 40
++; CHECK-NEXT: .byte 1
++; CHECK-NEXT: .byte 0
++; CHECK-NEXT: .short 2
++; CHECK-NEXT: .long 16
++; CHECK-NEXT: .long 0
++; CHECK-NEXT: .short 2
++; CHECK-NEXT: .short 0
++; CHECK-NEXT: .long 10
++; CHECK-NEXT: .long 24
++; CHECK-NEXT: .short 1
++; CHECK-NEXT: .short 8
++; CHECK-NEXT: .long 32
++; CHECK-NEXT: .short 1
++; CHECK-NEXT: .short 8
++; CHECK-NEXT: .short 0
++; CHECK-NEXT: .short 0
++; CHECK-NEXT: .long 4294967295
++
++; ELF:        .section llvm_coroframemaps,"awo",@progbits,g.resume
++; COFF:       .section .crfmap,"dr"
++; CHECK-NEXT: .p2align 3
++; CHECK-NEXT: .byte 1
++; CHECK-NEXT: .byte 0
++; CHECK-NEXT: .short 0
++; CHECK-NEXT: .long 1
++; CHECK-NEXT: .quad g.resume
++; CHECK-NEXT: .quad g.destroy
++; CHECK-NEXT: .long 24
++; CHECK-NEXT: .long 8
++; CHECK-NEXT: .long 16
++; CHECK-NEXT: .byte 1
++; CHECK-NEXT: .byte 0
++; CHECK-NEXT: .short 1
++; CHECK-NEXT: .long 4294967295
++; CHECK-NEXT: .long 0
++; CHECK-NEXT: .short 1
++; CHECK-NEXT: .short 0
++; CHECK-NEXT: .long 0
++; CHECK-NEXT: .long 8
++; CHECK-NEXT: .short 2
++; CHECK-NEXT: .short 8
++
++; The frame map of a function in a COMDAT is in the same group, or on COFF
++; associated with the function.
++; ELF:        .section llvm_coroframemaps,"awoG",@progbits,h.resume,h.resume,comdat
++; COFF:       .section .crfmap,"dr",associative,h.resume
++; CHECK-NEXT: .p2align 3
++; CHECK-NEXT: .byte 1
++; CHECK-NEXT: .byte 0
++; CHECK-NEXT: .short 0
++; CHECK-NEXT: .long 1
++; CHECK-NEXT: .quad h.resume
++; CHECK-NEXT: .quad h.destroy
++
++; ELF32:      .section llvm_coroframemaps,"awo",@progbits,f.resume
++; ELF32:      .long f.resume
++; ELF32-NEXT: .zero 4
++; ELF32-NEXT: .long f.destroy
++; ELF32-NEXT: .zero 4
++
++; OBJ:      Name: llvm_coroframemaps
++; OBJ-NEXT: Type: SHT_PROGBITS
++; OBJ-NEXT: Flags [ (0x83)
++; OBJ-NEXT:   SHF_ALLOC (0x2)
++; OBJ-NEXT:   SHF_LINK_ORDER (0x80)
++; OBJ-NEXT:   SHF_WRITE (0x1)
++; OBJ-NEXT: ]
++; OBJ:      Size: 80
++; OBJ:      Relocations [
++; OBJ:        Section ({{[0-9]+}}) .relallvm_coroframemaps {
++; OBJ-NEXT:     0x8 R_X86_64_64 .text 0x0
++; OBJ-NEXT:     0x10 R_X86_64_64 .text 0x1
++; OBJ-NEXT:   }
+diff --git a/test/Transforms/Coroutines/coro-frame-map-reuse-alloca.ll b/test/Transforms/Coroutines/coro-frame-map-reuse-alloca.ll
+new file mode 100644
+index 0000000000..1091734c51
+--- /dev/null
++++ b/test/Transforms/Coroutines/coro-frame-map-reuse-alloca.ll
+@@ -0,0 +1,82 @@
++; Check that a frame slot shared by allocas with disjoint lifetimes is recorded
++; only at the suspend points where the alloca holding a tracked pointer is
++; alive.
++; RUN: opt < %s -passes='cgscc(coro-split<reuse-storage>),simplifycfg,early-cse' -S | FileCheck %s
++
++define ptr @f(i1 %cond) presplitcoroutine "coro-frame-map"="1" {
++entry:
++  %tracked = alloca ptr addrspace(1), align 8
++  %untracked = alloca i64, align 8
++  %pair = alloca { ptr addrspace(1), i64, [2 x ptr addrspace(1)] }, align 8
++  %id = call token @llvm.coro.id(i32 0, ptr null, ptr @f, ptr null)
++  %size = call i32 @llvm.coro.size.i32()
++  %alloc = call ptr @malloc(i32 %size)
++  %hdl = call ptr @llvm.coro.begin(token %id, ptr %alloc)
++  call void @consume(ptr %pair)
++  br i1 %cond, label %then, label %else
++
++then:
++  call void @llvm.lifetime.start.p0(ptr %tracked)
++  call void @consume(ptr %tracked)
++  %s0 = call i8 @llvm.coro.suspend(token none, i1 false) ["coro-suspend-id"(i32 1)]
++  switch i8 %s0, label %coro.ret [i8 0, label %resume0
++                                  i8 1, label %cleanup0]
++
++resume0:
++  call void @consume(ptr %tracked)
++  br label %cleanup0
++
++cleanup0:
++  call void @llvm.lifetime.end.p0(ptr %tracked)
++  br label %cleanup
++
++else:
++  call void @llvm.lifetime.start.p0(ptr %untracked)
++  call void @consume(ptr %untracked)
++  %s1 = call i8 @llvm.coro.suspend(token none, i1 false) ["coro-suspend-id"(i32 2)]
++  switch i8 %s1, label %coro.ret [i8 0, label %resume1
++                                  i8 1, label %cleanup1]
++
++resume1:
++  call void @consume(ptr %untracked)
++  br label %cleanup1
++
++cleanup1:
++  call void @llvm.lifetime.end.p0(ptr %untracked)
++  br label %cleanup
++
++cleanup:
++  call void @consume(ptr %pair)
++  %mem = call ptr @llvm.coro.free(token %id, ptr %hdl)
++  call void @free(ptr %mem)
++  br label %coro.ret
++
++coro.ret:
++  call void @llvm.coro.end(ptr %hdl, i1 false, token none)
++  ret ptr %hdl
++}
++
++declare void @consume(ptr)
++declare ptr @llvm.coro.free(token, ptr)
++declare i32 @llvm.coro.size.i32()
++declare i8 @llvm.coro.suspend(token, i1)
++declare token @llvm.coro.id(i32, ptr, ptr, ptr)
++declare ptr @llvm.coro.begin(token, ptr)
++declare void @llvm.coro.end(ptr, i1, token)
++declare void @llvm.lifetime.start.p0(ptr)
++declare void @llvm.lifetime.end.p0(ptr)
++
++declare noalias ptr @malloc(i32)
++declare void @free(ptr)
++
++; %tracked and %untracked share the slot at offset 48. %pair has no lifetime
++; markers, so its tracked pointers at 16, 32 and 40 are live everywhere.
++; CHECK-LABEL: define internal void @f.resume(
++; CHECK-SAME:    !coro.frame.map [[MAP:![0-9]+]] {
++; CHECK-DAG: [[MAP]] = !{ptr @f.destroy, i64 64, i64 8, i64 56, i64 1, null, [[S0:![0-9]+]], [[S1:![0-9]+]]}
++; CHECK-DAG: [[S0]] = !{i32 1, [[P0:![0-9]+]], [[P2:![0-9]+]], [[P3:![0-9]+]], [[T:![0-9]+]]}
++; CHECK-DAG: [[S1]] = !{i32 2, [[P0]], [[P2]], [[P3]]}
++; CHECK-DAG: [[P0]] = !{i64 16, i32 1, i64 8}
++; CHECK-DAG: [[P2]] = !{i64 32, i32 1, i64 8}
++; CHECK-DAG: [[P3]] = !{i64 40, i32 1, i64 8}
++; CHECK-DAG: [[T]] = !{i64 48, i32 1, i64 8}
+diff --git a/test/Transforms/Coroutines/coro-frame-map.ll b/test/Transforms/Coroutines/coro-frame-map.ll
+new file mode 100644
+index 0000000000..9c75532037
+--- /dev/null
++++ b/test/Transforms/Coroutines/coro-frame-map.ll
+@@ -0,0 +1,134 @@
++; Check the frame map that CoroSplit records for coroutines with the
++; "coro-frame-map" attribute.
++; RUN: opt < %s -passes='cgscc(coro-split),simplifycfg,early-cse' -S | FileCheck %s
++
++; %a is live across the first two suspend points, %b, %pair and %vec only
++; across the second. %c and %u are spilled but not tracked. Nothing is live
++; across the final suspend point, which has no suspend id.
++define ptr @f(ptr addrspace(1) %a, i64 %c, ptr addrspace(2) %u) presplitcoroutine "coro-frame-map"="1" {
++entry:
++  %promise = alloca ptr addrspace(1)
++  %id = call token @llvm.coro.id(i32 0, ptr %promise, ptr @f, ptr null)
++  %size = call i32 @llvm.coro.size.i32()
++  %alloc = call ptr @malloc(i32 %size)
++  %hdl = call ptr @llvm.coro.begin(token %id, ptr %alloc)
++  %s0 = call i8 @llvm.coro.suspend(token none, i1 false) ["coro-suspend-id"(i32 10)]
++  switch i8 %s0, label %suspend [i8 0, label %resume0
++                                 i8 1, label %cleanup]
++resume0:
++  %b = call ptr addrspace(1) @make()
++  %pair = call { i64, ptr addrspace(1) } @make.pair()
++  %vec = call <2 x ptr addrspace(1)> @make.vec()
++  %s1 = call i8 @llvm.coro.suspend(token none, i1 false) ["coro-suspend-id"(i32 20)]
++  switch i8 %s1, label %suspend [i8 0, label %resume1
++                                 i8 1, label %cleanup]
++resume1:
++  call void @use(ptr addrspace(1) %a)
++  call void @use(ptr addrspace(1) %b)
++  call void @use.pair({ i64, ptr addrspace(1) } %pair)
++  call void @use.vec(<2 x ptr addrspace(1)> %vec)
++  call void @use.i64(i64 %c)
++  call void @use.as2(ptr addrspace(2) %u)
++  %s2 = call i8 @llvm.coro.suspend(token none, i1 true)
++  switch i8 %s2, label %suspend [i8 0, label %unreach
++                                 i8 1, label %cleanup]
++cleanup:
++  %mem = call ptr @llvm.coro.free(token %id, ptr %hdl)
++  call void @free(ptr %mem)
++  br label %suspend
++suspend:
++  call void @llvm.coro.end(ptr %hdl, i1 false, token none)
++  ret ptr %hdl
++unreach:
++  unreachable
++}
++
++; Every listed address space is tracked.
++define ptr @g(ptr addrspace(1) %a, ptr addrspace(2) %u, ptr addrspace(3) %w) presplitcoroutine "coro-frame-map"="1,2" {
++entry:
++  %id = call token @llvm.coro.id(i32 0, ptr null, ptr @g, ptr null)
++  %size = call i32 @llvm.coro.size.i32()
++  %alloc = call ptr @malloc(i32 %size)
++  %hdl = call ptr @llvm.coro.begin(token %id, ptr %alloc)
++  %s0 = call i8 @llvm.coro.suspend(token none, i1 false) ["coro-suspend-id"(i32 0)]
++  switch i8 %s0, label %suspend [i8 0, label %resume
++                                 i8 1, label %cleanup]
++resume:
++  call void @use(ptr addrspace(1) %a)
++  call void @use.as2(ptr addrspace(2) %u)
++  call void @use.as3(ptr addrspace(3) %w)
++  br label %cleanup
++cleanup:
++  %mem = call ptr @llvm.coro.free(token %id, ptr %hdl)
++  call void @free(ptr %mem)
++  br label %suspend
++suspend:
++  call void @llvm.coro.end(ptr %hdl, i1 false, token none)
++  ret ptr %hdl
++}
++
++; Without the attribute there is no frame map.
++define ptr @h(ptr addrspace(1) %a) presplitcoroutine {
++entry:
++  %id = call token @llvm.coro.id(i32 0, ptr null, ptr @h, ptr null)
++  %size = call i32 @llvm.coro.size.i32()
++  %alloc = call ptr @malloc(i32 %size)
++  %hdl = call ptr @llvm.coro.begin(token %id, ptr %alloc)
++  %s0 = call i8 @llvm.coro.suspend(token none, i1 false)
++  switch i8 %s0, label %suspend [i8 0, label %resume
++                                 i8 1, label %cleanup]
++resume:
++  call void @use(ptr addrspace(1) %a)
++  br label %cleanup
++cleanup:
++  %mem = call ptr @llvm.coro.free(token %id, ptr %hdl)
++  call void @free(ptr %mem)
++  br label %suspend
++suspend:
++  call void @llvm.coro.end(ptr %hdl, i1 false, token none)
++  ret ptr %hdl
++}
++
++declare ptr @llvm.coro.free(token, ptr)
++declare i32 @llvm.coro.size.i32()
++declare i8 @llvm.coro.suspend(token, i1)
++declare token @llvm.coro.id(i32, ptr, ptr, ptr)
++declare ptr @llvm.coro.begin(token, ptr)
++declare void @llvm.coro.end(ptr, i1, token)
++
++declare noalias ptr @malloc(i32)
++declare void @free(ptr)
++declare ptr addrspace(1) @make()
++declare { i64, ptr addrspace(1) } @make.pair()
++declare <2 x ptr addrspace(1)> @make.vec()
++declare void @use(ptr addrspace(1))
++declare void @use.pair({ i64, ptr addrspace(1) })
++declare void @use.vec(<2 x ptr addrspace(1)>)
++declare void @use.i64(i64)
++declare void @use.as2(ptr addrspace(2))
++declare void @use.as3(ptr addrspace(3))
++
++; CHECK-LABEL: define internal void @f.resume(
++; CHECK-SAME:    !coro.frame.map [[F_MAP:![0-9]+]] {
++; CHECK-LABEL: define internal void @f.destroy(
++; CHECK-NOT:     !coro.frame.map
++; CHECK-SAME:    {
++; CHECK-LABEL: define internal void @g.resume(
++; CHECK-SAME:    !coro.frame.map [[G_MAP:![0-9]+]] {
++; CHECK-LABEL: define internal void @h.resume(
++; CHECK-NOT:     !coro.frame.map
++; CHECK-SAME:    {
++
++; CHECK-DAG: [[F_MAP]] = !{ptr @f.destroy, i64 96, i64 16, i64 88, i64 1, i64 16, [[F_S0:![0-9]+]], [[F_S1:![0-9]+]], [[F_S2:![0-9]+]]}
++; CHECK-DAG: [[F_S0]] = !{i32 10, [[A:![0-9]+]]}
++; CHECK-DAG: [[F_S1]] = !{i32 20, [[PAIR:![0-9]+]], [[A]], [[VEC0:![0-9]+]], [[VEC1:![0-9]+]], [[B:![0-9]+]]}
++; CHECK-DAG: [[F_S2]] = !{null}
++; CHECK-DAG: [[A]] = !{i64 40, i32 1, i64 8}
++; CHECK-DAG: [[PAIR]] = !{i64 32, i32 1, i64 8}
++; CHECK-DAG: [[VEC0]] = !{i64 48, i32 1, i64 8}
++; CHECK-DAG: [[VEC1]] = !{i64 56, i32 1, i64 8}
++; CHECK-DAG: [[B]] = !{i64 72, i32 1, i64 8}
++; CHECK-DAG: [[G_MAP]] = !{ptr @g.destroy, i64 48, i64 8, i64 40, i64 1, null, [[G_S0:![0-9]+]]}
++; CHECK-DAG: [[G_S0]] = !{i32 0, [[G_A:![0-9]+]], [[G_U:![0-9]+]]}
++; CHECK-DAG: [[G_A]] = !{i64 16, i32 1, i64 8}
++; CHECK-DAG: [[G_U]] = !{i64 24, i32 2, i64 8}
+diff --git a/test/Verifier/coro-frame-map.ll b/test/Verifier/coro-frame-map.ll
+new file mode 100644
+index 0000000000..fc69393ecd
+--- /dev/null
++++ b/test/Verifier/coro-frame-map.ll
+@@ -0,0 +1,73 @@
++; RUN: not llvm-as -disable-output %s 2>&1 | FileCheck %s
++
++declare i8 @llvm.coro.suspend(token, i1)
++declare void @g()
++
++; CHECK: "coro-frame-map" must be a comma-separated list of address spaces
++define void @bad_attr_empty() "coro-frame-map"="" {
++  ret void
++}
++
++; CHECK: "coro-frame-map" must be a comma-separated list of address spaces
++define void @bad_attr_name() "coro-frame-map"="1,global" {
++  ret void
++}
++
++define void @bad_bundles() {
++; CHECK: coro-suspend-id operand bundle is only allowed on llvm.coro.suspend
++  call void @g() ["coro-suspend-id"(i32 1)]
++; CHECK: Multiple coro-suspend-id operand bundles
++  %a = call i8 @llvm.coro.suspend(token none, i1 false) ["coro-suspend-id"(i32 1), "coro-suspend-id"(i32 2)]
++; CHECK: coro-suspend-id bundle operand must be an i32 constant other than -1
++  %b = call i8 @llvm.coro.suspend(token none, i1 false) ["coro-suspend-id"(i64 1)]
++; CHECK: coro-suspend-id bundle operand must be an i32 constant other than -1
++  %c = call i8 @llvm.coro.suspend(token none, i1 false) ["coro-suspend-id"(i32 -1)]
++; CHECK: Expected exactly one coro-suspend-id bundle operand
++  %d = call i8 @llvm.coro.suspend(token none, i1 false) ["coro-suspend-id"()]
++  ret void
++}
++
++; CHECK: !coro.frame.map must have at least six operands
++define void @bad_map_short() !coro.frame.map !0 {
++  ret void
++}
++
++; CHECK: !coro.frame.map destroy function must be a function or null
++define void @bad_map_destroy() !coro.frame.map !1 {
++  ret void
++}
++
++; CHECK: !coro.frame.map frame layout operands must be i64 constants
++define void @bad_map_layout() !coro.frame.map !2 {
++  ret void
++}
++
++; CHECK: !coro.frame.map promise offset must be an i64 constant or null
++define void @bad_map_promise() !coro.frame.map !3 {
++  ret void
++}
++
++; CHECK: !coro.frame.map suspend points must be non-empty tuples
++define void @bad_map_suspend() !coro.frame.map !4 {
++  ret void
++}
++
++; CHECK: !coro.frame.map suspend id must be an i32 constant or null
++define void @bad_map_suspend_id() !coro.frame.map !5 {
++  ret void
++}
++
++; CHECK: !coro.frame.map slots must be {i64 offset, i32 address space, i64 size} tuples
++define void @bad_map_slot() !coro.frame.map !6 {
++  ret void
++}
++
++@not_a_function = global i8 0
++
++!0 = !{ptr @g, i64 32, i64 8, i64 16}
++!1 = !{ptr @not_a_function, i64 32, i64 8, i64 16, i64 1, null}
++!2 = !{ptr @g, i64 32, i32 8, i64 16, i64 1, null}
++!3 = !{ptr @g, i64 32, i64 8, i64 16, i64 1, i32 24}
++!4 = !{ptr @g, i64 32, i64 8, i64 16, i64 1, null, !{}}
++!5 = !{ptr @g, i64 32, i64 8, i64 16, i64 1, null, !{i64 3}}
++!6 = !{ptr @g, i64 32, i64 8, i64 16, i64 1, null, !{null, !{i64 24, i64 1, i64 8}}}
