@@ -179,7 +179,7 @@ const genericFn = (e: LirEntry, count: number): string => {
 b1(${joined.map((v) => `${v}: value`).join(", ")}): normal
   tailCall callee=func(func=fn${e.id}) args=[%0, %1, %2, ${joined.join(", ")}]`;
   return `
-func fn${id} name=(mangled="${mangled("generic", id)}") linkage=internal sig=(params=[(ty=${CLOSURE_L} conv=borrowed), ${O}, ${B}, (ty=i32 conv=borrowed), ${O}, ${O}, ${O}, ${O}, ${O}] ret=(ty=value conv=owned)) kind=jsEntry(entry=generic(direct=fn${e.id})) span=@0:0..9 {
+func fn${id} name=(mangled="${mangled("generic", id)}") linkage=internal sig=(params=[(ty=${CLOSURE_L} conv=owned), ${O}, ${B}, (ty=i32 conv=borrowed), ${O}, ${O}, ${O}, ${O}, ${O}] ret=(ty=value conv=owned)) kind=jsEntry(entry=generic(direct=fn${e.id})) span=@0:0..9 {
 b0(%0: ${CLOSURE_L}, %1: value, %2: value, %3: i32, %4: value, %5: value, %6: value, %7: value, %8: value): normal
 ${body}
 }
@@ -191,7 +191,7 @@ const lirFn = (id: number, declared: number, body: string): LirEntry => ({
   declared,
   direct: `
 func fn${id} name=(mangled="${mangled("direct", id)}") linkage=internal sig=(params=[${[
-  `(ty=${CLOSURE_L} conv=borrowed)`,
+  `(ty=${CLOSURE_L} conv=owned)`,
   "(ty=value conv=owned)",
   "(ty=value conv=borrowed)",
   ...Array.from({ length: declared }, () => "(ty=value conv=owned)"),

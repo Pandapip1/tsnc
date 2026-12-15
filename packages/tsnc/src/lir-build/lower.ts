@@ -200,7 +200,7 @@ const directSig = (func: HFunc0): LSig => {
   const declared = func.params.slice(3 + func.captures.length);
   return {
     params: [
-      { ty: GENERIC_CLOSURE, conv: "borrowed" },
+      { ty: GENERIC_CLOSURE, conv: "owned" },
       { ty: lType(func.params[1]!.ty), conv: "owned" },
       { ty: lType(func.params[2]!.ty), conv: "borrowed" },
       ...declared.map((p) => ({ ty: lType(p.ty), conv: "owned" as const })),

@@ -345,7 +345,6 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
           const entryParams = blocks[0]?.join ?? [];
           const passable = func.sig.params.flatMap((p, i) => (p.conv === "borrowed" && isRc(p.ty) && entryParams[i] !== undefined ? [entryParams[i]!.id] : []));
           const toBorrowed = [
-            ...(term.callee.k === "jsGeneric" ? [term.callee.closure] : []),
             ...callArgs.filter((v, i) => decl.sig.params[i] !== undefined && convOf(decl.sig, i) === "borrowed" && isRcType(typeOf(v))),
           ];
           toBorrowed.filter((v) => !passable.includes(v)).forEach((v) => report("L10", "borrowedNotPassedThrough", tw, [v]));
