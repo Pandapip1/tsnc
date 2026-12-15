@@ -988,6 +988,8 @@ type IcSite = {
 // state: uninitialised | monomorphic | polymorphic | megamorphic
 ```
 
+Each site's record is a private, zero-initialised global `tsnc.ic.<id>` of LLVM type `{ i32, i32, [4 x { ptr, i32, i32, ptr, ptr }] }` (LE1); zero is the `uninitialised` state with no entries.
+
 The LIR for a get with an IC: load the object's shape; compare with `entries[0].shape` (then the others up to `count`); on a hit, load the slot (inline or out-of-line by `kind`) or call the accessor; on a miss, invoke the runtime `icGetMiss(site, obj)`, which updates the record and returns the value. IC entries are not future references (D71): an entry can only be used for an object that already has that shape, which keeps the shape alive by itself. So IC entries and shape transition tables hold weak references, cleared when the shape dies (D79). Each shape keeps a list of back-pointers to the IC entries and transition slots that name it, and freeing the shape clears them.
 
 The IC is the fallback for sites that speculation does not cover; a site that speculation covers has a guard and a constant slot offset instead, and no IC record.
@@ -1450,6 +1452,16 @@ Nothing else in it is ours.
 | intrinsics (D8) | the matching LLVM instruction or intrinsic per the intrinsic table; a `never` intrinsic is the call followed by LIR `trap`'s normal lowering, `@llvm.trap` + `unreachable` (D201) |
 | `trap` | `@llvm.trap` + `unreachable` |
 
+Lowering details (LE1):
+- **Calling conventions.** `jsEntry` and `twin` functions are `tailcc` (D61); `plain` and `cxxExport` functions, runtime functions and externals use the C convention. Every call site carries its callee's convention.
+- **Symbols of runtime functions.** A `RuntimeFn` is called by its `name` string verbatim (for example `rt_free`).
+- **Branch weights.** `branch` with `thenCold` or `elseCold` carries `!prof` weights 1:2000 on the cold side, the weights LLVM itself gives `__builtin_expect`.
+- **Closure calls.** A `jsGeneric` callee's code pointer is the `raw` word at offset 16 of the function cell (5.5's `{ header, code: raw, env }` after the two-word header, 3.2); the call is indirect with the generic signature and `tailcc`.
+- **`conv toInt32`** is ECMA-262 ToInt32, branch-free: `llvm.trunc`, `frem` by 2³², plus 2³² when negative, NaN (from NaN or ±Infinity) becomes 0, then `fptoui` to `i64` and `trunc` to `i32`. Every step is exact: `frem` is exact and the remainder has magnitude below 2³².
+- **`allocStack`** is an entry-block `alloca` of `[n x i64]`, `n = ceil(end / 8)` where `end` is the end of the layout's last field.
+- **Block parameters** are `phi`s. When one terminator sends several edges with arguments to the same block, each such edge goes through its own empty block, so every `phi` has one incoming value per predecessor.
+- **Linkage.** `internal` is LLVM `internal`; `export`, `exportC` and `exportCxx` are `external` with default visibility. The visibility of `export` is an open question (LE1a).
+
 ### 13.3 Exceptions (D10, D38, D64, D65)
 
 Targets and their EH lowering:
@@ -1466,6 +1478,7 @@ D38's "Itanium C++ exception ABI" holds on every target except windows-msvc, whe
 - selector = `tsm::Exception`: `exnValue` loads the JS value from it;
 - otherwise (a foreign C++ exception, D64): `exnValue` returns a new `ForeignException` object (below).
 `__cxa_end_catch` runs at `catchRet`.
+An `exn` value is the exception object pointer (13.1); each cleanup or catch block has its own landing-pad block that extracts it and branches to the LIR block, so the block can also be reached by jumps from other cleanup blocks (L7). `resume` rebuilds the `{ ptr, i32 }` pair with an undefined selector, which `_Unwind_Resume` does not read.
 
 **windows-msvc.** A cleanup block becomes a `cleanuppad` funclet ending in `cleanupret`; a catch block becomes a `catchswitch` with two `catchpad`s, one for the MSVC type descriptor of `tsm::Exception` and one catch-all, both left with `catchret`; every call inside a funclet carries the `"funclet"` operand bundle (LangRef). L7 and L8 are what make this mapping always possible.
 
