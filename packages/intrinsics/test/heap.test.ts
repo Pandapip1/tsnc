@@ -100,3 +100,15 @@ describe("simulated cell header", () => {
     assert.equal(heap.rcWord(cell).count, MAX_COUNT - 1n);
   });
 });
+
+describe("static cells (D153)", () => {
+  test("retain and release leave a static cell's count alone", () => {
+    const heap = new SimHeap(new SimMemory());
+    const cell = heap.memory.map(16);
+    heap.setRcWord(cell, { count: count(0n), site: siteId(0), colour: "black", buffered: false, static: true });
+    heap.retain(cell);
+    heap.release(cell);
+    heap.release(cell);
+    assert.deepEqual(heap.refCount(cell), { k: "inline", count: 0n });
+  });
+});

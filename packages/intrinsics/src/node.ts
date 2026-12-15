@@ -1,6 +1,6 @@
-import type { ConvOp, FCmpOp, IArithOp, ICmpOp, IntrinsicDef, LTypeTemplate, LopTemplate, MachineOrJs, MachineType } from "./def.js";
+import type { ConvOp, FCmpOp, IArithOp, ICmpOp, IntrinsicDef, LTypeTemplate, LopTemplate, MachineOrJs, MachineType, TagTest } from "./def.js";
 import type { SimHeap } from "./heap.js";
-import { bitsF32, bitsF64, f32Bits, f64Bits, type Bytes } from "./memory.js";
+import { CELL_ALIGN, MIN_CELL, bitsF32, bitsF64, f32Bits, f64Bits, type Bytes } from "./memory.js";
 
 export type NodeFn = (...args: readonly unknown[]) => unknown;
 
@@ -16,7 +16,22 @@ export const NODE_TEST_RUNTIME: ReadonlyMap<string, NodeFn> = new Map<string, No
   ["liveCellsAfterCollection", () => 0n],
 ]);
 
-type Scalar = { readonly k: "int"; readonly bits: number } | { readonly k: "float"; readonly bits: 32 | 64 } | { readonly k: "ptr" };
+type Scalar =
+  | { readonly k: "int"; readonly bits: number }
+  | { readonly k: "float"; readonly bits: 32 | 64 }
+  | { readonly k: "ptr" }
+  | { readonly k: "js" }
+  | { readonly k: "cell" };
+
+const NUMBER_TAG = 0xfffe_0000_0000_0000n;
+const DOUBLE_OFFSET = 1n << 49n;
+const OTHER_TAG = 0x2n;
+const BOOL_TAG = 0x4n;
+const UNDEFINED_TAG = 0x8n;
+const NOT_CELL_MASK = NUMBER_TAG | OTHER_TAG;
+const CANONICAL_NAN = 0x7ff8_0000_0000_0000n;
+const ADDRESS_LIMIT = 1n << 48n;
+const WORD_LIMIT = 1n << 64n;
 
 const scalarOf = (t: MachineType): Scalar => {
   switch (t) {
@@ -39,11 +54,32 @@ const scalarOf = (t: MachineType): Scalar => {
   }
 };
 
-const scalarOfL = (t: LTypeTemplate): Scalar => (t.k === "raw" ? { k: "ptr" } : t);
+const scalarOfL = (t: LTypeTemplate): Scalar => {
+  switch (t.k) {
+    case "raw":
+      return { k: "ptr" };
+    case "ref":
+      return { k: "cell" };
+    case "int":
+    case "float":
+      return t;
+  }
+};
 
-const machineOf = (t: MachineOrJs | undefined): Scalar => {
-  if (t === undefined || t.k !== "machine") throw new TypeError("operand is not a machine value");
-  return scalarOf(t.m);
+const repOf = (t: MachineOrJs): Scalar => {
+  switch (t.k) {
+    case "machine":
+      return scalarOf(t.m);
+    case "js":
+      return { k: "js" };
+    case "ref":
+      return { k: "cell" };
+  }
+};
+
+const repOfParam = (t: MachineOrJs | undefined): Scalar => {
+  if (t === undefined) throw new TypeError("template names a missing operand");
+  return repOf(t);
 };
 
 const fail = (what: string): never => {
@@ -53,6 +89,7 @@ const fail = (what: string): never => {
 const toBits = (s: Scalar, v: unknown): bigint => {
   switch (s.k) {
     case "int": {
+      if (s.bits === 1) return v === 0 ? 0n : v === 1 ? -1n : fail(`i1 operand ${String(v)} is not 0 or 1`);
       const x = s.bits === 64 ? (typeof v === "bigint" ? v : fail(`i64 operand ${String(v)} is not a bigint`)) : typeof v === "number" && Number.isInteger(v) ? BigInt(v) : fail(`i${s.bits} operand ${String(v)} is not an integer number`);
       return BigInt.asIntN(s.bits, x) === x ? x : fail(`${x} is not a signed i${s.bits}`);
     }
@@ -60,6 +97,10 @@ const toBits = (s: Scalar, v: unknown): bigint => {
       return typeof v === "number" ? (s.bits === 32 ? f32Bits(v) : f64Bits(v)) : fail(`f${s.bits} operand ${String(v)} is not a number`);
     case "ptr":
       return typeof v === "bigint" && BigInt.asUintN(64, v) === v ? v : fail(`ptr operand ${String(v)} is not an address`);
+    case "js":
+      return typeof v === "bigint" && v >= 0n && v < WORD_LIMIT ? v : fail(`js operand ${String(v)} is not a 64-bit word`);
+    case "cell":
+      return typeof v === "bigint" && v >= MIN_CELL && v < ADDRESS_LIMIT && v % CELL_ALIGN === 0n ? v : fail(`cell operand ${String(v)} is not a cell address`);
   }
 };
 
@@ -68,6 +109,7 @@ const intIn = (bits: number, v: unknown): bigint => toBits({ k: "int", bits }, v
 const floatIn = (v: unknown): number => (typeof v === "number" ? v : fail(`float operand ${String(v)} is not a number`));
 
 const intOut = (bits: number, x: bigint): number | bigint => {
+  if (bits === 1) return Number(BigInt.asUintN(1, x));
   const w = BigInt.asIntN(bits, x);
   return bits === 64 ? w : Number(w);
 };
@@ -82,13 +124,16 @@ const fromUnsignedBits = (s: Scalar, bits: bigint): unknown => {
       return s.bits === 32 ? bitsF32(bits) : bitsF64(bits);
     case "ptr":
       return bits;
+    case "js":
+    case "cell":
+      return toBits(s, bits);
   }
 };
 
 const toUnsignedBits = (s: Scalar, v: unknown): bigint => (s.k === "int" ? BigInt.asUintN(s.bits, toBits(s, v)) : toBits(s, v));
 
 const width = (s: Scalar): Bytes => {
-  const bits = s.k === "ptr" ? 64 : s.bits;
+  const bits = s.k === "int" || s.k === "float" ? s.bits : 64;
   switch (bits) {
     case 8:
       return 1;
@@ -188,7 +233,32 @@ const fcmp = (o: FCmpOp, a: number, b: number): boolean => {
   }
 };
 
-const i1 = (b: boolean): number => (b ? -1 : 0);
+const i1 = (b: boolean): number => (b ? 1 : 0);
+
+const tagTest = (test: TagTest, v: bigint): boolean => {
+  switch (test) {
+    case "int32":
+      return v >= NUMBER_TAG;
+    case "number":
+      return (v & NUMBER_TAG) !== 0n;
+    case "double":
+      return (v & NUMBER_TAG) !== 0n && v < NUMBER_TAG;
+    case "cell":
+      return (v & NOT_CELL_MASK) === 0n && v !== 0n;
+    case "undefined":
+      return v === (OTHER_TAG | UNDEFINED_TAG);
+    case "null":
+      return v === OTHER_TAG;
+    case "undefinedOrNull":
+      return (v & ~UNDEFINED_TAG) === OTHER_TAG;
+    case "bool":
+      return (v & ~1n) === (OTHER_TAG | BOOL_TAG);
+  }
+};
+
+const expect = (test: TagTest, v: bigint): bigint => (tagTest(test, v) ? v : fail(`0x${v.toString(16)} is not a boxed ${test}`));
+
+const boxF64 = (d: number): bigint => (Number.isNaN(d) ? CANONICAL_NAN : f64Bits(d)) + DOUBLE_OFFSET;
 
 const toInteger = (x: number, bits: number): bigint => {
   if (!Number.isFinite(x)) return fail(`fptosi of ${x}`);
@@ -215,14 +285,18 @@ const conv = (o: ConvOp, from: Scalar, to: Scalar, v: unknown): unknown => {
       return Math.fround(floatIn(v));
     case "bitcast":
       return fromUnsignedBits(to, toUnsignedBits(from, v));
+    case "ptrToInt":
+      return from.k === "ptr" && to.k === "int" && to.bits === 64 ? intOut(64, toBits(from, v)) : fail("ptrToInt is from ptr to i64");
+    case "intToPtr":
+      return from.k === "int" && from.bits === 64 && to.k === "ptr" ? BigInt.asUintN(64, toBits(from, v)) : fail("intToPtr is from i64 to ptr");
     case "toInt32":
       return floatIn(v) | 0;
   }
 };
 
 const lop = (def: IntrinsicDef, t: LopTemplate, heap: SimHeap): NodeFn => {
-  const param = (i: number): Scalar => machineOf(def.params[i]);
-  const result = (): Scalar => machineOf(def.result ?? undefined);
+  const param = (i: number): Scalar => repOfParam(def.params[i]);
+  const result = (): Scalar => (def.result === null || def.result.k === "never" ? fail(`${def.name} has no value result`) : repOf(def.result));
   switch (t.op) {
     case "iarith": {
       const r = result();
@@ -275,6 +349,42 @@ const lop = (def: IntrinsicDef, t: LopTemplate, heap: SimHeap): NodeFn => {
         heap.memory.store(toBits(ptr, args[t.ptr]) + BigInt(t.offset), width(val), toUnsignedBits(val, args[t.val]));
       };
     }
+    case "loadRawOwned": {
+      const ty = scalarOfL(t.ty);
+      const ptr = param(t.ptr);
+      return (p) => {
+        const cell = toBits(ty, heap.memory.load(toBits(ptr, p) + BigInt(t.offset), width(ty)));
+        heap.retain(cell);
+        return cell;
+      };
+    }
+    case "storeRawOwned": {
+      const ptr = param(t.ptr);
+      const val = param(t.val);
+      return (...args) => {
+        heap.memory.store(toBits(ptr, args[t.ptr]) + BigInt(t.offset), width(val), toBits(val, args[t.val]));
+      };
+    }
+    case "tagTest":
+      return (v) => i1(tagTest(t.test, toBits({ k: "js" }, v)));
+    case "boxInt32":
+      return (i) => NUMBER_TAG | BigInt.asUintN(32, intIn(32, i));
+    case "boxF64":
+      return (d) => boxF64(floatIn(d));
+    case "boxBool":
+      return (b) => OTHER_TAG | BOOL_TAG | BigInt.asUintN(1, intIn(1, b));
+    case "boxRef":
+      return (c) => toBits({ k: "cell" }, c);
+    case "unboxInt32":
+      return (v) => Number(BigInt.asIntN(32, expect("int32", toBits({ k: "js" }, v))));
+    case "unboxF64":
+      return (v) => bitsF64(expect("double", toBits({ k: "js" }, v)) - DOUBLE_OFFSET);
+    case "unboxBool":
+      return (v) => Number(expect("bool", toBits({ k: "js" }, v)) & 1n);
+    case "unboxRef":
+      return (v) => expect("cell", toBits({ k: "js" }, v));
+    case "loadShape":
+      return (c) => heap.shape(toBits({ k: "cell" }, c));
   }
 };
 
@@ -286,7 +396,7 @@ const resolve = (table: ReadonlyMap<string, NodeFn>, kind: string, name: string)
 
 const checked = (def: IntrinsicDef, fn: NodeFn): NodeFn => (...args) => {
   if (args.length !== def.params.length) throw new TypeError(`${def.name} takes ${def.params.length} arguments, got ${args.length}`);
-  def.params.forEach((p, i) => p.k === "machine" && toBits(scalarOf(p.m), args[i]));
+  def.params.forEach((p, i) => toBits(repOf(p), args[i]));
   return fn(...args);
 };
 

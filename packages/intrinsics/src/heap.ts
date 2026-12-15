@@ -53,19 +53,18 @@ export class SimHeap {
     return this.#overflow.size;
   }
 
-  retain(cell: bigint): RefCount {
-    return this.#setRefCount(cell, increment(this.refCount(cell)));
+  retain(cell: bigint): void {
+    if (!this.rcWord(cell).static) this.#setRefCount(cell, increment(this.refCount(cell)));
   }
 
-  release(cell: bigint): RefCount {
-    return this.#setRefCount(cell, decrement(this.refCount(cell)));
+  release(cell: bigint): void {
+    if (!this.rcWord(cell).static) this.#setRefCount(cell, decrement(this.refCount(cell)));
   }
 
-  #setRefCount(cell: bigint, rc: RefCount): RefCount {
+  #setRefCount(cell: bigint, rc: RefCount): void {
     this.setRcWord(cell, { ...this.rcWord(cell), count: fieldOf(rc) });
     const side = sideOf(rc);
     if (side === undefined) this.#overflow.delete(cell);
     else this.#overflow.set(cell, side);
-    return rc;
   }
 }

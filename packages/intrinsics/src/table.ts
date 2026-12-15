@@ -5,6 +5,7 @@ import {
   IARITH_OPS,
   ICMP_OPS,
   INT_BITS,
+  TAG_TESTS,
   argIndex,
   intrinsicId,
   type ConvOp,
@@ -12,7 +13,9 @@ import {
   type FloatBits,
   type IntBits,
   type IntrinsicDef,
+  type CellKind,
   type IntrinsicLowering,
+  type IntrinsicResult,
   type LTypeTemplate,
   type MachineOrJs,
   type MachineType,
@@ -55,13 +58,16 @@ const lTypeOf = (t: MachineType): LTypeTemplate => {
 const a0 = argIndex(0);
 const a1 = argIndex(1);
 
-const row = (name: string, params: readonly MachineType[], result: MachineType | null, effects: Effects, lower: IntrinsicLowering): Row => ({
+const rowOf = (name: string, params: readonly MachineOrJs[], result: IntrinsicResult, effects: Effects, lower: IntrinsicLowering): Row => ({
   name,
-  params: params.map(m),
-  result: result === null ? null : m(result),
+  params,
+  result,
   effects,
   lower,
 });
+
+const row = (name: string, params: readonly MachineType[], result: MachineType | null, effects: Effects, lower: IntrinsicLowering): Row =>
+  rowOf(name, params.map(m), result === null ? null : m(result), effects, lower);
 
 const intArith: readonly Row[] = IARITH_OPS.flatMap((o) =>
   INT_BITS.map((bits) => row(`${o}${bits}`, [intType(bits), intType(bits)], intType(bits), PURE, { k: "lop", template: { op: "iarith", o, a: a0, b: a1 } })),
@@ -108,7 +114,56 @@ const conversions: readonly Row[] = [
   conv("toInt32", "f64", "i32"),
 ];
 
-const pointers: readonly Row[] = [conv("bitcast", "i64", "ptr"), conv("bitcast", "ptr", "i64")];
+const pointers: readonly Row[] = [conv("ptrToInt", "ptr", "i64"), conv("intToPtr", "i64", "ptr")];
+
+const JS: MachineOrJs = { k: "js" };
+
+const tagging: readonly Row[] = [
+  ...TAG_TESTS.map((test) => rowOf(`is${test[0]!.toUpperCase()}${test.slice(1)}`, [JS], m("i1"), PURE, { k: "lop", template: { op: "tagTest", a: a0, test } })),
+  rowOf("boxInt32", [m("i32")], JS, PURE, { k: "lop", template: { op: "boxInt32", a: a0 } }),
+  rowOf("boxF64", [m("f64")], JS, PURE, { k: "lop", template: { op: "boxF64", a: a0 } }),
+  rowOf("boxBool", [m("i1")], JS, PURE, { k: "lop", template: { op: "boxBool", a: a0 } }),
+  rowOf("unboxInt32", [JS], m("i32"), PURE, { k: "lop", template: { op: "unboxInt32", a: a0 } }),
+  rowOf("unboxF64", [JS], m("f64"), PURE, { k: "lop", template: { op: "unboxF64", a: a0 } }),
+  rowOf("unboxBool", [JS], m("i1"), PURE, { k: "lop", template: { op: "unboxBool", a: a0 } }),
+];
+
+export const KIND_SETS = {
+  String: ["stringFlat8", "stringFlat16", "stringRope"],
+  StringFlat8: ["stringFlat8"],
+  StringFlat16: ["stringFlat16"],
+  StringRope: ["stringRope"],
+  Object: ["object"],
+  Shape: ["shape"],
+} as const satisfies Record<string, readonly CellKind[]>;
+
+const refRows = ([set, kinds]: readonly [string, readonly CellKind[]]): readonly Row[] => {
+  const ref: MachineOrJs = { k: "ref", kinds };
+  return [
+    rowOf(`boxRef${set}`, [ref], JS, PURE, { k: "lop", template: { op: "boxRef", a: a0 } }),
+    rowOf(`unboxRef${set}`, [JS], ref, PURE, { k: "lop", template: { op: "unboxRef", a: a0, kinds } }),
+    rowOf(`loadShape${set}`, [ref], m("ptr"), READS, { k: "lop", template: { op: "loadShape", a: a0 } }),
+    rowOf(`loadRef${set}`, [m("ptr")], ref, READS, { k: "lop", template: { op: "loadRawOwned", ptr: a0, offset: 0, ty: { k: "ref", kinds } } }),
+    rowOf(`storeRef${set}`, [m("ptr"), ref], null, WRITES, { k: "lop", template: { op: "storeRawOwned", ptr: a0, offset: 0, val: a1 } }),
+  ];
+};
+
+const references: readonly Row[] = Object.entries(KIND_SETS).flatMap(refRows);
+
+const C_CALL: Effects = { ...PURE, reads: true, writes: true };
+
+const cRow = (symbol: string, params: readonly MachineType[], result: IntrinsicResult): Row =>
+  rowOf(symbol, params.map(m), result, C_CALL, { k: "c", symbol });
+
+const cCalls: readonly Row[] = [
+  cRow("tsm_pages_map", ["i64"], m("ptr")),
+  cRow("tsm_pages_unmap", ["ptr", "i64"], m("i32")),
+  cRow("tsm_init", ["i32", "ptr"], m("ptr")),
+  cRow("tsm_loop_run", [], m("i32")),
+  cRow("tsm_loop_close", [], m("i32")),
+  cRow("tsm_write", ["i32", "ptr", "i64", "ptr"], m("i32")),
+  cRow("tsm_exit", ["i32"], { k: "never" }),
+];
 
 const memory: readonly Row[] = MEMORY_BITS.flatMap((bits) => [
   row(`load${bits}`, ["ptr"], intType(bits), READS, { k: "lop", template: { op: "loadRaw", ptr: a0, offset: 0, ty: lTypeOf(intType(bits)) } }),
@@ -128,6 +183,9 @@ export const GROUPS = {
   conversions,
   pointers,
   memory,
+  tagging,
+  references,
+  cCalls,
   testIntrinsics,
 } as const;
 

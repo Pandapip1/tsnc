@@ -6,7 +6,9 @@ import { SimHeap } from "../src/heap.js";
 import { SimMemory } from "../src/memory.js";
 import { INTRINSICS } from "../src/table.js";
 
-const env = (c: ReadonlyMap<string, NodeFn> = new Map()): NodeEnv => ({ heap: new SimHeap(new SimMemory()), runtime: NODE_TEST_RUNTIME, c, llvm: new Map() });
+const C_STUBS: ReadonlyMap<string, NodeFn> = new Map(INTRINSICS.flatMap((d) => (d.lower.k === "c" ? [[d.lower.symbol, () => 0] as const] : [])));
+
+const env = (c: ReadonlyMap<string, NodeFn> = C_STUBS): NodeEnv => ({ heap: new SimHeap(new SimMemory()), runtime: NODE_TEST_RUNTIME, c, llvm: new Map() });
 
 const cRow: IntrinsicDef = {
   id: intrinsicId(0),
@@ -30,19 +32,21 @@ describe("Node build", () => {
 
   test("C lowerings resolve by symbol", () => {
     const fn = nodeFunction(cRow, env(new Map([["sample_c", (a: unknown) => BigInt(a as number) * 2n]])));
-    assert.equal(fn(21, 0x10000n, "anything"), 42n);
+    assert.equal(fn(21, 0x10000n, 0xan), 42n);
   });
 
   test("a lowering with no implementation fails when the build is made", () => {
-    assert.throws(() => nodeFunction(cRow, env()), /no Node implementation for C function sample_c/);
+    assert.throws(() => nodeFunction(cRow, env(new Map())), /no Node implementation for C function sample_c/);
   });
 
   test("machine operands are checked against their representation", () => {
     const fn = nodeFunction(cRow, env(new Map([["sample_c", () => 0n]])));
     assert.throws(() => fn(1, 0x10000n), TypeError);
-    assert.throws(() => fn(2 ** 31, 0x10000n, null), RangeError);
-    assert.throws(() => fn(1.5, 0x10000n, null), RangeError);
-    assert.throws(() => fn(1, -1n, null), RangeError);
-    assert.throws(() => fn(1, 16, null), RangeError);
+    assert.throws(() => fn(2 ** 31, 0x10000n, 0xan), RangeError);
+    assert.throws(() => fn(1.5, 0x10000n, 0xan), RangeError);
+    assert.throws(() => fn(1, -1n, 0xan), RangeError);
+    assert.throws(() => fn(1, 16, 0xan), RangeError);
+    assert.throws(() => fn(1, 0x10000n, 1), RangeError);
+    assert.throws(() => fn(1, 0x10000n, 2n ** 64n), RangeError);
   });
 });

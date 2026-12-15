@@ -42,7 +42,9 @@ export const FARITH_BINARY_OPS = ["add", "sub", "mul", "div", "rem"] as const;
 export type FArithOp = (typeof FARITH_BINARY_OPS)[number] | "neg";
 export const FCMP_OPS = ["oeq", "one", "olt", "ole", "ogt", "oge", "ueq", "une", "uno"] as const;
 export type FCmpOp = (typeof FCMP_OPS)[number];
-export type ConvOp = "zext" | "sext" | "trunc" | "sitofp" | "uitofp" | "fptosi" | "fpext" | "fptrunc" | "bitcast" | "toInt32";
+export type ConvOp = "zext" | "sext" | "trunc" | "sitofp" | "uitofp" | "fptosi" | "fpext" | "fptrunc" | "bitcast" | "toInt32" | "ptrToInt" | "intToPtr";
+export const TAG_TESTS = ["int32", "double", "number", "cell", "undefined", "null", "undefinedOrNull", "bool"] as const;
+export type TagTest = (typeof TAG_TESTS)[number];
 
 export type IntrinsicId = number & { readonly __brand: "IntrinsicId" };
 export type ArgIndex = number & { readonly __brand: "ArgIndex" };
@@ -55,7 +57,8 @@ export type MachineOrJs =
 export type LTypeTemplate =
   | { readonly k: "int"; readonly bits: IntBits }
   | { readonly k: "float"; readonly bits: FloatBits }
-  | { readonly k: "raw" };
+  | { readonly k: "raw" }
+  | { readonly k: "ref"; readonly kinds: readonly CellKind[] };
 
 export type LopTemplate =
   | { readonly op: "iarith"; readonly o: IArithOp; readonly a: ArgIndex; readonly b: ArgIndex }
@@ -64,13 +67,20 @@ export type LopTemplate =
   | { readonly op: "fcmp"; readonly o: FCmpOp; readonly a: ArgIndex; readonly b: ArgIndex }
   | { readonly op: "conv"; readonly o: ConvOp; readonly a: ArgIndex; readonly to: LTypeTemplate }
   | { readonly op: "loadRaw"; readonly ptr: ArgIndex; readonly offset: number; readonly ty: LTypeTemplate }
-  | { readonly op: "storeRaw"; readonly ptr: ArgIndex; readonly offset: number; readonly val: ArgIndex };
+  | { readonly op: "storeRaw"; readonly ptr: ArgIndex; readonly offset: number; readonly val: ArgIndex }
+  | { readonly op: "loadRawOwned"; readonly ptr: ArgIndex; readonly offset: number; readonly ty: LTypeTemplate }
+  | { readonly op: "storeRawOwned"; readonly ptr: ArgIndex; readonly offset: number; readonly val: ArgIndex }
+  | { readonly op: "boxInt32" | "boxF64" | "boxBool" | "boxRef" | "unboxInt32" | "unboxF64" | "unboxBool" | "loadShape"; readonly a: ArgIndex }
+  | { readonly op: "unboxRef"; readonly a: ArgIndex; readonly kinds: readonly CellKind[] }
+  | { readonly op: "tagTest"; readonly a: ArgIndex; readonly test: TagTest };
 
 export type IntrinsicLowering =
   | { readonly k: "lop"; readonly template: LopTemplate }
   | { readonly k: "llvm"; readonly name: string }
   | { readonly k: "runtime"; readonly name: string }
   | { readonly k: "c"; readonly symbol: string };
+
+export type IntrinsicResult = MachineOrJs | { readonly k: "never" } | null;
 
 export type Effects = {
   readonly throws: boolean;
@@ -83,7 +93,7 @@ export type IntrinsicDef = {
   readonly id: IntrinsicId;
   readonly name: string;
   readonly params: readonly MachineOrJs[];
-  readonly result: MachineOrJs | null;
+  readonly result: IntrinsicResult;
   readonly effects: Effects;
   readonly lower: IntrinsicLowering;
 };

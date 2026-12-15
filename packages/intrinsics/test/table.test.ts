@@ -20,12 +20,12 @@ describe("intrinsics table", () => {
 
   test("operand and result types name known machine types and cell kinds", () => {
     const known = (t: (typeof INTRINSICS)[number]["result"]) =>
-      t === null || t.k === "js" || (t.k === "machine" ? MACHINE_TYPES.includes(t.m) : t.kinds.length > 0 && t.kinds.every((k) => CELL_KINDS.includes(k)));
+      t === null || t.k === "js" || t.k === "never" || (t.k === "machine" ? MACHINE_TYPES.includes(t.m) : t.kinds.length > 0 && t.kinds.every((k) => CELL_KINDS.includes(k)));
     INTRINSICS.forEach((def) => assert.ok([...def.params, def.result].every(known), def.name));
   });
 
-  test("no intrinsic has a refcounted result (D155, D167)", () => {
-    INTRINSICS.forEach((def) => assert.ok(def.result === null || def.result.k === "machine", def.name));
+  test("a refcounted result comes only from the LIR op a row lowers to (D155, D199)", () => {
+    INTRINSICS.forEach((def) => assert.ok(def.result === null || def.result.k === "machine" || def.result.k === "never" || def.lower.k === "lop", def.name));
   });
 
   test("the test intrinsics take nothing, return i64 and lower to the runtime by name (D92, D169)", () => {
