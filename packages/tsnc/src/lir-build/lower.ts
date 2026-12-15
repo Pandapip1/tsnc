@@ -38,7 +38,8 @@ import type {
 import { fromMachineOrJsL, GENERIC_CLOSURE, GENERIC_SIG, L_VALUE } from "../ir/lirTypes.js";
 import { err, ok } from "../result.js";
 import type { Result } from "../result.js";
-import { EMPTY_BITS, FALSE_BITS, NULL_BITS, numberBits, numberValueBits, TRUE_BITS, UNDEFINED_BITS } from "./encoding.js";
+import { EMPTY_BITS, FALSE_BITS, NULL_BITS, TRUE_BITS, UNDEFINED_BITS } from "tsnc-intrinsics/def";
+import { numberBits, numberValueBits } from "./encoding.js";
 import { GENERIC_ARG_REGISTERS, genericLowering } from "./generic.js";
 import { fillLop } from "./lop.js";
 import type { LopTemplate } from "tsnc-intrinsics/def";

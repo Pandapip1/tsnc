@@ -1,3 +1,4 @@
+import { CANONICAL_NAN32_BITS, CANONICAL_NAN_BITS, EMPTY_BITS, FALSE_BITS, NULL_BITS, TRUE_BITS, UNDEFINED_BITS } from "tsnc-intrinsics/def";
 import type { LirDiagnostic, LirFuncDiagnostic, LirModuleDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
 import type { VerifyContext } from "./verifyHir.js";
 import type { LBlock, LFunc, LModule, LOp, LTerm, LType, StaticSlot, TagTest } from "./lir.js";
@@ -140,14 +141,12 @@ const isRcType = (t: LType | undefined): boolean => t !== undefined && isRc(t);
 const canonicalFloat = (bits: 32 | 64, raw: bigint): boolean => {
   if (bits === 64) {
     const nan = (raw & 0x7ff0_0000_0000_0000n) === 0x7ff0_0000_0000_0000n && (raw & 0x000f_ffff_ffff_ffffn) !== 0n;
-    return !nan || raw === 0x7ff8_0000_0000_0000n;
+    return !nan || raw === CANONICAL_NAN_BITS;
   }
   const nan = (raw & 0x7f80_0000n) === 0x7f80_0000n && (raw & 0x007f_ffffn) !== 0n;
-  return !nan || raw === 0x7fc0_0000n;
+  return !nan || raw === CANONICAL_NAN32_BITS;
 };
 
-const UNDEFINED_BITS = 0xan;
-const EMPTY_BITS = 0x0n;
 
 const twinUnion = (module: LModule, of: LFunc["id"]): readonly { readonly v: ValueId; readonly ty: LType }[] | null => {
   const slots: { v: ValueId; ty: LType }[] = [];
@@ -585,12 +584,12 @@ export const verifyResumeTable = (module: LModule): readonly LirModuleDiagnostic
 };
 
 const isValidImmediate = (raw: bigint): boolean => {
-  if (raw === 0x2n || raw === 0x6n || raw === 0x7n || raw === UNDEFINED_BITS) return true;
+  if (raw === NULL_BITS || raw === FALSE_BITS || raw === TRUE_BITS || raw === UNDEFINED_BITS) return true;
   if (raw >> 32n === 0xfffe_0000n) return true;
   if (raw < 0x0002_0000_0000_0000n || raw > 0xfff2_0000_0000_0000n) return false;
   const bits = raw - 0x0002_0000_0000_0000n;
   const nan = (bits & 0x7ff0_0000_0000_0000n) === 0x7ff0_0000_0000_0000n && (bits & 0x000f_ffff_ffff_ffffn) !== 0n;
-  return !nan || bits === 0x7ff8_0000_0000_0000n;
+  return !nan || bits === CANONICAL_NAN_BITS;
 };
 
 export const verifyStaticCells = (module: LModule): readonly LirModuleDiagnostic[] => {
