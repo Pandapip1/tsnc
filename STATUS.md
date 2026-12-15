@@ -20,7 +20,7 @@ Questions in docs/questions-pending.md, each with options and a recommendation:
 - PK1 to PK3 per-package check settings, reporting and conformance runs (D248).
 - CV9 the shape of a helper subpackage (D251, D252).
 - ND2 to ND7 synchronous non-determinism (D246).
-- RS2 to RS4 module machine state; FA2, FA3 string and tail layouts; LE1a export visibility.
+- DL2 non-integral address spaces at code generation; NC2 assignment to lifted captures.
 
 ## U1 parts (docs/codegen-slice.md)
 
@@ -53,6 +53,8 @@ Questions in docs/questions-pending.md, each with options and a recommendation:
 
 ## Running
 
+- edamame is down (network or hardware; the coordinator is on it): queued qd jobs wait.
+- u1i-e2e-runner landed (6724a3f); u1i-status a5fe357 is ready to land.
 - llvm-bindings leak proof passed: job 2612, 24/24, all 14 live-object counts 0 (D229).
 - U1b frontend to HIR₀ (`u1b-hir-build`); U1c follow-ups; U1d Perceus; U1e LLVM emission; U1f runtime core; U1h shim and link (`u1h-shim-link`); U1i e2e runner.
 - TypeScript fork: the D147 strictness fixes (and GL1a to GL1c with the user).
