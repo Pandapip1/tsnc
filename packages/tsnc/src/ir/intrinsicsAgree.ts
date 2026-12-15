@@ -7,9 +7,10 @@ import type {
   ICmpOp as DefICmpOp,
   IntBits as DefIntBits,
   LopTemplate,
+  LTypeTemplate,
   TagTest as DefTagTest,
 } from "tsnc-intrinsics/def";
-import type { ConvOp, FArithOp, FCmpOp, FloatBits, IArithOp, ICmpOp, IntBits, LOp, TagTest } from "./lir.js";
+import type { ConvOp, FArithOp, FCmpOp, FloatBits, IArithOp, ICmpOp, IntBits, LOp, LType, TagTest } from "./lir.js";
 
 type Holds<T extends true> = T;
 export type Within<A, B> = [A] extends [B] ? true : false;
@@ -34,6 +35,7 @@ export type IntrinsicListsAgree = [
   Holds<Within<DefTagTest, TagTest>>,
   Holds<Within<DefIntBits, IntBits>>,
   Holds<Within<DefFloatBits, FloatBits>>,
+  Holds<Within<LTypeTemplate, LType>>,
   Holds<Within<LopTemplate["op"], LOp["op"]>>,
   Holds<{ [K in LopTemplate["op"]]: SameKeys<K> }[LopTemplate["op"]]>,
 ];
