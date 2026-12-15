@@ -54,6 +54,14 @@ export type MachineOrJs =
   | { readonly k: "js" }
   | { readonly k: "ref"; readonly kinds: readonly CellKind[] };
 
+export type RcType = Extract<MachineOrJs, { readonly k: "js" } | { readonly k: "ref" }>;
+
+export type ParamType = MachineOrJs | { readonly k: "owned"; readonly of: RcType };
+
+export const paramType = (p: ParamType): MachineOrJs => (p.k === "owned" ? p.of : p);
+
+export const paramConv = (p: ParamType): "owned" | "borrowed" => (p.k === "owned" ? "owned" : "borrowed");
+
 export type LTypeTemplate =
   | { readonly k: "int"; readonly bits: IntBits }
   | { readonly k: "float"; readonly bits: FloatBits }
@@ -93,7 +101,7 @@ export type Effects = {
 export type IntrinsicDef = {
   readonly id: IntrinsicId;
   readonly name: string;
-  readonly params: readonly MachineOrJs[];
+  readonly params: readonly ParamType[];
   readonly result: IntrinsicResult;
   readonly effects: Effects;
   readonly lower: IntrinsicLowering;

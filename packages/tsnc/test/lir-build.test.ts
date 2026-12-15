@@ -19,15 +19,15 @@ import { CELL_KINDS, effectsOf, fileId, funcId, parseHir, parseLir, stringId, ve
 import type { IntrinsicDef, IntrinsicId, MachineOrJs, MachineType } from "../src/ir/index.js";
 import { INTRINSICS as TABLE, INTRINSICS_BY_NAME } from "tsnc-intrinsics/table";
 import { entrySymbol, lowerModule } from "../src/lir-build/index.js";
-import { CALL_HELD } from "../src/lir-build/generic.js";
 import type { LowerError, RuntimeRow } from "../src/lir-build/index.js";
 
 const B = "(ty=value conv=borrowed)";
+const O = "(ty=value conv=owned)";
 const RET = "ret=(ty=value conv=owned)";
 const JS = "mayThrow=true mayCallJs=true allocates=true reads=true writes=true";
 const PURE = "mayThrow=false mayCallJs=false allocates=false reads=false writes=false";
 
-const V: MachineOrJs = { k: "js" };
+const V = { k: "js" } as const;
 const M = (m: MachineType): MachineOrJs => ({ k: "machine", m });
 const JS_FX: RuntimeRow["effects"] = { throws: true, callsJs: true, allocates: true, reads: true, writes: true };
 const PURE_FX: RuntimeRow["effects"] = { throws: false, callsJs: false, allocates: false, reads: false, writes: false };
@@ -39,6 +39,10 @@ const RUNTIME_ROWS: Readonly<Record<string, { readonly row: RuntimeRow; readonly
   rt_setProp: {
     row: { params: [V, V, V, M("i1")], result: null, effects: JS_FX },
     lir: `sig=(params=[${B}, ${B}, ${B}, (ty=i1 conv=borrowed)] ret=none) ${JS}`,
+  },
+  rt_call: {
+    row: { params: [V, V, M("i32"), V, V, V, V, { k: "owned", of: V }], result: V, effects: JS_FX },
+    lir: `sig=(params=[${B}, ${B}, (ty=i32 conv=borrowed), ${B}, ${B}, ${B}, ${B}, (ty=value conv=owned)] ${RET}) ${JS}`,
   },
   rt_globalLoad: { row: { params: [V, M("i1")], result: V, effects: JS_FX }, lir: `sig=(params=[${B}, (ty=i1 conv=borrowed)] ${RET}) ${JS}` },
   rt_globalStore: {
@@ -175,7 +179,7 @@ const genericFn = (e: LirEntry, count: number): string => {
 b1(${joined.map((v) => `${v}: value`).join(", ")}): normal
   tailCall callee=func(func=fn${e.id}) args=[%0, %1, %2, ${joined.join(", ")}]`;
   return `
-func fn${id} name=(mangled="${mangled("generic", id)}") linkage=internal sig=(params=[(ty=${CLOSURE_L} conv=borrowed), ${B}, ${B}, (ty=i32 conv=borrowed), ${B}, ${B}, ${B}, ${B}, (ty=value conv=owned)] ret=(ty=value conv=owned)) kind=jsEntry(entry=generic(direct=fn${e.id})) span=@0:0..9 {
+func fn${id} name=(mangled="${mangled("generic", id)}") linkage=internal sig=(params=[(ty=${CLOSURE_L} conv=borrowed), ${O}, ${B}, (ty=i32 conv=borrowed), ${O}, ${O}, ${O}, ${O}, ${O}] ret=(ty=value conv=owned)) kind=jsEntry(entry=generic(direct=fn${e.id})) span=@0:0..9 {
 b0(%0: ${CLOSURE_L}, %1: value, %2: value, %3: i32, %4: value, %5: value, %6: value, %7: value, %8: value): normal
 ${body}
 }
@@ -293,7 +297,7 @@ b2(%5: value): normal
     );
   });
 
-  test("keys and booleans are passed in field order", () => {
+  test("keys, booleans and call arguments are passed in field order and in the generic register convention", () => {
     lowersTo(
       hirModule([
         hirFn(
@@ -304,11 +308,12 @@ b2(%5: value): normal
   %4 = getProp %3 key=index(i=0) @0:1..2
   %5 = getProp %3 key=value(v=%4) @0:2..3
   setProp %3 key=index(i=1) val=%5 strict=true @0:3..4
-  return %5`,
+  %6 = call %4, %3 args=[(v=%5 spread=false)] @0:4..5
+  return %6`,
         ),
       ]),
       lirModule(
-        ["rt_getProp", "rt_setProp"],
+        ["rt_getProp", "rt_setProp", "rt_call"],
         [
           lirFn(
             0,
@@ -324,7 +329,14 @@ b3(%7: value): normal
   %9 = int i1, 1 @0:3..4
   invoke callee=runtime(fn=rt1) args=[%3, %8, %7, %9] normal=b4() unwind=none
 b4(): normal
-  return %7`,
+  %10 = int i32, 1 @0:4..5
+  %11 = valueConst 10 @0:4..5
+  %12 = valueConst 10 @0:4..5
+  %13 = valueConst 10 @0:4..5
+  %14 = valueConst 10 @0:4..5
+  invoke callee=runtime(fn=rt2) args=[%6, %3, %10, %7, %11, %12, %13, %14] normal=b5() unwind=none
+b5(%15: value): normal
+  return %15`,
           ),
         ],
       ),
@@ -760,19 +772,20 @@ describe("strings through static cells (D150)", () => {
   %5 = number 1 @0:2..3
   %6 = number 2 @0:3..4
   %7 = binary "+", %5, %6 @0:2..4
-  %8 = string s"a" @0:5..6
-  %9 = string s"b" @0:6..7
-  %10 = binary "+", %8, %9 @0:5..7
-  %11 = string s"a" @0:7..8
-  globalStore s"log", %10, true @0:8..9
-  return %11`,
+  %8 = call %4, %3 args=[(v=%7 spread=false)] @0:0..5
+  %9 = string s"a" @0:5..6
+  %10 = string s"b" @0:6..7
+  %11 = binary "+", %9, %10 @0:5..7
+  %12 = string s"a" @0:7..8
+  globalStore s"log", %11, true @0:8..9
+  return %12`,
           ),
         ],
         false,
         strings,
       ),
       lirModule(
-        ["rt_globalLoad", "rt_getProp", "rt_add", "rt_globalStore"],
+        ["rt_globalLoad", "rt_getProp", "rt_add", "rt_call", "rt_globalStore"],
         [
           lirFn(
             0,
@@ -790,16 +803,23 @@ b3(%8: value): normal
   %10 = valueConst ${int32(2)} @0:3..4
   invoke callee=runtime(fn=rt2) args=[%9, %10] normal=b4() unwind=none
 b4(%11: value): normal
-  %12 = staticCell static2 @0:5..6
-  %13 = staticCell static3 @0:6..7
-  invoke callee=runtime(fn=rt2) args=[%12, %13] normal=b5() unwind=none
-b5(%14: value): normal
-  %15 = staticCell static2 @0:7..8
-  %16 = staticCell static1 @0:8..9
-  %17 = int i1, 1 @0:8..9
-  invoke callee=runtime(fn=rt3) args=[%16, %14, %17] normal=b6() unwind=none
-b6(): normal
-  return %15`,
+  %12 = int i32, 1 @0:0..5
+  %13 = valueConst 10 @0:0..5
+  %14 = valueConst 10 @0:0..5
+  %15 = valueConst 10 @0:0..5
+  %16 = valueConst 10 @0:0..5
+  invoke callee=runtime(fn=rt3) args=[%8, %6, %12, %11, %13, %14, %15, %16] normal=b5() unwind=none
+b5(%17: value): normal
+  %18 = staticCell static2 @0:5..6
+  %19 = staticCell static3 @0:6..7
+  invoke callee=runtime(fn=rt2) args=[%18, %19] normal=b6() unwind=none
+b6(%20: value): normal
+  %21 = staticCell static2 @0:7..8
+  %22 = staticCell static1 @0:8..9
+  %23 = int i1, 1 @0:8..9
+  invoke callee=runtime(fn=rt4) args=[%22, %20, %23] normal=b7() unwind=none
+b7(): normal
+  return %21`,
           ),
         ],
         false,
@@ -847,7 +867,7 @@ b2: handler=none
   %5 = caught @0:3..4
   return %5`,
       ),
-      errors: [nyi("exception handler"), nyi(CALL_HELD, at(2, 3)), nyi("caught", at(3, 4))],
+      errors: [nyi("exception handler"), nyi("caught", at(3, 4))],
     },
     {
       name: "speculated function",

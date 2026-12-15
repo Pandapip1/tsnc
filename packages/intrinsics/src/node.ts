@@ -1,5 +1,5 @@
 import type { ConvOp, FCmpOp, IArithOp, ICmpOp, IntrinsicDef, LTypeTemplate, LopTemplate, MachineOrJs, MachineType, TagTest } from "./def.js";
-import { BOOL_TAG, CANONICAL_NAN_BITS, DOUBLE_OFFSET, NUMBER_TAG, OTHER_TAG, UNDEFINED_TAG } from "./def.js";
+import { BOOL_TAG, CANONICAL_NAN_BITS, DOUBLE_OFFSET, NUMBER_TAG, OTHER_TAG, paramType, UNDEFINED_TAG } from "./def.js";
 import type { SimHeap } from "./heap.js";
 import { CELL_ALIGN, MIN_CELL, bitsF32, bitsF64, f32Bits, f64Bits, type Bytes } from "./memory.js";
 
@@ -308,7 +308,10 @@ const conv = (o: ConvOp, from: Scalar, to: Scalar, v: unknown): unknown => {
 };
 
 const lop = (def: IntrinsicDef, t: LopTemplate, heap: SimHeap): NodeFn => {
-  const param = (i: number): Scalar => repOfParam(def.params[i]);
+  const param = (i: number): Scalar => {
+    const p = def.params[i];
+    return repOfParam(p === undefined ? undefined : paramType(p));
+  };
   const result = (): Scalar => (def.result === null || def.result.k === "never" ? fail(`${def.name} has no value result`) : repOf(def.result));
   switch (t.op) {
     case "iarith": {
@@ -417,7 +420,7 @@ const checkResult = (def: IntrinsicDef, r: unknown): unknown => {
 
 const checked = (def: IntrinsicDef, fn: NodeFn): NodeFn => (...args) => {
   if (args.length !== def.params.length) throw new TypeError(`${def.name} takes ${def.params.length} arguments, got ${args.length}`);
-  def.params.forEach((p, i) => toBits(repOf(p), args[i]));
+  def.params.forEach((p, i) => toBits(repOf(paramType(p)), args[i]));
   return checkResult(def, fn(...args));
 };
 
