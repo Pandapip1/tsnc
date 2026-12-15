@@ -73,7 +73,7 @@ drop_queue() {
   git push -q --force-with-lease="$queue:$commit" origin --delete "$queue" || true
 }
 
-job="9200-tsnc-merge-$(printf '%s' "$branch" | tr -c 'A-Za-z0-9\n' '-' | tr 'A-Z' 'a-z' | cut -c1-40)"
+job="9$(date +%s)-tsnc-merge-$(printf '%s' "$branch" | tr -c 'A-Za-z0-9\n' '-' | tr 'A-Z' 'a-z' | cut -c1-40)"
 {
   printf '#!/bin/sh\n# QD_MEM_MB=3000\n# QD_THREADS=4\n# QD_EST_MIN=3\n# QD_LIMIT_MIN=15\n# QD_PAUSE=rerun\nset -eu\n'
   printf 'remote=%s\nqueue=%s\ncommit=%s\n' "$(sq "$test_remote")" "$(sq "$queue")" "$commit"
@@ -81,6 +81,7 @@ job="9200-tsnc-merge-$(printf '%s' "$branch" | tr -c 'A-Za-z0-9\n' '-' | tr 'A-Z
 } > "$work/job.sh"
 
 echo "merge: candidate $commit (main $base + $branch $tip); submitting the test run to qd on $host" >&2
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 submitted=$(ssh -o BatchMode=yes "$host" "$qd/qsub -s $job" < "$work/job.sh") || {
   echo "merge: could not submit the test job to qd on $host (ssh or qsub failed); main is unchanged" >&2
   drop_queue
@@ -88,7 +89,7 @@ submitted=$(ssh -o BatchMode=yes "$host" "$qd/qsub -s $job" < "$work/job.sh") ||
 }
 name=$(basename "$submitted" .sh)
 echo "merge: queued $name; waiting for its result (qd admits it when memory and CPU allow)" >&2
-result=$(ssh -o BatchMode=yes "$host" "$qd/qwait $(sq "$name")") || {
+result=$(ssh -o BatchMode=yes "$host" "$qd/qwait --since $since $(sq "$name")") || {
   echo "merge: lost the wait for $name on $host; it keeps running in qd (done/$name.log); main is unchanged" >&2
   exit 3
 }
@@ -101,9 +102,9 @@ case $rc in
     echo "merge: npm test passed at $commit ($name); land it with:" >&2
     echo "git fetch $(sq "$land_remote") $(sq "$short") && git push $(sq "$land_remote") $commit:main && git push --force-with-lease=$(sq "$short:$commit") $(sq "$land_remote") --delete $(sq "$short")"
     ;;
-  90|124|lint|blocked)
+  90|124|overrun|lint|blocked)
     printf '%s\n' "$log" >&2
-    echo "merge: the test job $name did not run the tests (rc=$rc: clone, checkout, time limit or queue refusal); main is unchanged" >&2
+    echo "merge: the test job $name ended without a test result (rc=$rc: clone or checkout failure, ended by qd for running past its time or idling, or refused by the queue); main is unchanged" >&2
     drop_queue
     exit 3
     ;;
