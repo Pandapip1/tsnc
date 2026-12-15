@@ -39,6 +39,9 @@ Plan and questions: branch `codegen-plan` 7347fdc (docs/codegen-slice.md units U
 - Upstream the three TS parser fixes (needs approval; octal errors were made unconditional on purpose in TS PR #51837).
 - census.md is current on main (checked on edamame at 9d3f6b4). `early-errors` switches typescript to the fork build without regenerating census.md, so it must regenerate before merging (assigned).
 - Merge gate: tools/merge.sh merges on a fresh edamame clone and pushes main only when `npm ci && npm test` pass (building, branch `merge-tool`); every merge to main goes through it. CI does the same once GitHub billing is fixed.
+- node-addon-api fork Pandapip1/node-addon-api: Reference::~Reference fix 9922cd9 [UNTESTED] (experimental suite passes on Mac and edamame; standard suite pending edamame memory); `ours` 2b1db43; llvm-bindings `ours` 524c608 re-pinned [UNTESTED]; dispose-loop RSS with the fix not yet measured.
+- Shared tsnc build lock on edamame: agents' test runs collided (a TS fork run starved the node-addon-api build). Script a lock (or route heavy runs through one queue) and have the merge tool and agents use it.
+- D176/D177: nix LLVM patch file and flake override, branch `nix-llvm` (LLVM agent, after the binding work).
 - D110: specify the combined colour state of cycle collection during a full trace in docs/ir.md (every combination of the two scopes' states). Not needed by the slice (trace runs to completion there) but needed before the incremental tracer (D90).
 - Done: LLVM frame maps, Pandapip1/llvm-project `ours` = `coro-frame-maps` e603d6083d (tag 23.1.5 + patch), `coro-frame-maps-main` 2b22520aa2; all suites green on both (Coroutines 166/177, Transforms, Bitcode, Verifier, X86, AArch64, 0 failures). Nix packaging question pending from the LLVM agent.
 - Upstream the CoroSplit frame-map patch (needs approval to send).
