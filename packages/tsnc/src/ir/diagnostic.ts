@@ -12,15 +12,15 @@ export type HirWhy = {
   readonly H1: "order" | "tableId";
   readonly H2: "undefined" | "notDominated";
   readonly H3: "incomingCount" | "incomingFrom" | "incomingType" | "singlePred";
-  readonly H4: "operandType" | "resultPresence" | "badRef" | "badType";
+  readonly H4: "operandType" | "resultPresence" | "badRef" | "badType" | "constRange" | "neverFollow";
   readonly H5: "condType" | "caseNotConst" | "caseDuplicate";
   readonly H6: "handlerPhis" | "handlerStart" | "handlerIsEntry" | "handlerNormalEdge" | "caughtElsewhere";
   readonly H7: "handlerSees";
   readonly H8: "yieldKind" | "awaitKind" | "targetPhis" | "targetStart" | "targetIsHandler" | "resumedElsewhere";
   readonly H9: "tailCallKind" | "tailCallHandler";
-  readonly H11: "badState" | "badResume" | "slotCount" | "slotUnavailable" | "badVirtual" | "afterLink" | "notCurrent" | "entryPoint" | "joinDisagree";
+  readonly H11: "badState" | "badResume" | "slotCount" | "slotUnavailable" | "badVirtual" | "afterLink" | "notCurrent" | "entryPoint" | "joinDisagree" | "badOrigin";
   readonly H12: "outerCycle" | "outerFunc" | "callResultCount" | "outerResume";
-  readonly H13: "machineIntoJs" | "notIntrinsicModule";
+  readonly H13: "machineIntoJs" | "cellIntoJs" | "notIntrinsicModule";
   readonly H14: "ssaBoxed" | "contractHome";
   readonly H15: "badFunc" | "captureCount";
   readonly H16: "unreachable" | "badBlock";
@@ -44,7 +44,7 @@ export type LirWhy = {
   readonly L2: "undefined" | "notDominated";
   readonly L3: "argCount" | "argType";
   readonly L3a: "tupleUse" | "extractIndex";
-  readonly L4: "operandType" | "operandCount" | "resultPresence" | "badRef" | "callForm";
+  readonly L4: "operandType" | "operandCount" | "resultPresence" | "badRef" | "callForm" | "rcResult" | "constRange" | "neverFollow";
   readonly L5: "unproven" | "kindUnproven";
   readonly L6: "stackEscapes" | "stackAcrossSuspend";
   readonly L7: "entry" | "unwindTarget" | "exnParam" | "cleanupExit" | "catchExit" | "exnValueInNormal" | "catchRetOutside" | "resumeOutside";

@@ -52,6 +52,8 @@ export const isSubtype = (a: HType, b: HType): boolean => {
       return b.k === "env" && b.layout === a.layout;
     case "iterRecord":
       return b.k === "iterRecord" && b.async === a.async;
+    case "cell":
+      return b.k === "cell" && a.kinds.every((k) => b.kinds.includes(k));
     case "box":
     case "dynEnv":
     case "forInIter":
@@ -61,9 +63,11 @@ export const isSubtype = (a: HType, b: HType): boolean => {
 
 const sortedUnique = (xs: readonly number[]): boolean => xs.every((x, i) => i === 0 || x > xs[i - 1]!);
 
-export const isValidType = (t: HType): boolean =>
-  t.k !== "js" ||
-  ((t.prims !== 0 || t.obj !== null) && (t.obj?.k !== "shapes" || (t.obj.shapes.length >= 1 && sortedUnique(t.obj.shapes))));
+export const isValidType = (t: HType): boolean => {
+  if (t.k === "cell") return t.kinds.length > 0;
+  if (t.k !== "js") return true;
+  return (t.prims !== 0 || t.obj !== null) && (t.obj?.k !== "shapes" || (t.obj.shapes.length >= 1 && sortedUnique(t.obj.shapes)));
+};
 
 const numberType = (bits: bigint): HType => {
   const view = new DataView(new ArrayBuffer(8));
@@ -73,7 +77,7 @@ const numberType = (bits: bigint): HType => {
 };
 
 export const fromMachineOrJs = (t: MachineOrJs): HType =>
-  t.k === "machine" ? { k: "machine", m: t.m } : t.k === "js" ? T_VALUE : T_OBJECT;
+  t.k === "machine" ? { k: "machine", m: t.m } : t.k === "js" ? T_VALUE : { k: "cell", kinds: t.kinds };
 
 export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, intrinsics: readonly IntrinsicDef[]): HType | null => {
   switch (op.op) {
@@ -169,11 +173,12 @@ export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, i
     case "dynamicImport":
       return T_OBJECT;
     case "newArray":
+    case "newArraySpread":
     case "restArray":
       return T_ARRAY;
     case "intrinsic": {
       const def = intrinsics[op.id];
-      return def === undefined || def.result === null ? null : fromMachineOrJs(def.result);
+      return def === undefined || def.result === null || def.result.k === "never" ? null : fromMachineOrJs(def.result);
     }
     case "closure":
       return T_CALLABLE;
@@ -308,7 +313,13 @@ export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[]): reado
     case "newObject":
       return typeof op.proto === "number" ? [{ v: op.proto, req: J }] : [];
     case "newArray":
-      return op.elems.flatMap((e) => (e === "hole" ? [] : [{ v: e.v, req: J }]));
+      return op.elems.flatMap((e) => (e === "hole" ? [] : [{ v: e, req: J }]));
+    case "newArraySpread":
+      return [
+        ...op.before.flatMap((e) => (e === "hole" ? [] : [{ v: e, req: J }])),
+        { v: op.spread, req: J },
+        ...op.after.flatMap((e) => (e === "hole" ? [] : [{ v: e.v, req: J }])),
+      ];
     case "call":
       return [{ v: op.callee, req: J }, { v: op.thisArg, req: J }, ...argUses(op.args)];
     case "construct":
@@ -319,7 +330,7 @@ export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[]): reado
       const def = intrinsics[op.id];
       return op.args.map((v, i) => {
         const p = def?.params[i];
-        return { v, req: p === undefined || p.k !== "machine" ? J : { k: "machine", m: p.m } };
+        return { v, req: p === undefined || p.k === "js" ? J : p.k === "machine" ? { k: "machine", m: p.m } : is({ k: "cell", kinds: p.kinds }) };
       });
     }
     case "closure":
@@ -535,7 +546,9 @@ export const effectsOf = (op: HOp, intrinsics: readonly IntrinsicDef[]): Effects
     case "argumentsObject":
       return fx("A", "e");
     case "newArray":
-      return op.elems.some((e) => e !== "hole" && e.spread) ? FULL : fx("A", "e");
+      return fx("A", "e");
+    case "newArraySpread":
+      return FULL;
     case "toNumeric":
     case "toNumber":
     case "toString":

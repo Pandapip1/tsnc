@@ -15,7 +15,10 @@ Failure modes of the text form this file covers:
 - the parser silently accepting malformed text.
 */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, test } from "node:test";
+import { swap } from "./ir-swap.js";
 import {
   blockId as b,
   frameStateId,
@@ -89,7 +92,8 @@ const hOps: HOpSamples = {
   setPrototype: { op: "setPrototype", obj: v(0), proto: v(1) },
   copyDataProperties: { op: "copyDataProperties", target: v(0), src: v(1), excluded: [{ k: "name", s: s(1) }, { k: "value", v: v(2) }] },
   newObject: { op: "newObject", proto: "null", predicted: shapeId(0) },
-  newArray: { op: "newArray", elems: [{ v: v(0), spread: false }, "hole", { v: v(1), spread: true }] },
+  newArray: { op: "newArray", elems: [v(0), "hole", v(1)] },
+  newArraySpread: { op: "newArraySpread", before: [v(0), "hole"], spread: v(1), after: [{ v: v(2), spread: true }, "hole", { v: v(0), spread: false }] },
   restArray: { op: "restArray", from: 2 },
   argumentsObject: { op: "argumentsObject", mapped: [bindingId(0)] },
   call: { op: "call", callee: v(0), thisArg: v(1), args: [{ v: v(2), spread: false }] },
@@ -179,6 +183,7 @@ const hTypes: readonly HType[] = [
   { k: "dynEnv" },
   { k: "iterRecord", async: false },
   { k: "forInIter" },
+  { k: "cell", kinds: ["box", "env"] },
 ];
 
 const doubles = [0, -0, 1, -1.5, Number.NaN, Infinity, -Infinity, 5e-324, 2 ** 53 + 2, 1e21, 0.1, -2147483648];
@@ -188,7 +193,7 @@ const H_STRINGS = ["f", 'quote " back \\ nl \n tab \t', "é中\ud800 lone", ""];
 const instS = (op: HOpS, result: ValueId | null, hint: HType | null, i: number): HInstS => {
   const base = { result, span: sp, hint };
   const link = { func: funcId(0), resume: resumeId(i) };
-  const built = op.op === "newArray" || op.op === "intrinsic" ? makeInstS(base, op, i % 2 === 0 ? null : link) : (makeInstS(base, op, link) ?? makeInstS(base, op, null));
+  const built = op.op === "intrinsic" ? makeInstS(base, op, i % 2 === 0 ? null : link) : (makeInstS(base, op, link) ?? makeInstS(base, op, null));
   if (built === null) throw new Error(`no instruction form for ${op.op}`);
   return built;
 };
@@ -213,13 +218,13 @@ const hModule = (): HModule => {
           join: [{ id: v(50), ty: VALUE, incoming: [{ from: b(1), v: v(0) }, { from: b(2), v: v(1) }] }],
           insts,
           term: terms[0]!,
-          extra: { handler: null, entry: { func: funcId(1), resume: resumeId(0) } },
+          extra: { handler: null, entry: { func: funcId(1), resume: resumeId(0) }, origin: { func: funcId(1), block: b(0) } },
         },
         ...terms.slice(1).map((term, i) => ({
           join: [],
           insts: [],
           term,
-          extra: { handler: i % 2 === 0 ? b(0) : null, entry: { func: funcId(0), resume: resumeId(i) } },
+          extra: { handler: i % 2 === 0 ? b(0) : null, entry: { func: funcId(0), resume: resumeId(i) }, origin: null },
         })),
       ],
     },
@@ -317,6 +322,8 @@ const lOps: LOpSamples = {
   loadShape: { op: "loadShape", a: v(0) },
   loadRaw: { op: "loadRaw", ptr: v(0), offset: -8, ty: { k: "ref", kinds: ["code"] } },
   storeRaw: { op: "storeRaw", ptr: v(0), offset: 16, val: v(1) },
+  loadRawOwned: { op: "loadRawOwned", ptr: v(0), offset: 24, ty: { k: "value" } },
+  storeRawOwned: { op: "storeRawOwned", ptr: v(0), offset: 24, val: v(1) },
   icRead: { op: "icRead", site: icSiteId(0), entry: 3, field: "holder" },
   clearField: { op: "clearField", base: v(0), layout: L, field: 0 },
   clearSlot: { op: "clearSlot", obj: v(0), slot: v(1) },
@@ -368,7 +375,7 @@ const lModule = (): LModule => ({
     { func: funcId(0), resume: resumeId(2), live: [] },
   ],
   shapes: [],
-  icSites: [],
+  icSites: [{ id: icSiteId(0), access: "get", key: { k: "string", s: s(0) }, capacity: 4, span: sp }],
   layouts: [
     { id: L, kind: "box", fields: [{ ty: { k: "value" }, offset: 16 }], tail: { k: "none" } },
     { id: layoutId(1), kind: "stackObject", fields: [], tail: { k: "array", elem: { k: "value" }, lengthField: 0 } },
@@ -460,15 +467,15 @@ func fn0 stage=generic name=s"f" kind=normal(strict=true thisMode=strict constru
   params (%0: js(prims={} obj=callable), %1: value, %2: value, %3: value)
   resumePoints []
 b0: handler=none
-  %4 = number bits=1 @0:3..4
-  %5 = binary o="<" a=%3 b=%4 hint=js(prims={boolean} obj=none) @0:3..10
-  %6 = toBoolean a=%5 @0:3..10
-  branch cond=%6 then=b1 else=b2
+  %4 = number 1 @0:3..4
+  %5 = binary "<", %3, %4 hint=js(prims={boolean} obj=none) @0:3..10
+  %6 = toBoolean %5 @0:3..10
+  branch %6, b1, b2
 b1: handler=none
-  jump edge=b2
+  jump b2
 b2: handler=none
   %7 = phi value [b0: %3, b1: %4]
-  return v=%7
+  return %7
 }
 
 funcs
@@ -479,22 +486,56 @@ funcs
 
   test("malformed text is rejected, not repaired", () => {
     const good = printHir(H_STRINGS, { ...hModule(), funcs: [hModule().funcs[1]!] });
-    assert.throws(() => parseHir(good.replace("b0:", "b1:")), ParseError);
-    assert.throws(() => parseHir(good.replace("unreachable", "unreachabl")), ParseError);
-    assert.throws(() => parseHir(good.replace("strings [", "strings (")), ParseError);
-    assert.throws(() => parseHir(good.replace('s"f"', 's"f')), ParseError);
-    assert.throws(() => parseLir(printLir(["s"], lModule()).replace("capacity=4", "capacity=5").replace("kind=box", "kind=boxx")), ParseError);
+    assert.throws(() => parseHir(swap(good, "b0:", "b1:")), ParseError);
+    assert.throws(() => parseHir(swap(good, "unreachable", "unreachabl")), ParseError);
+    assert.throws(() => parseHir(swap(good, "strings [", "strings (")), ParseError);
+    assert.throws(() => parseHir(swap(good, 's"f"', 's"f')), ParseError);
+    const lir = printLir(["s"], lModule());
+    assert.throws(() => parseLir(swap(lir, "capacity=4", "capacity=5")), ParseError);
+    assert.throws(() => parseLir(swap(lir, "kind=box", "kind=boxx")), ParseError);
   });
 
-  test("strings outside the table print as ids and survive", () => {
+  test("a string id outside the table cannot be printed, and only s\"...\" parses", () => {
     const m = hModule();
     const f = m.funcs[1]!;
-    const m2: HModule = { ...m, funcs: [{ ...f, name: s(99) }] };
-    assert.deepStrictEqual(parseHir(printHir(H_STRINGS, m2)).module, m2);
+    assert.throws(() => printHir(H_STRINGS, { ...m, funcs: [{ ...f, name: s(99) }] }), RangeError);
+    const text = printHir(H_STRINGS, m);
+    assert.throws(() => parseHir(swap(text, 'name=s"" kind=evalCode', "name=str3 kind=evalCode")), ParseError);
+  });
+  test("the test helper refuses a substitution that matches nothing", () => {
+    assert.throws(() => swap("abc", "x", "y"), /matches nothing/);
+    assert.throws(() => swap("abc", /x/g, "y"), /matches nothing/);
+    assert.equal(swap("abc", /b/g, "y"), "ayc");
   });
   test("LIR floats print as decimals and NaN, never as bits", () => {
     const text = printLir(["s"], lModule());
-    assert.ok(text.includes("float bits=32 raw=1.5"));
+    assert.ok(text.includes("float f32, 1.5"));
     assert.ok(!text.includes("raw=1069547520"));
+  });
+  test("the text form has one spelling: named positional fields and long widths are rejected (D156)", () => {
+    const text = printHir(H_STRINGS, hModule());
+    assert.throws(() => parseHir(swap(text, /^(\s*%\d+ = )toNumeric (%\d+)/m, "$1toNumeric a=$2")), ParseError);
+    assert.throws(() => parseHir(swap(text, /^(\s*%\d+ = )binary "!==", /m, "$1binary \"!==\" ")), ParseError);
+    const lir = printLir(["s"], lModule());
+    assert.ok(lir.includes("int i64, "));
+    assert.throws(() => parseLir(swap(lir, "int i64, ", "int bits=64 v=")), ParseError);
+    assert.throws(() => parseLir(swap(lir, "ty=i8", "ty=int(bits=8)")), ParseError);
+  });
+  test("the docs/ir.md examples are printer output (D156)", () => {
+    const doc = readFileSync(join(import.meta.dirname, "..", "..", "..", "..", "docs", "ir.md"), "utf8");
+    const blocks = (tag: string): string[] =>
+      [...doc.matchAll(new RegExp("```" + tag + "\\n([\\s\\S]*?)```", "g"))].map((m) => m[1] ?? "");
+    const hir = blocks("tsnc-hir");
+    const lir = blocks("tsnc-lir");
+    assert.equal(hir.length, 1);
+    assert.equal(lir.length, 1);
+    for (const t of hir) {
+      const p = parseHir(t);
+      assert.equal(printHir(p.strings, p.module), t);
+    }
+    for (const t of lir) {
+      const p = parseLir(t);
+      assert.equal(printLir(p.strings, p.module), t);
+    }
   });
 });

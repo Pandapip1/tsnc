@@ -38,6 +38,9 @@ export const heapLocId = (n: number): HeapLocId => n as HeapLocId;
 export const bindingId = (n: number): BindingId => n as BindingId;
 export const layoutId = (n: number): LayoutId => n as LayoutId;
 
+export const intFits = (bits: number, v: bigint): boolean =>
+  bits === 1 ? v === 0n || v === 1n : v >= -(1n << BigInt(bits - 1)) && v < 1n << BigInt(bits - 1);
+
 export type Span = { readonly file: FileId; readonly start: number; readonly end: number };
 
 export type Join = { readonly atBlock: unknown; readonly edge: unknown };
