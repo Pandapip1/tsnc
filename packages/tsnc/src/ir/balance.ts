@@ -259,7 +259,7 @@ export const checkBalance = (module: LModule, func: LFunc, intrinsics: readonly 
         break;
       case "invoke": {
         const decl = declOf(term);
-        if (term.callee.k === "jsGeneric") borrow(term.callee.closure, tw);
+        if (term.callee.k === "jsGeneric") consume(term.callee.closure, tw);
         const consumed = term.args.filter((v, i) => rc(v) && decl !== undefined && convOf(decl.sig, i) === "owned");
         term.args.filter((v) => rc(v) && !consumed.includes(v)).forEach((v) => borrow(v, tw));
         consumed.forEach((v) => consume(v, tw));
@@ -271,7 +271,7 @@ export const checkBalance = (module: LModule, func: LFunc, intrinsics: readonly 
       }
       case "tailCall": {
         const decl = declOf(term);
-        if (term.callee.k === "jsGeneric") borrow(term.callee.closure, tw);
+        if (term.callee.k === "jsGeneric") consume(term.callee.closure, tw, "L10");
         const toBorrowed = (i: number): boolean => decl !== undefined && decl.sig.params[i] !== undefined && convOf(decl.sig, i) === "borrowed";
         term.args.forEach((v, i) => {
           if (!rc(v)) return;

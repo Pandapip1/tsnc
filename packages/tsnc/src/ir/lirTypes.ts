@@ -268,7 +268,7 @@ export const GENERIC_CLOSURE: LType = { k: "ref", kinds: CELL_KINDS };
 
 export const GENERIC_SIG: LSig = {
   params: [
-    { ty: GENERIC_CLOSURE, conv: "borrowed" },
+    { ty: GENERIC_CLOSURE, conv: "owned" },
     { ty: L_VALUE, conv: "owned" },
     { ty: L_VALUE, conv: "borrowed" },
     { ty: L_I32, conv: "borrowed" },
