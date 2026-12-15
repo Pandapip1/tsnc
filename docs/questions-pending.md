@@ -6,6 +6,24 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### FA2. Flat string layouts (D12, D244)
+
+- **A. `length i32` plus an `i8` (Latin-1) or `i16` (UTF-16) tail;** no hash until U3 needs one. Cost: strings are limited to 2^31 - 1 code units, while the spec allows up to 2^53 - 1 (engines limit far lower in practice).
+- **B. A plus `hash i32`.** Cost: four bytes per string before anything uses them.
+- **C. `length i64`.** Cost: four more bytes per string for lengths no engine reaches.
+
+Recommendation: **A**, noting the spec's 2^53 - 1 limit.
+
+### FA3. Tails whose elements are RC types (D244, L16)
+
+D244 adds `loadElem` and `storeElem` for variable tails. Array and slot-array tails hold `value` elements, which L16 requires to go through barriered stores.
+
+- **A. A separate barriered pair** `loadElemRc` / `storeElemRc`. Cost: two more ops.
+- **B. One pair, barriered by element type,** with L16 listing `storeElem` among the barriered stores. Cost: the op's lowering depends on the tail's element type.
+- **C. Machine-typed tails only until U6** (arrays). Cost: slot arrays (U3) and arrays wait.
+
+Recommendation: **B**.
+
 ### RS2. Initialisers of module machine `let` (D242)
 
 D242 makes a module-level machine-typed `let` a static data word in the image.
