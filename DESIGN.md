@@ -304,7 +304,7 @@ Recommendations taken (the recommended option of each question as written in doc
 - **D178 (LK1).** tsnc emits `main` in the program module, calling runtime entry points in TS for D39's order; the shim stays OS glue; C++ hosts call the same entry points.
 - **D179 (LK2).** The shim is built once as an archive by the `packages/runtime` workspace build.
 - **D180 (LK3).** Once U1e lands, tsnc's own emission replaces the hand-written `.ll` link test; the e2e runner names the failing stage.
-- **D181 (LK4).** libuv is found through pkg-config, as ICU is (D21).
+- **D181 (LK4, superseded by D231).** libuv is found through pkg-config, as ICU is (D21).
 
 ## Decisions on the remaining questions (user, 2026-12-14)
 
@@ -357,6 +357,23 @@ Recommendations taken (the recommended option of each question as written in doc
 - **D224 (HT1).** `{}`, `Object` and primitive-compatible interfaces hint "primitive or object" (option B).
 - **D225 (PM1).** Keep the hand-written AVL persistent map, shared (`packages/tsnc/src/persistent.ts`) and fully tested (option A).
 - **D226 (LIB1, BM1, LB2).** "Implement the condvar interface and move to the condvar implementation." On every target, hosted OSes included, the runtime's I/O loop is the user's condvar design (EL1): an asynchronous operation issues its I/O, and when no work is left the program sleeps until a completion wakes it. There is no Node-style event loop. One condvar interface in the shim, one implementation per target family. This supersedes D144's "one scheduler with arrival-order delivery, like Node" and the wasi/bare-metal libuv questions (LIB1, BM1, LB2). What it changes and what it reopens: docs/condvar.md.
+
+## Decisions on the second U1 batch (user, 2026-12-15)
+
+- **D227 (EX1).** Externals get the same effect fields as runtime functions (`mayThrow`, `mayCallJs`, and optionally `allocates`/`reads`/`writes`), replacing "all effects assumed"; `callRuntimeNT` becomes `callNT`, naming either a runtime function or an external (option A).
+  - Applied (working call, 2026-12-15): `IntrinsicDef.effects` gains `callsJs: boolean`, set honestly on every row, and HIR's J effect comes from it. A `c` row lowers to `callNT` only when neither `throws` nor `callsJs` is set. Reason: D168 lowers `c` rows to Externals, and D227 makes Externals declare their effects honestly, so the row must carry the effect. `tsm_loop_run` is `callsJs: true`.
+- **D228 (TP1).** A HIR rule mirrors L5: an unbox intrinsic must be dominated by a branch on the matching tag test, checked in HIR (option A).
+- **D229 (LB1).** The LLVM bindings proof judges leaks by counting live LLVM objects through the binding, not by RSS (option C).
+- **D230 (GL1).** "package.json." The TypeScript fork learns a `.js` file's goal itself, from the nearest `package.json` `type`. How this fits D174 (Node 26 syntax detection) and D194 (`--goal`) is still being settled with the fork agent.
+- **D231 (CV1).** "libc." Under the condvar interface on hosted OSes, the shim uses plain libc calls; libuv goes. What this means per OS, and the platforms libc alone does not cover, are in docs/condvar.md.
+- **D232 (CV2).** Woken completions resume in arrival order (option B).
+- **D233 (CV3).** Not needed: with arrival order (D232) the EL1 hang cannot happen.
+- **D234 (CV4).** "Whichever is fastest/simplest while still being spec-compliant." Delegated by the user and recorded as the simplest order ECMA-262 permits: promise jobs exactly per spec; `process.nextTick`, timers, I/O completions and `setImmediate` in the simplest order that stays spec-compliant. The exact order, and the Node ordering tests that diverge from it by this decision (D16 still counts them), are in docs/condvar.md.
+- **D235 (CV5).** Servers, stdin, signals, child-process events and timers are one-shot operations, re-issued after each event; the sleep's timeout is the earliest timer deadline (option A).
+- **D236 (CV6).** D133's race check is unchanged: it still proves commutativity under every implementation-dependent order (option A).
+- **D237 (LK1).** rustc's model: each entry in tsnc's target table names its default linker (windows-gnu: `x86_64-w64-mingw32-gcc` or the mingw32 ld; wasm: lld), and a flag or the `tsm` config overrides it.
+- **D238 (TC1).** The generic `jsEntry` kind carries an explicit `direct: FuncId` naming its own direct entry (option A).
+- **D239 (TC2).** Pass-through borrows at tail calls: an argument to an owned parameter must be owned, and an argument to a borrowed parameter must be one of the caller's own borrowed parameters, passed through (option B). This refines D212's "every argument owned".
 
 ## Open questions for the user
 
