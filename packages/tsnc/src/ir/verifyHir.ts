@@ -1,6 +1,7 @@
 import type { HirDiagnostic, HirFuncDiagnostic, HirModuleDiagnostic, HirRule, HirTable, HirWhy, Where } from "./diagnostic.js";
 import type { FrameState, HBlock, HFunc, HFunc0, HFuncS, HInst, HModule, HOp, HTerm, HType, Key, PrimSet, ResumeLink, StateSlot } from "./hir.js";
-import type { IntrinsicDef } from "./tables.js";
+import type { IntrinsicDef, SourceFile } from "./tables.js";
+import type { ModulePath } from "tsnc-intrinsics/def";
 import { assumptionStrings, contractStrings, heapLocStrings, propKeyStrings, shapeStrings } from "./tables.js";
 import { effectsOf, hasEmpty, isSubtype, isValidType, operandUses, resultType, satisfies, T_BOOLEAN } from "./hirTypes.js";
 import { PRIM_EMPTY } from "./hir.js";
@@ -252,6 +253,7 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
   const stateOk = (st: FrameStateId): boolean => st >= 0 && st < states.length;
   const stateUses: { state: FrameStateId; at: Point; where: Where }[] = [];
   const strOk = (s: StringId): boolean => s >= 0 && s < strings.length;
+  const inModule = (file: SourceFile | undefined, m: ModulePath): boolean => file !== undefined && strings[file.package] === m.package && strings[file.path] === m.path;
   if (!strOk(func.name)) report("H21", "badString", { k: "func" });
   if (func.stage === "speculated") {
     func.frameStates.forEach((fs, i) => {
@@ -351,6 +353,11 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
       if (inst.op.op === "materialize" && inst.op.obj.fields.some(nanSlot)) report("H20", "nanNotCanonical", where);
       if (inst.op.op === "intrinsic" && intrinsics[inst.op.id]?.result?.k === "never" && !(i === blk.insts.length - 1 && blk.term.t === "unreachable"))
         report("H4", "neverFollow", where);
+      if (inst.op.op === "intrinsic") {
+        const lower = intrinsics[inst.op.id]?.lower;
+        const from = module.files[inst.span.file];
+        if (lower?.k === "c" && lower.restrictedTo !== undefined && !lower.restrictedTo.some((m) => inModule(from, m))) report("H24", "restrictedRow", where);
+      }
       if (inst.op.op === "machineInt" && !intFits(Number(inst.op.m.slice(1)), inst.op.v)) report("H4", "constRange", where);
       if (inst.op.op === "envLoad" || inst.op.op === "envStore") {
         const t = typeOf(inst.op.env);

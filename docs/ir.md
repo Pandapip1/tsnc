@@ -595,6 +595,7 @@ The verifier is a pure function `verifyHir(module, func) → Diagnostic[]`. Each
 | H19 | (D71) Every `kill` target is outside the future-read set right after the `kill` (section 16); the verifier recomputes that set independently of the pass that placed the kill. |
 | H20 | (D99, section 21.14) A `number` constant, including one in a frame-state slot, a virtual-object slot or a `materialize`'s fields, whose bits are a NaN is the canonical quiet NaN. |
 | H21 | (D128) Every `StringId` in a HIR module is in the global string table passed beside the module: in the tables, a `SourceFile`'s `path`, `package` and `version`; a binding's name; a shape's builtin prototype name, string property keys and origin names; an IC site's string key; an env layout slot's name; an eval contract's binding and private names; an assumption's builtin or global name; a heap location's builtin site name, string key or global name (each reported once per table row, at the module); in each function, its name, every `StringId` an op names (constants, regexp parts, template strings, name keys, binding and global names, string constants in a `materialize`'s fields) and string constants in frame-state and virtual-object slots (reported at the function). |
+| H24 | (D274) A `c` intrinsic whose row has `restrictedTo` (a non-empty list of modules, each a package and package-relative path) is called only where the call's own span lies in one of them: `tsm_pages_map` and `tsm_pages_unmap` only from the runtime's page table (D209). Rows without the field are callable from any intrinsic-using module. |
 
 H16 matters for principle 2: a pass leaves its output fully valid, so no "cleanup" pass ever has to run after it.
 
@@ -1528,7 +1529,7 @@ type IntrinsicDef = {
     | { k: "lop"; template: LopTemplate }          // the LIR op it lowers to, with argument indices in place of values
     | { k: "llvm"; name: string }                  // an LLVM instruction or intrinsic
     | { k: "runtime"; name: string }               // a runtime function, resolved by name (D128)
-    | { k: "c"; symbol: string };                  // a C function, named after its symbol (D201)
+    | { k: "c"; symbol: string; restrictedTo?: [ModulePath, ...ModulePath[]] };  // a C function, named after its symbol (D201); when restrictedTo is present, callable only from those modules (D274, H24)
 };
 type MachineOrJs = { k: "machine"; m: MachineType } | { k: "js" } | { k: "ref"; kinds: CellKind[] };
 ```

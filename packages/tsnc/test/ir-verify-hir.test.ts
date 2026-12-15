@@ -366,6 +366,25 @@ b2: handler=none
     const text = body(`b0: handler=none\n  %4 = intrinsic intr0 args=[]${sp}\n  %5 = toBoolean %4${sp}\n  return %1`);
     expectRule(diagnose(text, { intrinsics: [intr], importsIntrinsics: true }), "H13", "machineIntoJs");
   });
+  test("H24 a C row restricted to modules is called only from them, judged by the call's own span (D274)", () => {
+    const row = (...paths: string[]): IntrinsicDef => {
+      const [first, ...rest] = paths.map((path) => ({ package: "f", path }));
+      return { ...parseIntrinsic(), lower: { k: "c", symbol: "x", restrictedTo: [first!, ...rest] } };
+    };
+    const files = 'files [(id=file0 path=s"f" importsIntrinsics=true package=s"f" version=s"x"), (id=file1 path=s"x" importsIntrinsics=true package=s"f" version=s"x")]';
+    const twoFiles = (callFile: number, intrinsics: readonly IntrinsicDef[]): readonly HirDiagnostic[] => {
+      const text = body(`b0: handler=none\n  %4 = intrinsic intr0 args=[] @${callFile}:0..1\n  return %1`);
+      const h = swap(header(true), 'files [(id=file0 path=s"f" importsIntrinsics=true package=s"f" version=s"x")]', files);
+      return verifyHirModule(parseHir(h + "generic\n" + text + "funcs\n" + text).module, ctx(intrinsics));
+    };
+    assert.deepStrictEqual(twoFiles(0, [row("f")]), []);
+    expectRule(twoFiles(0, [row("x")]), "H24", "restrictedRow");
+    assert.deepStrictEqual(twoFiles(1, [row("x")]), []);
+    expectRule(twoFiles(1, [row("f")]), "H24", "restrictedRow");
+    assert.deepStrictEqual(twoFiles(1, [row("f", "x")]), []);
+    const open: IntrinsicDef = { ...parseIntrinsic(), lower: { k: "c", symbol: "x" } };
+    assert.deepStrictEqual(twoFiles(1, [open]), []);
+  });
   test("H13 machine value outside an intrinsic-using module", () => {
     const text = body(`b0: handler=none\n  %4 = machineInt i64, 3${sp}\n  %5 = toBoolean %4${sp}\n  return %1`);
     expectRule(diagnose(text), "H13", "notIntrinsicModule");

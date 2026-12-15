@@ -1,7 +1,8 @@
 /*
 How the IR and the intrinsics table can disagree, and what this file checks (D163):
 - a row's params or result have a shape the IR cannot type (a MachineOrJs case it does not map);
-- a call to a row is rejected by the HIR verifier in an intrinsic-using module (operand types, result presence, never rows);
+- a call to a row is rejected by the HIR verifier in an intrinsic-using module (operand types, result presence, never rows),
+  each call written in the first module a restricted C row names (H24), inside a function of file 0;
 - an llvm row, the only kind that stays a LIR intrinsic call (D155), is rejected by the LIR verifier: checked over the
   table's llvm rows (none exist today) and over two made-up llvm rows, one accepted and one with a js result that L4
   rejects as rcResult, so the path runs even while the table has none;
@@ -44,9 +45,21 @@ import type {
 import type { IArithOp as DefIArithOp, TagTest as DefTagTest } from "tsnc-intrinsics/def";
 
 const span: Span = { file: fileId(0), start: 0, end: 1 };
-const strings = ["intrinsics", "pkg", "0.0.0"];
+const restricted = [
+  ...new Map(INTRINSICS.flatMap((d) => (d.lower.k === "c" && d.lower.restrictedTo !== undefined ? [[`${d.lower.restrictedTo[0].package}/${d.lower.restrictedTo[0].path}`, d.lower.restrictedTo[0]] as const] : []))).values(),
+];
+const strings = ["intrinsics", "pkg", "0.0.0", ...restricted.flatMap((m) => [m.path, m.package])];
 const file = { id: fileId(0), path: stringId(0), importsIntrinsics: true, package: stringId(1), version: stringId(2) };
+const files = [
+  file,
+  ...restricted.map((_, i) => ({ id: fileId(i + 1), path: stringId(3 + 2 * i), importsIntrinsics: true, package: stringId(4 + 2 * i), version: stringId(2) })),
+];
 const ctx = { strings, intrinsics: INTRINSICS };
+const spanOf = (def: IntrinsicDef): Span => {
+  const to = def.lower.k === "c" ? def.lower.restrictedTo?.[0] : undefined;
+  const index = to === undefined ? -1 : restricted.findIndex((m) => m.package === to.package && m.path === to.path);
+  return { ...span, file: fileId(index + 1) };
+};
 
 const returnsValue = (def: IntrinsicDef): boolean => def.result !== null && def.result.k !== "never";
 
@@ -57,7 +70,7 @@ const hirFunc = (def: IntrinsicDef): HFunc0 => {
   ];
   const call: HInst0 = {
     result: returnsValue(def) ? valueId(params.length) : null,
-    span,
+    span: spanOf(def),
     hint: null,
     op: { op: "intrinsic", id: def.id, args: def.params.map((_, i) => valueId(i + 1)) },
   };
@@ -104,7 +117,7 @@ describe("the IR accepts the intrinsics table (D163)", () => {
     assert.ok(INTRINSICS.length > 0);
     const funcs = INTRINSICS.map(hirFunc);
     const module: HModule = {
-      files: [file],
+      files,
       bindings: [],
       shapes: [],
       icSites: [],
