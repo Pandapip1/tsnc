@@ -330,6 +330,8 @@ Recommendations taken (the recommended option of each question as written in doc
 - **D201 (IA14).** C rows are named after the C symbol; `size_t` is always i64 (zero-extended on 32-bit targets); a noreturn function has a `never` result kind, lowered to the call followed by a LIR `trap`.
 - **D202 (merge gate).** Landing on main goes through `tools/merge/merge.sh`, which tests the exact merge commit on edamame and prints the push for the agent to run, so the guard sees every push to main (option B).
 
+- **D203 (EE10).** The early-error pass gets identifier and RegExp Unicode data by asking the engine running tsnc. Under Node (stage 1) that is Node's own ICU and RegExp engine; self-hosted it is tsnc's runtime on the system ICU. So stage 1's data depends on how Node was built (system ICU only with `--with-intl=system-icu`). This narrows D182's "system ICU" to the self-hosted compiler: under Node the data comes from Node's ICU, which may differ from the system ICU. D182's recorded host dependencies widen accordingly.
+
 ## Open questions for the user
 
 None at the moment.

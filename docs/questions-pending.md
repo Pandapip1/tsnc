@@ -264,7 +264,7 @@ The question texts, options and costs of these are in git history (this file bef
 | LK3. The link-only test after U1e | D180 |
 | LK4. Finding libuv | D181 |
 
-### EE10. How the early-error pass reaches the system ICU (D182)
+### EE10. How the early-error pass reaches the system ICU (D182) — answered: A (D203)
 
 D182 puts identifier and RegExp Unicode data on the system ICU, always linked. The pass needs: whether a code point is ID_Start or ID_Continue; whether a name is a valid Unicode property, General_Category value or Script/Script_Extensions value; which binary properties of strings exist. It must work under Node (bootstrap) and self-hosted.
 
