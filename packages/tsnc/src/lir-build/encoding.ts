@@ -1,11 +1,4 @@
-const NUMBER_TAG = 0xfffe_0000_0000_0000n;
-const DOUBLE_OFFSET = 0x0002_0000_0000_0000n;
-
-export const EMPTY_BITS = 0x0n;
-export const NULL_BITS = 0x2n;
-export const FALSE_BITS = 0x6n;
-export const TRUE_BITS = 0x7n;
-export const UNDEFINED_BITS = 0xan;
+import { DOUBLE_OFFSET, NUMBER_TAG } from "tsnc-intrinsics/def";
 
 const doubleOf = (bits: bigint): number => {
   const view = new DataView(new ArrayBuffer(8));
