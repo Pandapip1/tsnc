@@ -54,7 +54,12 @@ sign=
 if [ "$(git config --bool commit.gpgsign || true)" = true ]; then sign=-S; fi
 commit=$(printf '%s\n' "$message" | git commit-tree $sign "$tree" -p "$base" -p "$tip")
 queue="refs/heads/merge-queue/$branch"
-git push -q origin "$commit:$queue"
+old=$(git rev-parse -q --verify "$queue" || true)
+if [ -n "$old" ]; then
+  git push -q --force-with-lease="$queue:$old" origin "$commit:$queue"
+else
+  git push -q origin "$commit:$queue"
+fi
 echo "merge: candidate $commit (main $base + $branch $tip), testing on $host" >&2
 
 status=0
