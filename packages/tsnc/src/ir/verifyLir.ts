@@ -46,6 +46,10 @@ export const opOperands = (op: LOp): readonly ValueId[] => {
     case "tagTest":
     case "kindTest":
     case "loadShape":
+    case "loadRcword":
+    case "cellPage":
+    case "cellKey":
+    case "retireCell":
     case "retain":
     case "release":
     case "releaseReuse":
@@ -58,6 +62,10 @@ export const opOperands = (op: LOp): readonly ValueId[] => {
     case "storeField":
     case "initField":
       return [op.base, op.val];
+    case "loadElem":
+      return [op.base, op.index];
+    case "storeElem":
+      return [op.base, op.index, op.val];
     case "loadSlot":
     case "clearSlot":
       return [op.obj, op.slot];
@@ -69,6 +77,8 @@ export const opOperands = (op: LOp): readonly ValueId[] => {
     case "storeRaw":
     case "storeRawOwned":
       return [op.ptr, op.val];
+    case "storeRcword":
+      return [op.a, op.val];
     case "alloc":
       return [op.shape];
     case "allocVar":
@@ -119,6 +129,7 @@ const UNBOX_NEEDS: Partial<Record<LOp["op"], readonly TagTest[]>> = {
   unboxBool: ["bool"],
   unboxRef: ["cell"],
   loadField: ["cell"],
+  loadElem: ["cell"],
 };
 
 const implied = (t: TagTest): readonly TagTest[] =>
@@ -127,7 +138,7 @@ const implied = (t: TagTest): readonly TagTest[] =>
 
 const RC_PRODUCERS: ReadonlySet<LOp["op"]> = new Set([
   "alloc", "allocVar", "allocReuse", "staticCell", "valueConst", "retain", "boxInt32", "boxF64", "boxBool", "boxRef",
-  "unboxRef", "loadField", "loadSlot", "loadRaw", "loadRawOwned", "callRuntimeNT", "extract", "exnValue",
+  "unboxRef", "loadField", "loadElem", "loadSlot", "loadRaw", "loadRawOwned", "callRuntimeNT", "extract", "exnValue",
 ]);
 const isRcType = (t: LType | undefined): boolean => t !== undefined && isRc(t);
 const canonicalFloat = (bits: 32 | 64, raw: bigint): boolean => {
@@ -274,6 +285,7 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
         inst.op.op === "storeField" ||
         inst.op.op === "storeSlot" ||
         inst.op.op === "initField" ||
+        inst.op.op === "storeElem" ||
         inst.op.op === "storeRaw" ||
         inst.op.op === "storeRawOwned"
       ) {
@@ -282,7 +294,7 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
       }
       if (inst.op.op === "storeRaw" && isRcType(typeOf(inst.op.val))) report("L16", "storeRawRc", where, [inst.op.val]);
       const rawConv = inst.op.op === "conv" && (inst.op.o === "ptrToInt" || inst.op.o === "intToPtr");
-      const intrinsicOnly = ["loadRaw", "storeRaw", "loadRawOwned", "storeRawOwned", "intrinsic"].includes(inst.op.op);
+      const intrinsicOnly = ["loadRaw", "storeRaw", "loadRawOwned", "storeRawOwned", "loadRcword", "storeRcword", "cellPage", "cellKey", "retireCell", "intrinsic"].includes(inst.op.op);
       if ((intrinsicOnly || rawConv) && !intrinsicModule)
         report("L11", "notIntrinsicModule", where);
       if (inst.op.op === "float" && !canonicalFloat(inst.op.bits, inst.op.raw)) report("L14", "nanNotCanonical", where);
@@ -490,11 +502,11 @@ const checkProvenTags = (module: LModule, func: LFunc, cfg: Cfg, typeOf: (v: Val
       const op = inst.op;
       const needs = UNBOX_NEEDS[op.op];
       if (needs === undefined) return;
-      const operand = op.op === "loadField" ? op.base : "a" in op ? (op.a as ValueId) : null;
+      const operand = op.op === "loadField" || op.op === "loadElem" ? op.base : "a" in op ? (op.a as ValueId) : null;
       if (operand === null || typeOf(operand)?.k !== "value") return;
       if (!hasTag(facts, operand, needs)) report("L5", "unproven", where, [operand]);
       const kinds: readonly CellKind[] | null =
-        op.op === "unboxRef" ? op.kinds : op.op === "loadField" ? kindsOfLayout(module, op.layout) : null;
+        op.op === "unboxRef" ? op.kinds : op.op === "loadField" || op.op === "loadElem" ? kindsOfLayout(module, op.layout) : null;
       if (kinds !== null && !hasKinds(facts, operand, kinds)) report("L5", "kindUnproven", where, [operand]);
     });
   });

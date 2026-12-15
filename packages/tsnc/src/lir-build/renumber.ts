@@ -32,6 +32,10 @@ const opValues = (op: LOp, v: (x: ValueId) => ValueId): LOp => {
     case "tagTest":
     case "kindTest":
     case "loadShape":
+    case "loadRcword":
+    case "cellPage":
+    case "cellKey":
+    case "retireCell":
     case "retain":
     case "release":
     case "releaseReuse":
@@ -44,6 +48,10 @@ const opValues = (op: LOp, v: (x: ValueId) => ValueId): LOp => {
     case "storeField":
     case "initField":
       return { ...op, base: v(op.base), val: v(op.val) };
+    case "loadElem":
+      return { ...op, base: v(op.base), index: v(op.index) };
+    case "storeElem":
+      return { ...op, base: v(op.base), index: v(op.index), val: v(op.val) };
     case "loadSlot":
     case "clearSlot":
       return { ...op, obj: v(op.obj), slot: v(op.slot) };
@@ -55,6 +63,8 @@ const opValues = (op: LOp, v: (x: ValueId) => ValueId): LOp => {
     case "storeRaw":
     case "storeRawOwned":
       return { ...op, ptr: v(op.ptr), val: v(op.val) };
+    case "storeRcword":
+      return { ...op, a: v(op.a), val: v(op.val) };
     case "alloc":
       return { ...op, shape: v(op.shape) };
     case "allocVar":

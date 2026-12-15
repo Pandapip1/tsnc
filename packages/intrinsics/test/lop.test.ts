@@ -40,6 +40,8 @@ const indices = (def: IntrinsicDef): readonly number[] => {
     case "storeRaw":
     case "storeRawOwned":
       return [t.ptr, t.val];
+    case "storeRcword":
+      return [t.a, t.val];
     case "boxInt32":
     case "boxF64":
     case "boxBool":
@@ -49,6 +51,10 @@ const indices = (def: IntrinsicDef): readonly number[] => {
     case "unboxBool":
     case "unboxRef":
     case "loadShape":
+    case "loadRcword":
+    case "cellPage":
+    case "cellKey":
+    case "retireCell":
     case "tagTest":
       return [t.a];
   }
@@ -63,12 +69,12 @@ describe("lop rows", () => {
     assert.equal(GROUPS.memory.length, 4 * 2);
     assert.equal(GROUPS.pointers.length, 2);
     assert.equal(GROUPS.tagging.length, 8 + 6);
-    assert.equal(GROUPS.references.length, Object.keys(KIND_SETS).length * 5);
+    assert.equal(GROUPS.references.length, Object.keys(KIND_SETS).length * 10);
   });
 
   test("names follow <op><bits>, <op><From>To<To> and the f prefix", () => {
     const names = new Set(INTRINSICS.map((d) => d.name));
-    for (const n of ["add32", "sdiv64", "and1", "slt8", "uge16", "fadd64", "fneg32", "foeq64", "funo32", "zextI8ToI32", "sextI1ToI64", "truncI64ToI16", "sitofpI32ToF64", "fptosiF64ToI32", "fpextF32ToF64", "bitcastF64ToI64", "intToPtrI64ToPtr", "ptrToIntPtrToI64", "isInt32", "isUndefinedOrNull", "boxF64", "unboxBool", "boxRefString", "unboxRefStringFlat8", "loadShapeObject", "loadRefShape", "storeRefObject", "tsm_exit", "tsm_write", "toInt32F64ToI32", "load8", "store64"])
+    for (const n of ["add32", "sdiv64", "and1", "slt8", "uge16", "fadd64", "fneg32", "foeq64", "funo32", "zextI8ToI32", "sextI1ToI64", "truncI64ToI16", "sitofpI32ToF64", "fptosiF64ToI32", "fpextF32ToF64", "bitcastF64ToI64", "intToPtrI64ToPtr", "ptrToIntPtrToI64", "isInt32", "isUndefinedOrNull", "boxF64", "unboxBool", "boxRefString", "unboxRefStringFlat8", "loadShapeObject", "loadRcwordCell", "storeRcwordString", "cellPageCell", "cellKeyObject", "retireCellString", "loadRefShape", "storeRefObject", "tsm_exit", "tsm_write", "toInt32F64ToI32", "load8", "store64"])
       assert.ok(names.has(n), n);
   });
 
@@ -85,7 +91,11 @@ describe("lop rows", () => {
       if (t.op === "loadRawOwned") assert.deepEqual(t.ty, d.result, d.name);
       if (t.op === "unboxRef") assert.deepEqual({ k: "ref", kinds: t.kinds }, d.result, d.name);
       if (t.op === "storeRawOwned") assert.equal(d.params[t.val]?.k, "ref", d.name);
-      if (t.op === "storeRaw") assert.equal(d.result, null, d.name);
+      if (t.op === "storeRaw" || t.op === "storeRcword") assert.equal(d.result, null, d.name);
+      if (t.op === "loadRcword") assert.deepEqual(d.result, { k: "machine", m: "i64" }, d.name);
+      if (t.op === "loadRcword" || t.op === "storeRcword" || t.op === "cellPage" || t.op === "cellKey" || t.op === "retireCell") assert.equal(d.params[t.a]?.k, "ref", d.name);
+      if (t.op === "cellPage" || t.op === "retireCell") assert.deepEqual(d.result, { k: "machine", m: "ptr" }, d.name);
+      if (t.op === "cellKey") assert.deepEqual(d.result, { k: "machine", m: "i64" }, d.name);
       if (t.op === "icmp" || t.op === "fcmp" || t.op === "tagTest") assert.deepEqual(d.result, { k: "machine", m: "i1" }, d.name);
       if (t.op === "iarith" || t.op === "farith") d.params.forEach((p) => assert.deepEqual(p, d.result, d.name));
     });
@@ -94,8 +104,8 @@ describe("lop rows", () => {
   test("only memory and header rows read or write, and none throws", () => {
     INTRINSICS.filter((d) => d.lower.k === "lop").forEach((d) => {
       const t = d.lower.k === "lop" ? d.lower.template.op : null;
-      assert.equal(d.effects.reads, t === "loadRaw" || t === "loadRawOwned" || t === "loadShape", d.name);
-      assert.equal(d.effects.writes, t === "storeRaw" || t === "storeRawOwned", d.name);
+      assert.equal(d.effects.reads, t === "loadRaw" || t === "loadRawOwned" || t === "loadShape" || t === "loadRcword", d.name);
+      assert.equal(d.effects.writes, t === "storeRaw" || t === "storeRawOwned" || t === "storeRcword" || t === "retireCell", d.name);
       assert.equal(d.effects.throws || d.effects.allocates, false, d.name);
     });
   });
@@ -307,6 +317,33 @@ describe("Node build of tagging, references and C rows (D198, D199, D201)", () =
     assert.equal(heap.rcWord(cell).count, 2n);
   });
 
+  test("rcword rows read and write the first header word of a ref as an i64 (D204)", () => {
+    const cell = cellWith(false);
+    const word = f("loadRcwordCell")(cell);
+    assert.equal(typeof word, "bigint");
+    assert.equal(BigInt.asUintN(64, word as bigint), heap.memory.load(cell, 8));
+    const saturated = -1n;
+    f("storeRcwordObject")(cell, saturated);
+    assert.equal(heap.memory.load(cell, 8), 0xffff_ffff_ffff_ffffn);
+    assert.equal(f("loadRcwordString")(cell), saturated);
+    assert.equal(heap.shape(cell), 0x5_0000n);
+    assert.throws(() => f("loadRcwordCell")(cell + 8n), RangeError);
+    assert.throws(() => f("storeRcwordCell")(cell, 1), RangeError);
+  });
+
+  test("cellPage, cellKey and retireCell give a cell's page, identity and, once dead, its memory (D243)", () => {
+    const cell = cellWith(false);
+    assert.equal(f("cellPageObject")(cell), cell & ~0xffffn);
+    assert.equal(f("cellKeyCell")(cell), cell);
+    assert.throws(() => f("retireCellObject")(cell), /not a dead cell/);
+    heap.release(cell);
+    assert.equal(f("retireCellObject")(cell), cell);
+    assert.throws(() => f("retireCellObject")(cell), /was retired/);
+    assert.throws(() => heap.rcWord(cell), /was retired/);
+    assert.throws(() => f("retireCellShape")(cellWith(true)), /not a dead cell/);
+    assert.throws(() => f("cellPageCell")(cell + 8n), RangeError);
+  });
+
   test("loadRef of a static cell leaves its count alone (D153)", () => {
     const cell = cellWith(true);
     const slot = heap.memory.map(8);
@@ -323,12 +360,16 @@ describe("Node build of tagging, references and C rows (D198, D199, D201)", () =
 
   test("the generated declarations type-check runtime code using these rows", async () => {
     const runtime = [
-      'import { boxInt32, isInt32, unboxInt32, loadRefString, storeRefString, boxRefString, tsm_write, tsm_exit, type Cell, type i32, type i64, type ptr } from "tsnc:intrinsics";',
+      'import { boxInt32, isInt32, unboxInt32, loadRefString, storeRefString, boxRefString, loadRcwordObject, storeRcwordObject, cellPageObject, cellKeyObject, retireCellObject, tsm_write, tsm_exit, type Cell, type i32, type i64, type ptr } from "tsnc:intrinsics";',
       "export const inc = (v: unknown): unknown => (isInt32(v) ? boxInt32(unboxInt32(v)) : v);",
       'export const swap = (a: ptr, b: ptr): void => { const s: Cell<"stringFlat8" | "stringFlat16" | "stringRope"> = loadRefString(a); storeRefString(b, s); };',
       "export const asValue = (a: ptr): unknown => boxRefString(loadRefString(a));",
       "export const write = (fd: i32, data: ptr, n: i64, out: ptr): i32 => tsm_write(fd, data, n, out);",
       "export const die = (status: i32): never => tsm_exit(status);",
+      'export const page = (c: Cell<"object">): ptr => cellPageObject(c);',
+      'export const key = (c: Cell<"object">): i64 => cellKeyObject(c);',
+      'export const retire = (c: Cell<"object">): ptr => retireCellObject(c);',
+      'export const touch = (c: Cell<"object">): i64 => { const w = loadRcwordObject(c); storeRcwordObject(c, w); return w; };',
       "",
     ].join("\n");
     assert.deepEqual(await compile(INTRINSICS, runtime), []);

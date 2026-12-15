@@ -595,6 +595,7 @@ The verifier is a pure function `verifyHir(module, func) → Diagnostic[]`. Each
 | H19 | (D71) Every `kill` target is outside the future-read set right after the `kill` (section 16); the verifier recomputes that set independently of the pass that placed the kill. |
 | H20 | (D99, section 21.14) A `number` constant, including one in a frame-state slot, a virtual-object slot or a `materialize`'s fields, whose bits are a NaN is the canonical quiet NaN. |
 | H21 | (D128) Every `StringId` in a HIR module is in the global string table passed beside the module: in the tables, a `SourceFile`'s `path`, `package` and `version`; a binding's name; a shape's builtin prototype name, string property keys and origin names; an IC site's string key; an env layout slot's name; an eval contract's binding and private names; an assumption's builtin or global name; a heap location's builtin site name, string key or global name (each reported once per table row, at the module); in each function, its name, every `StringId` an op names (constants, regexp parts, template strings, name keys, binding and global names, string constants in a `materialize`'s fields) and string constants in frame-state and virtual-object slots (reported at the function). |
+| H24 | (D274) A `c` intrinsic whose row has `restrictedTo` (a non-empty list of modules, each a package and package-relative path) is called only where the call's own span lies in one of them: `tsm_pages_map` and `tsm_pages_unmap` only from the runtime's page table (D209). Rows without the field are callable from any intrinsic-using module. |
 
 H16 matters for principle 2: a pass leaves its output fully valid, so no "cleanup" pass ever has to run after it.
 
@@ -762,9 +763,16 @@ type LOp =
   | { op: "loadField"; base: ValueId; layout: LayoutId; field: number }   // borrowed result if RC-typed
   | { op: "storeField"; base: ValueId; layout: LayoutId; field: number; val: ValueId }  // consumes val, releases the old field value
   | { op: "initField"; base: ValueId; layout: LayoutId; field: number; val: ValueId }   // consumes val; field known uninitialised (fresh allocation)
+  | { op: "loadElem"; base: ValueId; layout: LayoutId; index: ValueId }   // D244, D280: base as loadField's; index: int 64; the layout's array-tail element; borrowed result if RC-typed; unchecked precondition: 0 <= index < the tail's length
+  | { op: "storeElem"; base: ValueId; layout: LayoutId; index: ValueId; val: ValueId }  // D244, D280: base as storeField's; barriered by element type: an RC element is consumed and the old one released, as storeField; unchecked precondition: 0 <= index < the tail's length, and the old element is initialised (pending IE1: nothing emits storeElem on a freshly allocated RC tail until IE1 is answered)
   | { op: "loadSlot"; obj: ValueId; slot: ValueId }            // dynamic slot index (IC path); borrowed result
   | { op: "storeSlot"; obj: ValueId; slot: ValueId; val: ValueId }
   | { op: "loadShape"; a: ValueId }                            // → raw (shapes are static or immortal, never counted)
+  | { op: "loadRcword"; a: ValueId }                           // D204: intrinsic code only; a: ref; the rcword (header word 0, section 3.2) → int 64; unchecked precondition: a is not a static cell (D153)
+  | { op: "storeRcword"; a: ValueId; val: ValueId }            // D204: intrinsic code only; a: ref, val: int 64 written to the rcword; unchecked precondition: a is not a static cell (D153)
+  | { op: "cellPage"; a: ValueId }                             // D243: intrinsic code only; a: ref (borrowed) → raw: the 64 KiB page holding the cell's start (D121), for per-page side tables
+  | { op: "cellKey"; a: ValueId }                              // D243: intrinsic code only; a: ref (borrowed) → int 64: the cell's identity, for keyed side tables; nothing turns it back into a ref
+  | { op: "retireCell"; a: ValueId }                           // D243: intrinsic code only; consumes a: ref → raw: the dead cell's memory; unchecked precondition: a's count is zero and it is not static
   | { op: "loadRaw"; ptr: ValueId; offset: number; ty: LType } // intrinsic code only; RC-typed result is borrowed
   | { op: "storeRaw"; ptr: ValueId; offset: number; val: ValueId }         // intrinsic code only; does not consume; never RC (L16)
   | { op: "loadRawOwned"; ptr: ValueId; offset: number; ty: LType }    // D199, D167: intrinsic code only; loadRaw then retain: the memory keeps its count, the result is a new owned reference
@@ -797,17 +805,20 @@ Effects (LIR has no J: every call that may run JS is a terminator, section 5.4):
 |---|---|---|---|---|---|
 | int, float, valueConst, iarith, iarithOvf, extract, icmp, farith, fcmp, conv, select, tagTest, kindTest, box\*, unbox\* | unowned, or moves ownership (boxRef, unboxRef) | | | | |
 | staticCell | borrowed (static) | | | | |
-| loadField, loadSlot, loadRaw | borrowed from base | | | x | |
-| storeField, storeSlot | | | | x | x (may free the old value) |
+| loadField, loadElem, loadSlot, loadRaw | borrowed from base | | | x | |
+| storeField, storeElem, storeSlot | | | | x | x (may free the old value) |
 | initField, storeRaw | | | | | x |
 | loadRawOwned | owned: `loadRaw` then `retain` (D167); the memory keeps its count | | | x | x (count) |
 | storeRawOwned | consumes `val` into the memory | | | | x |
-| loadShape, icRead | unowned | | | x | |
+| loadShape, icRead, loadRcword | unowned | | | x | |
+| storeRcword | | | | | x (count) |
 | clearField, clearSlot | | | | | x (may free the old value) |
 | alloc, allocVar, allocReuse | owned | | x | | |
 | allocStack | unowned (stack) | | | | |
 | retain | owned | | | | x (count) |
 | release, releaseReuse | consumes | | | | x (may free) |
+| cellPage, cellKey | unowned (machine) | | | | |
+| retireCell | consumes | | | | x (the cell ends) |
 | callRuntimeNT, intrinsic | per declaration | | per declaration | per declaration | per declaration |
 | coroResume | | | x | x | x |
 | coroDone, coroPromise | unowned | | | x | |
@@ -870,18 +881,18 @@ LIR has no frame states. HIR's `deopt` terminator is lowered to plain LIR code (
 | L3 | Every edge passes exactly as many args as the target has params, each a subtype of the param type. |
 | L3a | (D48) A `tuple` value is used only by `extract` with an index in range; it is never an edge arg, call arg, frame-state slot or return value. |
 | L4 | An `int` constant, and a `switchInt` case on an `int n`, fits its width: 0 or 1 for `int 1` (D197), the signed range −2ⁿ⁻¹ … 2ⁿ⁻¹ − 1 for `int 8` and up (D166), so each value has one encoding. Operand and result types per the op table; `boxRef`/`unboxRef` change type, never count. An RC-typed `select` is a type error (lowering uses a branch with an owned block parameter), and no `intrinsic` has an RC result (D155). |
-| L5 | `unboxRef`, `unboxInt32`, `unboxF64`, `unboxBool`, `loadField` on a `value` are dominated by a `tagTest`/`kindTest` branch that proves the operand's tag and kind on every path (the "proven tag" dataflow), or the operand's type already proves it. |
-| L6 | A value of type `stack` is never stored (`storeField`, `storeSlot`, `initField`, `storeRaw`), returned, passed to an owned parameter, passed to `jsGeneric` or `external` callees, captured, or live across `suspend`. |
+| L5 | `unboxRef`, `unboxInt32`, `unboxF64`, `unboxBool`, `loadField`, `loadElem` on a `value` are dominated by a `tagTest`/`kindTest` branch that proves the operand's tag and kind on every path (the "proven tag" dataflow), or the operand's type already proves it. |
+| L6 | A value of type `stack` is never stored (`storeField`, `storeElem`, `storeSlot`, `initField`, `storeRaw`), returned, passed to an owned parameter, passed to `jsGeneric` or `external` callees, captured, or live across `suspend`. |
 | L7 | Block kinds: `cleanup` and `catch` blocks are reached only by unwind edges (from `invoke.unwind`, `throw.unwind`) or by jumps from other cleanup blocks; their first param is `exn`; cleanup ends in `resume` or a jump to a cleanup/catch; catch leaves only by `catchRet`; normal blocks never contain `exnValue`. |
 | L8 | A cleanup or catch block, and everything reachable from it before `resume`/`catchRet`, contains no `suspend` and no `tailCall`. |
 | L9 | `suspend` appears only in `coroutine` functions. |
 | L10 | (D97) `tailCall`'s callee is a generic entry and the caller is a JS entry (both `tailcc`; prototypes may differ), all its RC arguments are owned, and the caller owns nothing else at that point. |
-| L11 | `loadRaw`, `storeRaw`, `loadRawOwned`, `storeRawOwned`, `raw`-typed arithmetic and `intrinsic` appear only in functions compiled from intrinsic-using modules. `raw`-typed arithmetic means a `conv` to or from `raw` (D162), which is `ptrToInt` or `intToPtr` (D196); `bitcast` never takes or makes `raw`. |
+| L11 | `loadRaw`, `storeRaw`, `loadRawOwned`, `storeRawOwned`, `loadRcword`, `storeRcword`, `cellPage`, `cellKey`, `retireCell`, `raw`-typed arithmetic and `intrinsic` appear only in functions compiled from intrinsic-using modules. `loadRcword` and `storeRcword` take a `ref` (D204); that it is not a static cell, whose rcword is never read or written (D153), is a precondition no verifier checks, and it rests on the runtime's code (the runtime tests the `static` bit first). `retireCell` takes an owned `ref` (D243); that its count is zero and that it is not a static cell is a precondition no verifier checks, and it rests on the runtime's code (only the release slow path retires a cell). `raw`-typed arithmetic means a `conv` to or from `raw` (D162), which is `ptrToInt` or `intToPtr` (D196); `bitcast` never takes or makes `raw`. |
 | L12 | (D75, D85) A `twin` function is called only from cold blocks lowered from HIR `deopt`. Its params are the resume id (`int 32`) and the union of the live values of its used resume points (`LModule.resumePoints`), in `ValueId` order, all owned. Slots that the resume point does not use get `undefined` (RC types) or `0` (machine types). |
 | L13 | Refcount balance (section 10.4) holds. This rule runs only after Perceus; LIR-pre is checked with the other rules. |
 | L14 | (D99, section 21.14) A `float` constant whose bits are a NaN is the canonical quiet NaN of its width (`0x7FF8000000000000` for `f64`, `0x7FC00000` for `f32`). |
-| L15 | (D104) No interior pointers in tracked address spaces: every `value` and `ref` holds a cell's start address or an immediate. Producers of RC types are only: function and block params, `alloc`, `allocVar`, `allocReuse`, `staticCell`, `valueConst`, `retain`, `box*`/`unboxRef`, RC-typed `loadField`/`loadSlot`/`loadRaw` (which read stored references), `loadRawOwned` (D199), call results, and `exnValue`. Tuple elements are never RC types (5.1, D262). No op turns a `raw` or integer into a `ref` or `value`; addresses inside cells (element storage, slot arrays) are always `raw`. |
-| L16 | (D90, D199) References enter and leave the heap, meaning cells (19.1), only through the barriered stores (`initField`, `storeField`, `storeSlot`, `storeElem` on RC-typed elements (D280), `clearField`, `clearSlot`); `storeRaw` never stores an RC-typed value. `loadRawOwned` and `storeRawOwned` (intrinsic modules only) load and store a counted reference in memory that is not a cell. `loadRawOwned` is `loadRaw` then `retain` (D167): the memory keeps its own count and the result is a new owned reference, so two loads from one address make two counts, never two owners of one. `storeRawOwned` consumes its value into the memory. For both, the address not being inside a cell is a precondition no verifier checks, and it rests on the runtime's code. |
+| L15 | (D104) No interior pointers in tracked address spaces: every `value` and `ref` holds a cell's start address or an immediate. Producers of RC types are only: function and block params, `alloc`, `allocVar`, `allocReuse`, `staticCell`, `valueConst`, `retain`, `box*`/`unboxRef`, RC-typed `loadField`/`loadElem`/`loadSlot`/`loadRaw` (which read stored references), `loadRawOwned` (D199), call results, and `exnValue`. Tuple elements are never RC types (5.1, D262). No op turns a `raw` or integer into a `ref` or `value`; addresses inside cells (element storage, slot arrays) are always `raw`. |
+| L16 | (D90, D199) References enter and leave the heap, meaning cells (19.1), only through the barriered stores (`initField`, `storeField`, `storeSlot`, `storeElem` on RC-typed elements (D280), `clearField`, `clearSlot`); `storeRaw` never stores an RC-typed value. `loadRawOwned` and `storeRawOwned` (intrinsic modules only) load and store a counted reference in memory that is not a cell. `loadRawOwned` is `loadRaw` then `retain` (D167): the memory keeps its own count and the result is a new owned reference, so two loads from one address make two counts, never two owners of one. `storeRawOwned` consumes its value into the memory. For both, the address not being inside a cell is a precondition no verifier checks, and it rests on the runtime's code. For `loadElem` and `storeElem`, `0 <= index <` the tail's length is a precondition no verifier checks, and it rests on the code that computes the index. |
 | L17 | (D150) `LModule.staticCells` is well formed (section 24.1): one `string` cell per distinct string, every `ShapeId`, `RuntimeFnId` and `StaticCellId` names an existing entry, the cells a template object names are `string` cells, and `immediate` slots hold a valid D30 value: a canonical double, an int32, `null`, `undefined`, `true` or `false` (not `empty` or `deleted`; SC1 may allow `empty` holes). Checked once per module; diagnostics name the table index. A `staticCell` op names an existing entry (L4). |
 | L18 | (D128) Every `StringId` in the LIR tables is in the global string table passed beside the module: a `SourceFile`'s `path`, `package` and `version`; a shape's builtin prototype name, its string property keys and its origin's type name, transition key or builtin name; an IC site's string key; a `string` static cell's string; a runtime function's name. Checked once per module; diagnostics name the table and index. |
 
@@ -1232,11 +1243,11 @@ As in Lean 4 and Perceus: start with every RC parameter of every `direct` entry 
 
 ### 10.3 Perceus insertion
 
-For each function, given each RC value's origin (owned: allocation, call result, `retain`, `loadRawOwned` (D167, D199), owned param, block param, `exnValue`; borrowed: borrowed param, `loadField`/`loadSlot`/`loadRaw` result, `staticCell`):
+For each function, given each RC value's origin (owned: allocation, call result, `retain`, `loadRawOwned` (D167, D199), owned param, block param, `exnValue`; borrowed: borrowed param, `loadField`/`loadElem`/`loadSlot`/`loadRaw` result, `staticCell`):
 
 - An owned value is released immediately after its last use on each path (including the start of a successor block where it is dead), or consumed by that last use if the use consumes.
 - A borrowed value used in a consuming position is retained just before that use.
-- A borrowed value from a load stays valid only until the next instruction that may write the field it came from or free its base: any `storeField`/`storeSlot`/`clearField`/`clearSlot`, `release` of the base's owner, any `invoke`, or any allocation (`alloc`, `allocVar`, `allocReuse`), since an allocation may trigger the tracing collector (D76, section 19.3). A borrowed load used after such an instruction is retained right after the load.
+- A borrowed value from a load stays valid only until the next instruction that may write the field it came from or free its base: any `storeField`/`storeElem`/`storeSlot`/`clearField`/`clearSlot`, `release` of the base's owner, any `invoke`, or any allocation (`alloc`, `allocVar`, `allocReuse`), since an allocation may trigger the tracing collector (D76, section 19.3). A borrowed load used after such an instruction is retained right after the load.
 - Each unwind edge gets a cleanup block that releases the values owned at that edge and not consumed by the call.
 - Reuse: a `release` of a unique cell followed (on the same path, with no intervening allocation of the same layout) by an `alloc` of the same layout becomes `releaseReuse` + `allocReuse`.
 
@@ -1520,7 +1531,7 @@ type IntrinsicDef = {
     | { k: "lop"; template: LopTemplate }          // the LIR op it lowers to, with argument indices in place of values
     | { k: "llvm"; name: string }                  // an LLVM instruction or intrinsic
     | { k: "runtime"; name: string }               // a runtime function, resolved by name (D128)
-    | { k: "c"; symbol: string };                  // a C function, named after its symbol (D201)
+    | { k: "c"; symbol: string; restrictedTo?: [ModulePath, ...ModulePath[]] };  // a C function, named after its symbol (D201); when restrictedTo is present, callable only from those modules (D274, H24)
 };
 type MachineOrJs = { k: "machine"; m: MachineType } | { k: "js" } | { k: "ref"; kinds: CellKind[] };
 ```
@@ -1801,7 +1812,7 @@ The cycle-collection scope (ORC's candidates) runs the same mark and sweep over 
 
 ### 19.3 The store barrier
 
-Every LIR store of an RC value into the heap goes through the barrier: `initField`, `storeField`, `storeSlot`, `clearField`, `clearSlot`, plus the children released when a cell is freed. These are the only ways a reference enters or leaves the heap (rule L16). For a store that replaces `old` with `new` in a cell:
+Every LIR store of an RC value into the heap goes through the barrier: `initField`, `storeField`, `storeElem`, `storeSlot`, `clearField`, `clearSlot`, plus the children released when a cell is freed. These are the only ways a reference enters or leaves the heap (rule L16). For a store that replaces `old` with `new` in a cell:
 
 | Part | Always | While a full trace is marking |
 |---|---|---|

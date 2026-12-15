@@ -33,6 +33,21 @@ describe("simulated memory", () => {
     assert.throws(() => mem.load(p, 1), RangeError);
   });
 
+  test("unmapRange removes exactly the range, splitting regions and ignoring what is not mapped", () => {
+    const mem = new SimMemory();
+    const p = mem.map(48);
+    mem.store(p, 8, 1n);
+    mem.store(p + 40n, 8, 3n);
+    mem.unmapRange(p + 16n, 16n);
+    assert.equal(mem.load(p, 8), 1n);
+    assert.equal(mem.load(p + 40n, 8), 3n);
+    assert.throws(() => mem.load(p + 16n, 1), RangeError);
+    assert.throws(() => mem.load(p + 12n, 8), RangeError);
+    mem.unmapRange(p, 48n);
+    mem.unmapRange(p, 48n);
+    assert.throws(() => mem.load(p, 1), RangeError);
+  });
+
   test("stores of values wider than the access are rejected", () => {
     const mem = new SimMemory();
     const p = mem.map(16);

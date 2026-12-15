@@ -1,4 +1,5 @@
 import {
+  CELL_KINDS,
   FARITH_BINARY_OPS,
   FCMP_OPS,
   FLOAT_BITS,
@@ -19,6 +20,8 @@ import {
   type LTypeTemplate,
   type MachineOrJs,
   type MachineType,
+  type ModulePath,
+  type ModulePaths,
 } from "./def.js";
 
 type Row = Omit<IntrinsicDef, "id">;
@@ -135,6 +138,7 @@ export const KIND_SETS = {
   StringRope: ["stringRope"],
   Object: ["object"],
   Shape: ["shape"],
+  Cell: CELL_KINDS,
 } as const satisfies Record<string, readonly CellKind[]>;
 
 const refRows = ([set, kinds]: readonly [string, readonly CellKind[]]): readonly Row[] => {
@@ -145,6 +149,11 @@ const refRows = ([set, kinds]: readonly [string, readonly CellKind[]]): readonly
     rowOf(`loadShape${set}`, [ref], m("ptr"), READS, { k: "lop", template: { op: "loadShape", a: a0 } }),
     rowOf(`loadRef${set}`, [m("ptr")], ref, READS, { k: "lop", template: { op: "loadRawOwned", ptr: a0, offset: 0, ty: { k: "ref", kinds } } }),
     rowOf(`storeRef${set}`, [m("ptr"), ref], null, WRITES, { k: "lop", template: { op: "storeRawOwned", ptr: a0, offset: 0, val: a1 } }),
+    rowOf(`loadRcword${set}`, [ref], m("i64"), READS, { k: "lop", template: { op: "loadRcword", a: a0 } }),
+    rowOf(`storeRcword${set}`, [ref, m("i64")], null, WRITES, { k: "lop", template: { op: "storeRcword", a: a0, val: a1 } }),
+    rowOf(`cellPage${set}`, [ref], m("ptr"), PURE, { k: "lop", template: { op: "cellPage", a: a0 } }),
+    rowOf(`cellKey${set}`, [ref], m("i64"), PURE, { k: "lop", template: { op: "cellKey", a: a0 } }),
+    rowOf(`retireCell${set}`, [ref], m("ptr"), WRITES, { k: "lop", template: { op: "retireCell", a: a0 } }),
   ];
 };
 
@@ -152,12 +161,15 @@ const references: readonly Row[] = Object.entries(KIND_SETS).flatMap(refRows);
 
 const C_CALL: Effects = { ...PURE, reads: true, writes: true };
 
-const cRow = (symbol: string, params: readonly MachineType[], result: IntrinsicResult): Row =>
-  rowOf(symbol, params.map(m), result, C_CALL, { k: "c", symbol });
+export const PAGE_TABLE_MODULE: ModulePath = { package: "tsnc-runtime", path: "src/pages.ts" };
+const PAGE_TABLE_ONLY: ModulePaths = [PAGE_TABLE_MODULE];
+
+const cRow = (symbol: string, params: readonly MachineType[], result: IntrinsicResult, restrictedTo?: ModulePaths): Row =>
+  rowOf(symbol, params.map(m), result, C_CALL, restrictedTo === undefined ? { k: "c", symbol } : { k: "c", symbol, restrictedTo });
 
 const cCalls: readonly Row[] = [
-  cRow("tsm_pages_map", ["i64"], m("ptr")),
-  cRow("tsm_pages_unmap", ["ptr", "i64"], m("i32")),
+  cRow("tsm_pages_map", ["i64"], m("ptr"), PAGE_TABLE_ONLY),
+  cRow("tsm_pages_unmap", ["ptr", "i64"], m("i32"), PAGE_TABLE_ONLY),
   cRow("tsm_init", ["i32", "ptr"], m("ptr")),
   cRow("tsm_loop_run", [], m("i32")),
   cRow("tsm_loop_close", [], m("i32")),

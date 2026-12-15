@@ -471,6 +471,11 @@ describe("lop intrinsics fill their template (D164)", () => {
   %18 = intrinsic ${intr("boxInt32")} args=[%5] @0:8..9
   %19 = intrinsic ${intr("boxBool")} args=[%6] @0:8..9
   %20 = intrinsic ${intr("boxF64")} args=[%8] @0:8..9
+  %21 = intrinsic ${intr("loadRcwordObject")} args=[%14] @0:9..10
+  intrinsic ${intr("storeRcwordObject")} args=[%14, %21] @0:9..10
+  %22 = intrinsic ${intr("cellPageObject")} args=[%14] @0:10..11
+  %23 = intrinsic ${intr("cellKeyObject")} args=[%14] @0:10..11
+  %24 = intrinsic ${intr("retireCellObject")} args=[%14] @0:10..11
   return %16`,
           ),
         ],
@@ -504,6 +509,11 @@ b1(): normal
   %18 = boxInt32 %5 @0:8..9
   %19 = boxBool %6 @0:8..9
   %20 = boxF64 %8 @0:8..9
+  %21 = loadRcword %14 @0:9..10
+  storeRcword %14, %21 @0:9..10
+  %22 = cellPage %14 @0:10..11
+  %23 = cellKey %14 @0:10..11
+  %24 = retireCell %14 @0:10..11
   return %16`,
           ),
         ],

@@ -42,6 +42,7 @@ const invalidatesLoads = (op: LOp): boolean =>
   op.op === "allocVar" ||
   op.op === "allocReuse" ||
   op.op === "storeField" ||
+  op.op === "storeElem" ||
   op.op === "storeSlot" ||
   op.op === "clearField" ||
   op.op === "clearSlot" ||
@@ -59,12 +60,15 @@ const ownershipOf = (op: LOp, rc: (v: ValueId) => boolean, module: LModule): Ins
   switch (op.op) {
     case "release":
     case "releaseReuse":
+    case "retireCell":
       return { consumes: [op.a], borrows: [], result: "none" };
     case "storeField":
     case "initField":
       return { consumes: rcOnly([op.val]), borrows: rcOnly([op.base]), result: "none" };
     case "storeSlot":
       return { consumes: rcOnly([op.val]), borrows: rcOnly([op.obj]), result: "none" };
+    case "storeElem":
+      return { consumes: rcOnly([op.val]), borrows: rcOnly([op.base]), result: "none" };
     case "retain":
       return { consumes: [], borrows: [op.a], result: "owned" };
     case "boxRef":
@@ -80,6 +84,7 @@ const ownershipOf = (op: LOp, rc: (v: ValueId) => boolean, module: LModule): Ins
     case "storeRawOwned":
       return { consumes: rcOnly([op.val]), borrows: [], result: "none" };
     case "loadField":
+    case "loadElem":
       return { consumes: [], borrows: rcOnly([op.base]), result: "borrow" };
     case "loadSlot":
       return { consumes: [], borrows: rcOnly([op.obj]), result: "borrow" };
@@ -109,6 +114,7 @@ const borrowOfOp = (op: LOp): Borrow | null => {
     case "boxBool":
       return { k: "always" };
     case "loadField":
+    case "loadElem":
       return { k: "load", base: op.base };
     case "loadSlot":
       return { k: "load", base: op.obj };
@@ -211,7 +217,7 @@ export const checkBalance = (module: LModule, func: LFunc, intrinsics: readonly 
       if (inst.op.op === "retain" && !valid(inst.op.a)) diags.push(diag("L13", "retainInvalid", where, [inst.op.a]));
       o.consumes.forEach((v) => consume(v, where));
       if (invalidatesLoads(inst.op)) loads = [];
-      if (inst.op.op === "release" || inst.op.op === "releaseReuse") {
+      if (inst.op.op === "release" || inst.op.op === "releaseReuse" || inst.op.op === "retireCell") {
         const released = inst.op.a;
         loads = loads.filter((l) => !baseChain(l).slice(1).includes(released));
       }

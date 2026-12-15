@@ -75,6 +75,8 @@ const isFloat = is((t) => t.k === "float");
 const isValue = is((t) => t.k === "value");
 const isRaw = is((t) => t.k === "raw");
 const isCellLike = is((t) => t.k === "ref" || t.k === "value" || t.k === "stack");
+const isRef = is((t) => t.k === "ref");
+const isI64 = is((t) => t.k === "int" && t.bits === 64);
 
 export const typeLOp = (
   op: LOp,
@@ -90,6 +92,10 @@ export const typeLOp = (
     ];
   };
   const field = (layout: number, index: number): LType | undefined => module.layouts[layout]?.fields[index]?.ty;
+  const elem = (layout: number): LType | undefined => {
+    const tail = module.layouts[layout]?.tail;
+    return tail?.k === "array" ? tail.elem : undefined;
+  };
   switch (op.op) {
     case "int":
       return { checks: [], result: { k: "int", bits: op.bits } };
@@ -190,6 +196,21 @@ export const typeLOp = (
         result: f === undefined ? "bad" : null,
       };
     }
+    case "loadElem": {
+      const e = elem(op.layout);
+      return { checks: [{ v: op.base, ok: isCellLike }, { v: op.index, ok: isI64 }], result: e ?? "bad" };
+    }
+    case "storeElem": {
+      const e = elem(op.layout);
+      return {
+        checks: [
+          { v: op.base, ok: isCellLike },
+          { v: op.index, ok: isI64 },
+          { v: op.val, ok: (t) => e !== undefined && lSubtype(t, e) },
+        ],
+        result: e === undefined ? "bad" : null,
+      };
+    }
     case "clearField": {
       const f = field(op.layout, op.field);
       return { checks: [{ v: op.base, ok: isCellLike }], result: f !== undefined && isRc(f) ? null : "bad" };
@@ -202,6 +223,15 @@ export const typeLOp = (
       return { checks: [{ v: op.obj, ok: isCellLike }, { v: op.slot, ok: isInt }], result: null };
     case "loadShape":
       return { checks: [{ v: op.a, ok: isCellLike }], result: L_RAW };
+    case "loadRcword":
+      return { checks: [{ v: op.a, ok: isRef }], result: { k: "int", bits: 64 } };
+    case "storeRcword":
+      return { checks: [{ v: op.a, ok: isRef }, { v: op.val, ok: (t) => t.k === "int" && t.bits === 64 }], result: null };
+    case "cellPage":
+    case "retireCell":
+      return { checks: [{ v: op.a, ok: isRef }], result: L_RAW };
+    case "cellKey":
+      return { checks: [{ v: op.a, ok: isRef }], result: { k: "int", bits: 64 } };
     case "loadRaw":
       return { checks: [{ v: op.ptr, ok: isRaw }], result: op.ty.k === "tuple" ? "bad" : op.ty };
     case "storeRaw":

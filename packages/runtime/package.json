@@ -1,0 +1,13 @@
+{
+  "name": "tsnc-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The tsnc runtime: its ABI tables and runtime source compiled by tsnc",
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "tsnc-intrinsics": "0.1.0"
+  }
+}

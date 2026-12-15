@@ -27,6 +27,7 @@ export type HirWhy = {
   readonly H17: "emptyOperand";
   readonly H20: "nanNotCanonical";
   readonly H21: "badString";
+  readonly H24: "restrictedRow";
 };
 export type HirRule = keyof HirWhy;
 

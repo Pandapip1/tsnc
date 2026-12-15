@@ -72,13 +72,19 @@ export type LopTemplate =
   | { readonly op: "storeRawOwned"; readonly ptr: ArgIndex; readonly offset: number; readonly val: ArgIndex }
   | { readonly op: "boxInt32" | "boxF64" | "boxBool" | "boxRef" | "unboxInt32" | "unboxF64" | "unboxBool" | "loadShape"; readonly a: ArgIndex }
   | { readonly op: "unboxRef"; readonly a: ArgIndex; readonly kinds: readonly CellKind[] }
+  | { readonly op: "loadRcword"; readonly a: ArgIndex }
+  | { readonly op: "storeRcword"; readonly a: ArgIndex; readonly val: ArgIndex }
+  | { readonly op: "cellPage" | "cellKey" | "retireCell"; readonly a: ArgIndex }
   | { readonly op: "tagTest"; readonly a: ArgIndex; readonly test: TagTest };
 
 export type IntrinsicLowering =
   | { readonly k: "lop"; readonly template: LopTemplate }
   | { readonly k: "llvm"; readonly name: string }
   | { readonly k: "runtime"; readonly name: string }
-  | { readonly k: "c"; readonly symbol: string };
+  | { readonly k: "c"; readonly symbol: string; readonly restrictedTo?: ModulePaths };
+
+export type ModulePath = { readonly package: string; readonly path: string };
+export type ModulePaths = readonly [ModulePath, ...ModulePath[]];
 
 export type IntrinsicResult = MachineOrJs | { readonly k: "never" } | null;
 

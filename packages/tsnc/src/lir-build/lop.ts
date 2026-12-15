@@ -23,6 +23,10 @@ export const fillLop = (template: LopTemplate, args: readonly ValueId[]): LOp =>
     case "unboxF64":
     case "unboxBool":
     case "loadShape":
+    case "loadRcword":
+    case "cellPage":
+    case "cellKey":
+    case "retireCell":
     case "unboxRef":
     case "tagTest":
       return { ...template, a: v(template.a) };
@@ -32,5 +36,7 @@ export const fillLop = (template: LopTemplate, args: readonly ValueId[]): LOp =>
     case "storeRaw":
     case "storeRawOwned":
       return { ...template, ptr: v(template.ptr), val: v(template.val) };
+    case "storeRcword":
+      return { ...template, a: v(template.a), val: v(template.val) };
   }
 };

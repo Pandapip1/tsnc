@@ -1,6 +1,7 @@
 export type Bytes = 1 | 2 | 4 | 8;
 
-export const REGION_ALIGN = 0x1_0000n;
+export const PAGE_BYTES = 0x1_0000n;
+export const REGION_ALIGN = PAGE_BYTES;
 export const CELL_ALIGN = 16n;
 export const MIN_CELL = 0x10n;
 
@@ -44,6 +45,17 @@ export class SimMemory {
     this.#regions.push({ base, view: new DataView(new ArrayBuffer(size)) });
     this.#next = alignUp(base + BigInt(size), REGION_ALIGN) + REGION_ALIGN;
     return base;
+  }
+
+  unmapRange(start: bigint, length: bigint): void {
+    const end = start + length;
+    this.#regions = this.#regions.flatMap((r) => {
+      const rEnd = r.base + BigInt(r.view.byteLength);
+      if (rEnd <= start || r.base >= end) return [r];
+      const piece = (from: bigint, to: bigint): Region[] =>
+        from < to ? [{ base: from, view: new DataView(r.view.buffer, r.view.byteOffset + Number(from - r.base), Number(to - from)) }] : [];
+      return [...piece(r.base, start < r.base ? r.base : start), ...piece(end > rEnd ? rEnd : end, rEnd)];
+    });
   }
 
   unmap(base: bigint): void {

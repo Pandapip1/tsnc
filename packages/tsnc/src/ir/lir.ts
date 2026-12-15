@@ -79,9 +79,16 @@ export type LOp =
   | { readonly op: "loadField"; readonly base: ValueId; readonly layout: LayoutId; readonly field: number }
   | { readonly op: "storeField"; readonly base: ValueId; readonly layout: LayoutId; readonly field: number; readonly val: ValueId }
   | { readonly op: "initField"; readonly base: ValueId; readonly layout: LayoutId; readonly field: number; readonly val: ValueId }
+  | { readonly op: "loadElem"; readonly base: ValueId; readonly layout: LayoutId; readonly index: ValueId }
+  | { readonly op: "storeElem"; readonly base: ValueId; readonly layout: LayoutId; readonly index: ValueId; readonly val: ValueId }
   | { readonly op: "loadSlot"; readonly obj: ValueId; readonly slot: ValueId }
   | { readonly op: "storeSlot"; readonly obj: ValueId; readonly slot: ValueId; readonly val: ValueId }
   | { readonly op: "loadShape"; readonly a: ValueId }
+  | { readonly op: "loadRcword"; readonly a: ValueId }
+  | { readonly op: "storeRcword"; readonly a: ValueId; readonly val: ValueId }
+  | { readonly op: "cellPage"; readonly a: ValueId }
+  | { readonly op: "cellKey"; readonly a: ValueId }
+  | { readonly op: "retireCell"; readonly a: ValueId }
   | { readonly op: "loadRaw"; readonly ptr: ValueId; readonly offset: number; readonly ty: LType }
   | { readonly op: "storeRaw"; readonly ptr: ValueId; readonly offset: number; readonly val: ValueId }
   | { readonly op: "loadRawOwned"; readonly ptr: ValueId; readonly offset: number; readonly ty: LType }
