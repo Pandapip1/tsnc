@@ -243,7 +243,7 @@ export const typeLOp = (
       if (def === undefined || def.effects.throws || def.params.length !== op.args.length) return { checks: [], result: "bad" };
       return {
         checks: op.args.map((v, i) => ({ v, ok: (t: LType) => lSubtype(t, fromMachineOrJsL(def.params[i]!)) })),
-        result: def.result === null ? null : fromMachineOrJsL(def.result),
+        result: def.result === null || def.result.k === "never" ? null : fromMachineOrJsL(def.result),
       };
     }
     case "coroResume":

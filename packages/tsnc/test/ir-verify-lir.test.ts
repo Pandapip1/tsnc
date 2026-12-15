@@ -702,4 +702,19 @@ b1(): normal
   return %3`);
     expectRule(im(intVal, verifyLirModule), "L4", "operandType");
   });
+  test("L4 a never intrinsic has no result and ends its block before trap (D201)", () => {
+    const never: IntrinsicDef = {
+      id: 0 as IntrinsicDef["id"],
+      name: "abort",
+      params: [],
+      result: { k: "never" },
+      effects: { throws: false, allocates: false, reads: false, writes: false },
+      lower: { k: "llvm", name: "x" },
+    };
+    const im = (text: string) => verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, [never]);
+    const ok = one(`b0(%0: value): normal\n  intrinsic intr0 args=[]${sp}\n  trap internal`);
+    assert.deepStrictEqual(im(ok), []);
+    expectRule(im(swap(ok, "  intrinsic intr0", "  %1 = intrinsic intr0")), "L4", "resultPresence");
+    expectRule(im(swap(ok, "  trap internal", "  %1 = retain %0${sp}\n  return %1".replace("${sp}", sp))), "L4", "neverFollow");
+  });
 });

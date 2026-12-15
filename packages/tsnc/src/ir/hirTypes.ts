@@ -178,7 +178,7 @@ export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, i
       return T_ARRAY;
     case "intrinsic": {
       const def = intrinsics[op.id];
-      return def === undefined || def.result === null ? null : fromMachineOrJs(def.result);
+      return def === undefined || def.result === null || def.result.k === "never" ? null : fromMachineOrJs(def.result);
     }
     case "closure":
       return T_CALLABLE;

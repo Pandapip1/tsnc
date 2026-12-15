@@ -1408,7 +1408,7 @@ Nothing else in it is ours.
 | coroutine setup | `@llvm.coro.id` with a promise `alloca`, `@llvm.coro.alloc`/`coro.begin`, frame memory from `rt_coroAlloc`, `@llvm.coro.free`, `@llvm.coro.end` |
 | `coroResume`/`coroDone`/`coroPromise` | `@llvm.coro.resume`, `@llvm.coro.done`, `@llvm.coro.promise` |
 | frame maps | the forked CoroSplit with `"coro-frame-map"="1"` |
-| intrinsics (D8) | the matching LLVM instruction or intrinsic per the intrinsic table |
+| intrinsics (D8) | the matching LLVM instruction or intrinsic per the intrinsic table; a `never` intrinsic is the call followed by LIR `trap`'s normal lowering, `@llvm.trap` + `unreachable` (D201) |
 | `trap` | `@llvm.trap` + `unreachable` |
 
 ### 13.3 Exceptions (D10, D38, D64, D65)
@@ -1474,7 +1474,7 @@ type IntrinsicDef = {
   id: IntrinsicId;
   name: StringId;                                  // TS export name, e.g. "load64"
   params: MachineOrJs[];                           // HIR operand types
-  result: MachineOrJs | null;
+  result: MachineOrJs | { k: "never" } | null;     // null: no result; never: does not return (D201)
   effects: { throws: boolean; allocates: boolean; reads: boolean; writes: boolean };
   lower: { k: "lop"; op: LOp["op"] } | { k: "llvm"; name: string } | { k: "runtime"; fn: RuntimeFnId };
 };
@@ -1905,7 +1905,7 @@ type BindingId = Brand<number, "BindingId">;
 type SourceFile = { id: FileId; path: StringId; importsIntrinsics: boolean };
 ```
 
-H13 and L11 check the function's `span.file`. A new HIR op, `{ op: "machineInt"; m: "i1" | "i8" | "i16" | "i32" | "i64"; v: bigint }`, makes machine constants, including the `finally` tag. It is pure. An `i1` constant is 0 or 1 (D197, checked under H4).
+H13 and L11 check the function's `span.file`. A new HIR op, `{ op: "machineInt"; m: "i1" | "i8" | "i16" | "i32" | "i64"; v: bigint }`, makes machine constants, including the `finally` tag. It is pure. An `i1` constant is 0 or 1 (D197, checked under H4). An intrinsic whose result is `{ k: "never" }` does not return (D201): its call has no result value, and it is the last instruction of its block, followed by `unreachable` in HIR and `trap` in LIR (checked under H4 and L4).
 
 ### 21.7 Effects relative to HIR₀ (D99, D129, D160)
 

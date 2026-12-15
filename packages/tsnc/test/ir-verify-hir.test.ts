@@ -420,6 +420,22 @@ b2: handler=none
     assert.ok(!diagnose(k("1"), { importsIntrinsics: true }).some((d) => d.rule === "H4"));
     expectRule(diagnose(k("2"), { importsIntrinsics: true }), "H4", "constRange");
   });
+  test("H4 a never intrinsic has no result and ends its block before unreachable (D201)", () => {
+    const never: IntrinsicDef = {
+      id: 0 as IntrinsicDef["id"],
+      name: "abort",
+      params: [],
+      result: { k: "never" },
+      effects: { throws: false, allocates: false, reads: false, writes: false },
+      lower: { k: "llvm", name: "x" },
+    };
+    const opts = { intrinsics: [never], importsIntrinsics: true };
+    const ok = body(`b0: handler=none\n  intrinsic intr0 args=[]${sp}\n  unreachable`);
+    assert.deepStrictEqual(diagnose(ok, opts), []);
+    expectRule(diagnose(swap(ok, "  intrinsic intr0", "  %4 = intrinsic intr0"), opts), "H4", "resultPresence");
+    expectRule(diagnose(swap(ok, "  unreachable", "  return %1"), opts), "H4", "neverFollow");
+    expectRule(diagnose(swap(ok, `  unreachable`, `  %4 = undefined${sp}\n  unreachable`), opts), "H4", "neverFollow");
+  });
   test("H14 boxed binding whose home is ssa", () => {
     const text = body(`b0: handler=none\n  %4 = boxNew %1, bind0${sp}\n  return %1`);
     expectRule(diagnose(text, { bindings: '(id=bind0 name=s"x" kind=let home=ssa)' }), "H14", "ssaBoxed");

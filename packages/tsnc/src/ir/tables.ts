@@ -196,7 +196,7 @@ export type IntrinsicDef = {
   readonly id: IntrinsicId;
   readonly name: string;
   readonly params: readonly MachineOrJs[];
-  readonly result: MachineOrJs | null;
+  readonly result: MachineOrJs | { readonly k: "never" } | null;
   readonly effects: {
     readonly throws: boolean;
     readonly allocates: boolean;

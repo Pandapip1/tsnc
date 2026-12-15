@@ -284,6 +284,8 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
       if ((intrinsicOnly || rawConv) && !intrinsicModule)
         report("L11", "notIntrinsicModule", where);
       if (inst.op.op === "float" && !canonicalFloat(inst.op.bits, inst.op.raw)) report("L14", "nanNotCanonical", where);
+      if (inst.op.op === "intrinsic" && intrinsics[inst.op.id]?.result?.k === "never" && !(i === blk.insts.length - 1 && blk.term.t === "trap"))
+        report("L4", "neverFollow", where);
       if (inst.op.op === "int" && inst.op.bits === 1 && inst.op.v !== 0n && inst.op.v !== 1n) report("L4", "constRange", where);
       if (inst.result !== null && isRcType(types.get(inst.result)) && !RC_PRODUCERS.has(inst.op.op))
         report("L15", "rcProducer", where, [inst.result]);

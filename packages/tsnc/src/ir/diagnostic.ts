@@ -12,7 +12,7 @@ export type HirWhy = {
   readonly H1: "order" | "tableId";
   readonly H2: "undefined" | "notDominated";
   readonly H3: "incomingCount" | "incomingFrom" | "incomingType" | "singlePred";
-  readonly H4: "operandType" | "resultPresence" | "badRef" | "badType" | "constRange";
+  readonly H4: "operandType" | "resultPresence" | "badRef" | "badType" | "constRange" | "neverFollow";
   readonly H5: "condType" | "caseNotConst" | "caseDuplicate";
   readonly H6: "handlerPhis" | "handlerStart" | "handlerIsEntry" | "handlerNormalEdge" | "caughtElsewhere";
   readonly H7: "handlerSees";
@@ -44,7 +44,7 @@ export type LirWhy = {
   readonly L2: "undefined" | "notDominated";
   readonly L3: "argCount" | "argType";
   readonly L3a: "tupleUse" | "extractIndex";
-  readonly L4: "operandType" | "operandCount" | "resultPresence" | "badRef" | "callForm" | "rcResult" | "constRange";
+  readonly L4: "operandType" | "operandCount" | "resultPresence" | "badRef" | "callForm" | "rcResult" | "constRange" | "neverFollow";
   readonly L5: "unproven" | "kindUnproven";
   readonly L6: "stackEscapes" | "stackAcrossSuspend";
   readonly L7: "entry" | "unwindTarget" | "exnParam" | "cleanupExit" | "catchExit" | "exnValueInNormal" | "catchRetOutside" | "resumeOutside";
