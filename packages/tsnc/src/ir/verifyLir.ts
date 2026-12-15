@@ -113,7 +113,7 @@ export const termOperands = (term: LTerm): readonly ValueId[] => {
   }
 };
 
-const UNBOX_NEEDS: Partial<Record<LOp["op"], readonly TagTest[]>> = {
+export const UNBOX_NEEDS: Partial<Record<LOp["op"], readonly TagTest[]>> = {
   unboxInt32: ["int32"],
   unboxF64: ["number", "double", "int32"],
   unboxBool: ["bool"],
@@ -121,7 +121,7 @@ const UNBOX_NEEDS: Partial<Record<LOp["op"], readonly TagTest[]>> = {
   loadField: ["cell"],
 };
 
-const implied = (t: TagTest): readonly TagTest[] =>
+export const implied = (t: TagTest): readonly TagTest[] =>
   t === "int32" || t === "double" ? [t, "number"] : t === "undefined" || t === "null" ? [t, "undefinedOrNull"] : [t];
 
 

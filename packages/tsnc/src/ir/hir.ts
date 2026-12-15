@@ -222,6 +222,8 @@ export type HOpCommon =
   | { readonly op: "globalLoad"; readonly name: StringId; readonly typeofContext: boolean }
   | { readonly op: "globalStore"; readonly name: StringId; readonly val: ValueId; readonly strict: boolean }
   | { readonly op: "globalDeclare"; readonly decls: readonly GlobalDecl[] }
+  | { readonly op: "globalLexLoad"; readonly binding: BindingId }
+  | { readonly op: "globalLexStore"; readonly binding: BindingId; readonly val: ValueId }
   | { readonly op: "getIterator"; readonly obj: ValueId; readonly async: boolean }
   | { readonly op: "iterNext"; readonly rec: ValueId; readonly arg: ValueId | null }
   | { readonly op: "iterResultDone"; readonly res: ValueId }
@@ -254,6 +256,7 @@ export type HOpCommon =
       readonly args: readonly ValueId[];
       readonly assumes: readonly AssumptionId[];
     }
+  | { readonly op: "callDirect"; readonly func: FuncId; readonly args: readonly ValueId[] }
   | { readonly op: "kill"; readonly target: KillTarget }
   | { readonly op: "caught" }
   | { readonly op: "resumed" };
@@ -305,8 +308,8 @@ export const WJ_OPS = [
   "toNumeric", "toNumber", "toString", "toPropertyKey", "getProp", "getSuper", "privateGet", "setProp", "setSuper",
   "deleteProp", "defineProp", "setPrototype", "hasProp", "privateSet", "privateDefine", "privateHas", "copyDataProperties",
   "call", "construct", "superCall", "maybeDirectEval", "classCreate", "dynLookup", "dynStore", "dynThis", "dynTypeof",
-  "dynDelete", "globalLoad", "globalStore", "globalDeclare", "getIterator", "iterNext", "iterClose", "iterCloseOnThrow",
-  "iterResultDone", "iterResultValue", "forInStart", "forInNext", "callKnown", "newArraySpread", "dynamicImport", "boxStore", "envStore",
+  "dynDelete", "globalLoad", "globalStore", "globalDeclare", "globalLexStore", "getIterator", "iterNext", "iterClose", "iterCloseOnThrow",
+  "iterResultDone", "iterResultValue", "forInStart", "forInNext", "callKnown", "callDirect", "newArraySpread", "dynamicImport", "boxStore", "envStore",
   "slotStore", "shapeTransition", "elemLoad", "elemStore", "kill",
 ] as const;
 export type WJOpName = (typeof WJ_OPS)[number];
@@ -394,7 +397,8 @@ export type BindingHome =
   | { readonly k: "box" }
   | { readonly k: "captured"; readonly index: number }
   | { readonly k: "env"; readonly layout: EnvLayoutId; readonly slot: number }
-  | { readonly k: "global" };
+  | { readonly k: "global" }
+  | { readonly k: "globalLexical" };
 
 export type Binding = {
   readonly id: BindingId;
@@ -439,8 +443,12 @@ type HFuncBase = {
   readonly params: readonly Param<HType>[];
   readonly restParam: boolean;
   readonly captures: readonly BindingId[];
+  readonly entries: FuncEntries;
+  readonly result: HType | null;
   readonly span: Span;
 };
+
+export type FuncEntries = "both" | "direct";
 
 export type HFunc0 = HFuncBase & {
   readonly stage: "generic";

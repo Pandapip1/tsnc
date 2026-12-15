@@ -12,7 +12,7 @@ export type HirWhy = {
   readonly H1: "order" | "tableId";
   readonly H2: "undefined" | "notDominated";
   readonly H3: "incomingCount" | "incomingFrom" | "incomingType" | "singlePred";
-  readonly H4: "operandType" | "resultPresence" | "badRef" | "badType" | "constRange" | "neverFollow";
+  readonly H4: "operandType" | "resultPresence" | "badRef" | "badType" | "constRange" | "neverFollow" | "argCount";
   readonly H5: "condType" | "caseNotConst" | "caseDuplicate";
   readonly H6: "handlerPhis" | "handlerStart" | "handlerIsEntry" | "handlerNormalEdge" | "caughtElsewhere";
   readonly H7: "handlerSees";
@@ -21,12 +21,14 @@ export type HirWhy = {
   readonly H11: "badState" | "badResume" | "slotCount" | "slotUnavailable" | "badVirtual" | "afterLink" | "notCurrent" | "entryPoint" | "joinDisagree" | "badOrigin";
   readonly H12: "outerCycle" | "outerFunc" | "callResultCount" | "outerResume";
   readonly H13: "machineIntoJs" | "cellIntoJs" | "notIntrinsicModule";
-  readonly H14: "ssaBoxed" | "contractHome";
-  readonly H15: "badFunc" | "captureCount";
+  readonly H14: "ssaBoxed" | "contractHome" | "lexicalHome";
+  readonly H15: "badFunc" | "captureCount" | "closureOfDirect" | "callDirectOfBoth";
   readonly H16: "unreachable" | "badBlock";
   readonly H17: "emptyOperand";
   readonly H20: "nanNotCanonical";
   readonly H21: "badString";
+  readonly H22: "unproven" | "kindUnproven";
+  readonly H23: "bothSignature" | "directOutsideIntrinsics" | "directKind" | "directSignature";
 };
 export type HirRule = keyof HirWhy;
 

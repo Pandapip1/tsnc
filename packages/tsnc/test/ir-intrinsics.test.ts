@@ -2,6 +2,8 @@
 How the IR and the intrinsics table can disagree, and what this file checks (D163):
 - a row's params or result have a shape the IR cannot type (a MachineOrJs case it does not map);
 - a call to a row is rejected by the HIR verifier in an intrinsic-using module (operand types, result presence, never rows);
+  an unbox row's call sits under a branch on its tag test row (D228), and unboxRef rows, whose kinds no row can test yet,
+  are the only H22 findings;
 - an llvm row, the only kind that stays a LIR intrinsic call (D155), is rejected by the LIR verifier: checked over the
   table's llvm rows (none exist today) and over two made-up llvm rows, one accepted and one with a js result that L4
   rejects as rcResult, so the path runs even while the table has none;
@@ -12,6 +14,7 @@ import { describe, test } from "node:test";
 import { CELL_KINDS as DEF_CELL_KINDS, MACHINE_TYPES as DEF_MACHINE_TYPES } from "tsnc-intrinsics/def";
 import { INTRINSICS } from "tsnc-intrinsics/table";
 import {
+  blockId,
   CELL_KINDS,
   fileId,
   intrinsicId,
@@ -50,18 +53,39 @@ const ctx = { strings, intrinsics: INTRINSICS };
 
 const returnsValue = (def: IntrinsicDef): boolean => def.result !== null && def.result.k !== "never";
 
+const TAG_ROW: Partial<Record<string, string>> = { unboxInt32: "isInt32", unboxF64: "isNumber", unboxBool: "isBool", unboxRef: "isCell" };
+
+const tagRowOf = (def: IntrinsicDef): IntrinsicDef | null => {
+  const name = def.lower.k === "lop" ? TAG_ROW[def.lower.template.op] : undefined;
+  if (name === undefined) return null;
+  const row = INTRINSICS.find((d) => d.name === name);
+  assert.ok(row !== undefined, `no ${name} row`);
+  return row;
+};
+
 const hirFunc = (def: IntrinsicDef): HFunc0 => {
   const params = [
     { id: valueId(0), ty: fromMachineOrJs({ k: "js" }) },
     ...def.params.map((p, i) => ({ id: valueId(i + 1), ty: fromMachineOrJs(p) })),
   ];
+  const tagRow = tagRowOf(def);
+  const test: readonly HInst0[] =
+    tagRow === null ? [] : [{ result: valueId(params.length), span, hint: null, op: { op: "intrinsic", id: tagRow.id, args: [valueId(1)] } }];
   const call: HInst0 = {
-    result: returnsValue(def) ? valueId(params.length) : null,
+    result: returnsValue(def) ? valueId(params.length + test.length) : null,
     span,
     hint: null,
     op: { op: "intrinsic", id: def.id, args: def.params.map((_, i) => valueId(i + 1)) },
   };
   const term: HTerm0 = def.result?.k === "never" ? { t: "unreachable" } : { t: "return", v: valueId(0) };
+  const blocks: HFunc0["graph"]["blocks"] =
+    tagRow === null
+      ? [{ join: [], insts: [call], term, extra: { handler: null } }]
+      : [
+          { join: [], insts: test, term: { t: "branch", cond: valueId(params.length), then: { to: blockId(1) }, else: { to: blockId(2) } }, extra: { handler: null } },
+          { join: [], insts: [call], term, extra: { handler: null } },
+          { join: [], insts: [], term: { t: "return", v: valueId(0) }, extra: { handler: null } },
+        ];
   return {
     stage: "generic",
     id: funcId(def.id),
@@ -70,8 +94,10 @@ const hirFunc = (def: IntrinsicDef): HFunc0 => {
     params,
     restParam: false,
     captures: [],
+    entries: "direct",
+    result: fromMachineOrJs({ k: "js" }),
     span,
-    graph: { blocks: [{ join: [], insts: [call], term, extra: { handler: null } }] },
+    graph: { blocks },
     resumePoints: [],
   };
 };
@@ -116,7 +142,9 @@ describe("the IR accepts the intrinsics table (D163)", () => {
       funcs,
     };
     const bad = verifyHirModule(module, ctx).map((d) => `${d.rule} ${d.why} ${d.at.k === "func" ? INTRINSICS[d.at.func]?.name : ""}`);
-    assert.deepStrictEqual(bad, []);
+    const unboxRefs = INTRINSICS.filter((d) => d.lower.k === "lop" && d.lower.template.op === "unboxRef").map((d) => `H22 kindUnproven ${d.name}`);
+    assert.ok(unboxRefs.length > 0);
+    assert.deepStrictEqual(bad, unboxRefs);
   });
   const lirModule = (rows: readonly IntrinsicDef[]): LModule => ({
     files: [file],

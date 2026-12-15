@@ -62,6 +62,7 @@ const hType: Sch<HType> = {
 };
 
 const captureList = S.list(S.id("bind", bindingId));
+const funcResult = S.opt(hType);
 const handlerSch = S.opt(S.id("b", blockId));
 
 const table = <T>(name: string, sch: Sch<T>, rows: readonly T[], c: Ctx, indent = ""): string =>
@@ -121,7 +122,7 @@ const printHandler = (h: BlockId | null): string => (h === null ? "none" : `b${h
 
 const printHFunc = (f: HFunc, c: Ctx): string => {
   const lines: string[] = [
-    `func fn${f.id} stage=${f.stage} name=${S.str.print(f.name, c)} kind=${funcKindSch.print(f.kind, c)} restParam=${f.restParam} captures=${captureList.print(f.captures, c)} span=${S.span.print(f.span, c)} {`,
+    `func fn${f.id} stage=${f.stage} name=${S.str.print(f.name, c)} kind=${funcKindSch.print(f.kind, c)} restParam=${f.restParam} captures=${captureList.print(f.captures, c)} entries=${f.entries} result=${funcResult.print(f.result, c)} span=${S.span.print(f.span, c)} {`,
     `  params (${f.params.map((p) => `%${p.id}: ${hType.print(p.ty, c)}`).join(", ")})`,
   ];
   if (f.stage === "generic") {
@@ -220,11 +221,13 @@ const parseHFunc = (p: Parser): HFunc => {
   const kind = field(p, "kind", funcKindSch);
   const restParam = field(p, "restParam", S.bool);
   const captures = field(p, "captures", captureList);
+  const entries = field(p, "entries", S.enum("both", "direct"));
+  const result = field(p, "result", funcResult);
   const span = field(p, "span", S.span);
   p.punct("{");
   p.word("params");
   const params = parseParams(p, hType);
-  const base = { id, name, kind, params, restParam, captures, span };
+  const base = { id, name, kind, params, restParam, captures, entries, result, span };
   if (stage === "generic") {
     const resumePoints = parseTable(p, "resumePoints", resumePointSch);
     const blocks: HBlock0[] = [];

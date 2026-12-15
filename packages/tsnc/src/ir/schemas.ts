@@ -265,6 +265,8 @@ const hOpCommonCases = [
   c("dynTypeof", f("scope", V), f("name", str), f("fallback", staticRef)),
   c("dynDelete", f("scope", V), f("name", str), f("fallback", staticRef)),
   c("globalLoad", f("name", str), f("typeofContext", bool)),
+  c("globalLexLoad", f("binding", S.id("bind", bindingId))),
+  c("globalLexStore", f("binding", S.id("bind", bindingId)), f("val", V)),
   c("globalStore", f("name", str), f("val", V), f("strict", bool)),
   c(
     "globalDeclare",
@@ -288,6 +290,7 @@ const hOpCommonCases = [
   c("arrayLength", f("arr", V)),
   c("stringLength", f("s", V)),
   c("stringConcat", f("a", V), f("b", V)),
+  c("callDirect", f("func", func), f("args", S.list(V))),
   c("callKnown", f("func", func), f("closure", V), f("thisArg", V), f("args", S.list(V)), f("assumes", asms)),
   c(
     "kill",
@@ -366,6 +369,7 @@ export const bindingSch = S.rec(
       c("captured", f("index", int)),
       c("env", f("layout", S.id("envl", envLayoutId)), f("slot", int)),
       c("global"),
+      c("globalLexical"),
     ),
   ),
 );

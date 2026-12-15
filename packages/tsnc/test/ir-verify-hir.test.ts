@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { swap } from "./ir-swap.js";
 import { assumptionId, fileId, icSiteId, parseHir, ParseError, privateNameId, shapeId, stringId, verifyHir, verifyHirModule } from "../src/ir/index.js";
+import type { ArgIndex, LopTemplate } from "tsnc-intrinsics/def";
 import type { HFunc0, HFuncS, HirDiagnostic, HirRule, HirWhy, HModule, IntrinsicDef, StateSlot, VerifyContext } from "../src/ir/index.js";
 
 const parseIntrinsic = (): IntrinsicDef => ({
@@ -49,7 +50,7 @@ const genericTables = (resumePoints = ""): string => `  resumePoints [${resumePo
 const specTables = (frameStates: string, virtualObjects = ""): string => `  frameStates [${frameStates}]\n  virtualObjects [${virtualObjects}]`;
 
 const fn = (id: number, kind: string, body: string, tables = genericTables(), stage = "generic", captures = ""): string => `
-func fn${id} stage=${stage} name=s"f" kind=${kind} restParam=false captures=[${captures}] span=@0:0..1 {
+func fn${id} stage=${stage} name=s"f" kind=${kind} restParam=false captures=[${captures}] entries=both result=value span=@0:0..1 {
   params (%0: value, %1: value, %2: value, %3: value)
 ${tables}
 ${body}
@@ -512,6 +513,144 @@ b2: handler=none
   test("H14 boxed binding whose home is ssa", () => {
     const text = body(`b0: handler=none\n  %4 = boxNew %1, bind0${sp}\n  return %1`);
     expectRule(diagnose(text, { bindings: '(id=bind0 name=s"x" kind=let home=ssa)' }), "H14", "ssaBoxed");
+  });
+  test("H22 an unbox intrinsic needs a dominating branch on its tag test (TP1)", () => {
+    const a0 = 0 as ArgIndex;
+    const row = (id: number, result: IntrinsicDef["result"], template: LopTemplate): IntrinsicDef => ({
+      id: id as IntrinsicDef["id"],
+      name: `i${id}`,
+      params: [{ k: "js" }],
+      result,
+      effects: { throws: false, allocates: false, reads: false, writes: false },
+      lower: { k: "lop", template },
+    });
+    const intrinsics = [
+      row(0, { k: "machine", m: "i1" }, { op: "tagTest", a: a0, test: "int32" }),
+      row(1, { k: "machine", m: "i32" }, { op: "unboxInt32", a: a0 }),
+      row(2, { k: "machine", m: "f64" }, { op: "unboxF64", a: a0 }),
+      row(3, { k: "ref", kinds: ["object"] }, { op: "unboxRef", a: a0, kinds: ["object"] }),
+    ];
+    const opts = { intrinsics, importsIntrinsics: true };
+    const proven = body(`b0: handler=none
+  %4 = intrinsic intr0 args=[%3]${sp}
+  branch %4, b1, b2
+b1: handler=none
+  %5 = intrinsic intr1 args=[%3]${sp}
+  %6 = intrinsic intr2 args=[%3]${sp}
+  return %1
+b2: handler=none
+  return %2`);
+    assert.deepStrictEqual(diagnose(proven, opts), []);
+    expectRule(diagnose(swap(proven, "branch %4, b1, b2", "branch %4, b2, b1"), opts), "H22", "unproven");
+    expectRule(diagnose(swap(proven, "args=[%3]" + sp + "\n  branch", "args=[%2]" + sp + "\n  branch"), opts), "H22", "unproven");
+    const ref = swap(proven, "intrinsic intr2 args=[%3]", "intrinsic intr3 args=[%3]");
+    expectRule(diagnose(ref, opts), "H22", "unproven");
+    expectRule(diagnose(ref, opts), "H22", "kindUnproven");
+  });
+  test("H22 at a join the proof must hold on every incoming path (D228)", () => {
+    const row = (id: number, result: IntrinsicDef["result"], template: LopTemplate): IntrinsicDef => ({
+      id: id as IntrinsicDef["id"],
+      name: `i${id}`,
+      params: [{ k: "js" }],
+      result,
+      effects: { throws: false, allocates: false, reads: false, writes: false },
+      lower: { k: "lop", template },
+    });
+    const a0 = 0 as ArgIndex;
+    const opts = {
+      intrinsics: [row(0, { k: "machine", m: "i1" }, { op: "tagTest", a: a0, test: "int32" }), row(1, { k: "machine", m: "i32" }, { op: "unboxInt32", a: a0 })],
+      importsIntrinsics: true,
+    };
+    const partial = body(`b0: handler=none
+  %4 = intrinsic intr0 args=[%3]${sp}
+  branch %4, b1, b2
+b1: handler=none
+  jump b3
+b2: handler=none
+  jump b3
+b3: handler=none
+  %5 = intrinsic intr1 args=[%3]${sp}
+  return %1`);
+    expectRule(diagnose(partial, opts), "H22", "unproven");
+    const both = body(`b0: handler=none
+  %4 = intrinsic intr0 args=[%3]${sp}
+  branch %4, b1, b4
+b1: handler=none
+  %5 = intrinsic intr0 args=[%2]${sp}
+  branch %5, b2, b3
+b2: handler=none
+  jump b3
+b3: handler=none
+  %6 = intrinsic intr1 args=[%3]${sp}
+  return %1
+b4: handler=none
+  return %1`);
+    assert.deepStrictEqual(diagnose(both, opts), []);
+  });
+  test("direct-only functions: callDirect, H15, H4 and H23 (D219)", () => {
+    const direct = (id: number, result: string, b: string, kind = NORMAL): string => `
+func fn${id} stage=generic name=s"f" kind=${kind} restParam=false captures=[] entries=direct result=${result} span=@0:0..1 {
+  params (%0: machine(m=i32), %1: value)
+  resumePoints []
+${b}
+}
+`;
+    const add = direct(1, "machine(m=i32)", `b0: handler=none
+  %2 = callDirect fn1 args=[%0, %1]${sp}
+  return %2`);
+    const caller = body(`b0: handler=none
+  %4 = machineInt i32, 7${sp}
+  %5 = callDirect fn1 args=[%4, %3]${sp}
+  return %1`);
+    const opts = { importsIntrinsics: true };
+    assert.deepStrictEqual(diagnose(caller + add, opts), []);
+    expectRule(diagnose(caller + add), "H23", "directOutsideIntrinsics");
+    expectRule(diagnose(swap(caller, "callDirect fn1 args=[%4, %3]", "callDirect fn1 args=[%4]") + add, opts), "H4", "argCount");
+    expectRule(diagnose(swap(caller, "callDirect fn1 args=[%4, %3]", "callDirect fn1 args=[%3, %3]") + add, opts), "H4", "operandType");
+    expectRule(diagnose(swap(caller, "%5 = callDirect", "callDirect") + add, opts), "H4", "resultPresence");
+    expectRule(diagnose(swap(caller, "callDirect fn1", "callDirect fn0") + add, opts), "H15", "callDirectOfBoth");
+    expectRule(diagnose(swap(caller, "%5 = callDirect fn1 args=[%4, %3]", "%5 = closure fn1 captures=[] home=none") + add, opts), "H15", "closureOfDirect");
+    expectRule(diagnose(caller + swap(add, "return %2", "return %1"), opts), "H4", "operandType");
+    const voidFn = direct(1, "none", `b0: handler=none
+  %2 = undefined${sp}
+  return %2`);
+    assert.deepStrictEqual(diagnose(swap(caller, "%5 = callDirect", "callDirect") + voidFn, opts), []);
+    expectRule(diagnose(swap(caller, "%5 = callDirect", "callDirect") + swap(voidFn, "return %2", "return %1"), opts), "H4", "operandType");
+    expectRule(diagnose(caller + direct(1, "machine(m=i32)", `b0: handler=none
+  %2 = callDirect fn1 args=[%0, %1]${sp}
+  return %2`, "script"), opts), "H23", "directKind");
+    expectRule(diagnose(swap(caller, "entries=both result=value", "entries=both result=machine(m=i32)") + add, opts), "H23", "bothSignature");
+    const boxParam = swap(add, "params (%0: machine(m=i32), %1: value)", "params (%0: machine(m=i32), %1: box)");
+    expectRule(diagnose(caller + boxParam, opts), "H23", "directSignature");
+    expectRule(diagnose(caller + swap(add, "entries=direct result=machine(m=i32)", "entries=direct result=box"), opts), "H23", "directSignature");
+    expectRule(diagnose(caller + swap(add, "entries=direct result=machine(m=i32)", "entries=direct result=forInIter"), opts), "H23", "directSignature");
+  });
+  test("H14 global lexical ops name a binding whose home is globalLexical (D222)", () => {
+    const LEXICAL = '(id=bind0 name=s"x" kind=let home=globalLexical)';
+    const text = body(`b0: handler=none
+  %4 = number 1${sp}
+  globalLexStore bind0, %4${sp}
+  %5 = globalLexLoad bind0${sp}
+  %6 = checkInit %5, s"x"${sp}
+  return %6`);
+    assert.deepStrictEqual(diagnose(text, { bindings: LEXICAL }), []);
+    expectRule(diagnose(text), "H14", "lexicalHome");
+    expectRule(diagnose(swap(text, "  %6 = checkInit %5, s\"x\"" + sp + "\n  return %6", "  return %5"), { bindings: LEXICAL }), "H17", "emptyOperand");
+    expectRule(diagnose(swap(text, "globalLexLoad bind0", "globalLexLoad bind7"), { bindings: LEXICAL }), "H4", "badRef");
+  });
+  test("H5 branch on a machine i1 only in an intrinsic-using module (D218)", () => {
+    const text = body(`b0: handler=none
+  %4 = machineInt i1, 1${sp}
+  branch %4, b1, b2
+b1: handler=none
+  return %1
+b2: handler=none
+  return %2`);
+    assert.deepStrictEqual(diagnose(text, { importsIntrinsics: true }), []);
+    expectRule(diagnose(text), "H5", "condType");
+    expectRule(diagnose(text), "H13", "notIntrinsicModule");
+    const wide = swap(text, "machineInt i1, 1", "machineInt i32, 1");
+    expectRule(diagnose(wide, { importsIntrinsics: true }), "H5", "condType");
   });
   test("H14 contract naming a binding that is not boxed", () => {
     const text = fn(

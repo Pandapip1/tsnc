@@ -1,7 +1,10 @@
 import type { ElemKind, HOp, HType, ObjFact, PrimSet, PropDef, StaticRef } from "./hir.js";
 import { PRIM_EMPTY, PRIM_NONEMPTY, primSet } from "./hir.js";
 import type { IntrinsicDef, MachineOrJs, MachineType } from "./tables.js";
-import type { ShapeId, ValueId } from "./skeleton.js";
+import type { FuncId, ShapeId, ValueId } from "./skeleton.js";
+
+export type Signature = { readonly params: readonly HType[]; readonly result: HType | null };
+export type SigOf = (f: FuncId) => Signature | undefined;
 
 const js = (prims: PrimSet, obj: ObjFact | null): HType => ({ k: "js", prims, obj });
 
@@ -79,7 +82,7 @@ const numberType = (bits: bigint): HType => {
 export const fromMachineOrJs = (t: MachineOrJs): HType =>
   t.k === "machine" ? { k: "machine", m: t.m } : t.k === "js" ? T_VALUE : { k: "cell", kinds: t.kinds };
 
-export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, intrinsics: readonly IntrinsicDef[]): HType | null => {
+export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, intrinsics: readonly IntrinsicDef[], sigOf: SigOf): HType | null => {
   switch (op.op) {
     case "undefined":
       return T_UNDEFINED;
@@ -158,6 +161,7 @@ export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, i
     case "dynStore":
     case "globalStore":
     case "globalDeclare":
+    case "globalLexStore":
     case "iterClose":
     case "iterCloseOnThrow":
     case "guardAssumption":
@@ -182,6 +186,10 @@ export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, i
     }
     case "closure":
       return T_CALLABLE;
+    case "callDirect": {
+      const sig = sigOf(op.func);
+      return sig === undefined ? T_VALUE : sig.result;
+    }
     case "machineInt":
       return { k: "machine", m: op.m };
     case "boxNew":
@@ -192,6 +200,7 @@ export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, i
       return { k: "dynEnv" };
     case "boxLoad":
     case "envLoad":
+    case "globalLexLoad":
     case "forInNext":
       return T_VALUE_OR_EMPTY;
     case "checkInit": {
@@ -233,6 +242,7 @@ export type Req =
   | { readonly k: "captured" }
   | { readonly k: "machine"; readonly m: MachineType }
   | { readonly k: "switchOn" }
+  | { readonly k: "cond" }
   | { readonly k: "hasShape"; readonly shape: ShapeId };
 
 export type Use = { readonly v: ValueId; readonly req: Req };
@@ -247,7 +257,9 @@ const keyUses = (key: { readonly k: string; readonly v?: ValueId }): Use[] =>
 
 const argUses = (args: readonly { readonly v: ValueId }[]): Use[] => args.map((a) => ({ v: a.v, req: J }));
 
-export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[]): readonly Use[] => {
+const reqOf = (t: HType): Req => (t.k === "js" ? J : t.k === "machine" ? { k: "machine", m: t.m } : is(t));
+
+export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[], sigOf: SigOf): readonly Use[] => {
   switch (op.op) {
     case "undefined":
     case "null":
@@ -270,6 +282,7 @@ export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[]): reado
     case "caught":
     case "resumed":
     case "machineInt":
+    case "globalLexLoad":
       return op.op === "superCall" ? argUses(op.args) : [];
     case "unary":
     case "toNumeric":
@@ -364,6 +377,7 @@ export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[]): reado
     case "dynStore":
       return [{ v: op.scope, req: { k: "dynEnv" } }, { v: op.val, req: J }, ...staticRefUses(op.fallback)];
     case "globalStore":
+    case "globalLexStore":
       return [{ v: op.val, req: J }];
     case "globalDeclare":
       return op.decls.flatMap((d) => (d.fn === null ? [] : [{ v: d.fn, req: J }]));
@@ -410,6 +424,13 @@ export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[]): reado
       return [{ v: op.a, req: is(T_STRING) }, { v: op.b, req: is(T_STRING) }];
     case "callKnown":
       return [{ v: op.closure, req: J }, { v: op.thisArg, req: J }, ...op.args.map((v) => ({ v, req: J }))];
+    case "callDirect": {
+      const params = sigOf(op.func)?.params ?? [];
+      return op.args.map((v, i) => {
+        const p = params[i];
+        return { v, req: p === undefined ? J : reqOf(p) };
+      });
+    }
     case "kill": {
       const t = op.target;
       switch (t.k) {
@@ -475,6 +496,8 @@ export const satisfies = (t: HType, req: Req): boolean => {
       return t.k === "machine" && t.m === req.m;
     case "switchOn":
       return t.k === "js" || (t.k === "machine" && t.m === "i32");
+    case "cond":
+      return isSubtype(t, T_BOOLEAN) || (t.k === "machine" && t.m === "i1");
     case "hasShape":
       return t.k === "js" && t.obj?.k === "shapes" && t.obj.shapes.includes(req.shape);
   }
@@ -588,6 +611,7 @@ export const effectsOf = (op: HOp, intrinsics: readonly IntrinsicDef[]): Effects
     case "forInStart":
     case "forInNext":
     case "callKnown":
+    case "callDirect":
       return FULL;
     case "dynamicImport":
       return fx("A", "*", "*");
@@ -605,9 +629,11 @@ export const effectsOf = (op: HOp, intrinsics: readonly IntrinsicDef[]): Effects
     }
     case "boxLoad":
     case "envLoad":
+    case "globalLexLoad":
       return fx("", "e");
     case "boxStore":
     case "envStore":
+    case "globalLexStore":
       return fx("", null, "e");
     case "checkInit":
       return fx("T");

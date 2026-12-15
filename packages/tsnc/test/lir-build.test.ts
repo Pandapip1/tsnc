@@ -100,7 +100,7 @@ const hirParams = (params: number): string =>
   [`%0: ${CLOSURE_H}`, ...Array.from({ length: params - 1 }, (_, i) => `%${i + 1}: value`)].join(", ");
 
 const hirFn = (id: number, kind: string, params: number, body: string, opts: FnOpts = {}): string => `
-func fn${id} stage=generic name=s"f" kind=${kind} restParam=${opts.restParam ?? false} captures=[${opts.captures ?? ""}] span=@0:0..9 {
+func fn${id} stage=generic name=s"f" kind=${kind} restParam=${opts.restParam ?? false} captures=[${opts.captures ?? ""}] entries=both result=value span=@0:0..9 {
   params (${hirParams(params)})
   resumePoints [${opts.resumePoints ?? ""}]
 ${body}
@@ -513,7 +513,7 @@ b1(): normal
     );
   });
 
-  test("an unbox row is not yet implemented until a branch can supply its tag proof (D126, LW3)", () => {
+  test("an unbox row under its tag test's branch (D228) is not yet implemented here (D126)", () => {
     const span = (start: number, end: number): LowerError["span"] => ({ file: 0, start, end }) as LowerError["span"];
     failsWith(
       hirModule(
@@ -523,23 +523,54 @@ b1(): normal
             "script",
             3,
             `b0: handler=none
-  %3 = intrinsic ${intr("unboxInt32")} args=[%1] @0:1..2
-  %4 = intrinsic ${intr("unboxF64")} args=[%1] @0:2..3
-  %5 = intrinsic ${intr("unboxBool")} args=[%1] @0:3..4
-  %6 = intrinsic ${intr("unboxRefObject")} args=[%1] @0:4..5
+  %3 = intrinsic ${intr("isInt32")} args=[%1] @0:0..1
+  branch %3, b1, b2
+b1: handler=none
+  %4 = intrinsic ${intr("unboxInt32")} args=[%1] @0:1..2
+  %5 = intrinsic ${intr("unboxF64")} args=[%1] @0:2..3
+  return %1
+b2: handler=none
+  %6 = intrinsic ${intr("isBool")} args=[%1] @0:3..4
+  branch %6, b3, b4
+b3: handler=none
+  %7 = intrinsic ${intr("unboxBool")} args=[%1] @0:4..5
+  return %1
+b4: handler=none
   return %1`,
           ),
         ],
         true,
       ),
       [
+        { k: "notYetImplemented", construct: "branch", span: span(0, 9) },
         { k: "notYetImplemented", construct: "unboxInt32 intrinsic", span: span(1, 2) },
         { k: "notYetImplemented", construct: "unboxF64 intrinsic", span: span(2, 3) },
-        { k: "notYetImplemented", construct: "unboxBool intrinsic", span: span(3, 4) },
-        { k: "notYetImplemented", construct: "unboxRef intrinsic", span: span(4, 5) },
+        { k: "notYetImplemented", construct: "branch", span: span(0, 9) },
+        { k: "notYetImplemented", construct: "unboxBool intrinsic", span: span(4, 5) },
       ],
       RUNTIME,
       TABLE,
+    );
+  });
+});
+
+describe("direct-only functions (D219)", () => {
+  test("a function with only a direct entry is not yet implemented here, before its parameters are read (D126)", () => {
+    failsWith(
+      hirModule(
+        [
+          `
+func fn0 stage=generic name=s"f" kind=${STRICT} restParam=false captures=[] entries=direct result=machine(m=i32) span=@0:0..9 {
+  params (%0: machine(m=i32))
+  resumePoints []
+b0: handler=none
+  return %0
+}
+`,
+        ],
+        true,
+      ),
+      [{ k: "notYetImplemented", construct: "direct-only function", span: { file: 0, start: 0, end: 9 } as LowerError["span"] }],
     );
   });
 });
@@ -712,7 +743,7 @@ b2: handler=none
       hir: hirModule([hirFn(0, STRICT, 3, RET1, { resumePoints: "(id=r0 block=b0 after=0 live=[])" })], false, ["f"], {
         current: [
           `
-func fn0 stage=speculated name=s"f" kind=${STRICT} restParam=false captures=[] span=@0:0..9 {
+func fn0 stage=speculated name=s"f" kind=${STRICT} restParam=false captures=[] entries=both result=value span=@0:0..9 {
   params (${hirParams(3)})
   frameStates []
   virtualObjects []

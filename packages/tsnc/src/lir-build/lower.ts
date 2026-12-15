@@ -1,4 +1,4 @@
-import { blockId, funcId, operandUses, runtimeFnId, staticCellId, stringId, valueId } from "../ir/index.js";
+import { blockId, funcId, operandUses, runtimeFnId, signatures, staticCellId, stringId, valueId } from "../ir/index.js";
 import type {
   BlockId,
   BlockKind,
@@ -32,6 +32,7 @@ import type {
   ValueId,
   WithStrings,
 } from "../ir/index.js";
+import type { SigOf } from "../ir/hirTypes.js";
 import { fromMachineOrJsL, GENERIC_CLOSURE, L_VALUE } from "../ir/lirTypes.js";
 import { err, ok } from "../result.js";
 import type { Result } from "../result.js";
@@ -172,11 +173,11 @@ const termUses = (t: HTerm0): readonly ValueId[] => {
   }
 };
 
-const usesValue = (func: HFunc0, v: ValueId, intrinsics: readonly IntrinsicDef[]): boolean =>
+const usesValue = (func: HFunc0, v: ValueId, intrinsics: readonly IntrinsicDef[], sigOf: SigOf): boolean =>
   func.graph.blocks.some(
     (b) =>
       b.join.some((phi) => phi.incoming.some((x) => x.v === v)) ||
-      b.insts.some((i) => operandUses(i.op, intrinsics).some((u) => u.v === v)) ||
+      b.insts.some((i) => operandUses(i.op, intrinsics, sigOf).some((u) => u.v === v)) ||
       termUses(b.term).includes(v),
   );
 
@@ -230,11 +231,15 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
   let nextTemp = maxHir + 1;
   const fresh = (): ValueId => valueId(nextTemp++);
 
+  if (func.entries === "direct") {
+    notYet("direct-only function", func.span);
+    return null;
+  }
   const kindProblem = unsupportedKind(func);
   if (kindProblem !== null) notYet(kindProblem, func.span);
   if (func.captures.length > 0) notYet("closure captures", func.span);
   if (func.restParam) notYet("rest parameter", func.span);
-  if (usesValue(func, func.params[2]!.id, input.intrinsics)) notYet("new.target in the direct entry", func.span);
+  if (usesValue(func, func.params[2]!.id, input.intrinsics, signatures(input.module))) notYet("new.target in the direct entry", func.span);
 
   const blocks: PreBlock[] = [];
   const newBlock = (join: Param<LType>[], group: number): number => {

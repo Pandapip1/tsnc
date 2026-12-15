@@ -29,6 +29,7 @@ import {
   staticCellId,
   ParseError,
   primSet,
+  PRIM_NONEMPTY,
   printHir,
   printLir,
   shapeId,
@@ -124,6 +125,8 @@ const hOps: HOpSamples = {
   dynDelete: { op: "dynDelete", scope: v(0), name: s(1), fallback: { k: "global" } },
   globalLoad: { op: "globalLoad", name: s(1), typeofContext: true },
   globalStore: { op: "globalStore", name: s(1), val: v(0), strict: true },
+  globalLexLoad: { op: "globalLexLoad", binding: bindingId(1) },
+  globalLexStore: { op: "globalLexStore", binding: bindingId(1), val: v(0) },
   globalDeclare: { op: "globalDeclare", decls: [{ name: s(1), kind: "function", fn: v(0) }, { name: s(2), kind: "let", fn: null }] },
   getIterator: { op: "getIterator", obj: v(0), async: true },
   iterNext: { op: "iterNext", rec: v(0), arg: null },
@@ -149,6 +152,7 @@ const hOps: HOpSamples = {
   arrayLength: { op: "arrayLength", arr: v(0) },
   stringLength: { op: "stringLength", s: v(0) },
   stringConcat: { op: "stringConcat", a: v(0), b: v(1) },
+  callDirect: { op: "callDirect", func: funcId(0), args: [v(0), v(1)] },
   callKnown: { op: "callKnown", func: funcId(0), closure: v(0), thisArg: v(1), args: [v(2)], assumes: [] },
   kill: { op: "kill", target: { k: "capture", closure: v(0), index: 2 } },
   materialize: {
@@ -232,6 +236,8 @@ const hModule = (): HModule => {
     frameStates: [{ id: fs0, func: funcId(0), resume: resumeId(0), slots: [{ k: "const", c: { op: "string", s: s(1) } }], outer: null }],
     virtualObjects: [{ shape: shapeId(0), fields: [{ k: "virtual", obj: 0 }] }],
     captures: [bindingId(0)],
+    entries: "both",
+    result: { k: "js", prims: PRIM_NONEMPTY, obj: { k: "anyObject" } },
     span: sp,
   };
   const generic: HFunc0 = {
@@ -244,6 +250,8 @@ const hModule = (): HModule => {
     graph: { blocks: [{ join: [], insts: [], term: { t: "unreachable" }, extra: { handler: null } }] },
     resumePoints: [{ id: resumeId(0), block: b(0), after: 0, live: [v(0), v(3)] }],
     captures: [],
+    entries: "direct",
+    result: { k: "machine", m: "i32" },
     span: sp,
   };
   return {
@@ -251,7 +259,10 @@ const hModule = (): HModule => {
     envLayouts: [{ id: envLayoutId(0), slots: [{ binding: bindingId(0), name: s(1) }] }],
     generic: [generic],
     funcs: [speculated, generic],
-    bindings: [{ id: bindingId(0), name: s(0), kind: "catchParam", home: { k: "env", layout: envLayoutId(0), slot: 2 } }],
+    bindings: [
+      { id: bindingId(0), name: s(0), kind: "catchParam", home: { k: "env", layout: envLayoutId(0), slot: 2 } },
+      { id: bindingId(1), name: s(1), kind: "let", home: { k: "globalLexical" } },
+    ],
     shapes: [
       {
         id: shapeId(0),
@@ -472,7 +483,7 @@ heapLocs []
 
 generic
 
-func fn0 stage=generic name=s"f" kind=normal(strict=true thisMode=strict constructorKind=none) restParam=false captures=[] span=@0:0..40 {
+func fn0 stage=generic name=s"f" kind=normal(strict=true thisMode=strict constructorKind=none) restParam=false captures=[] entries=both result=value span=@0:0..40 {
   params (%0: js(prims={} obj=callable), %1: value, %2: value, %3: value)
   resumePoints []
 b0: handler=none

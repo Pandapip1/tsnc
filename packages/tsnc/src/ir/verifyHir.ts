@@ -1,8 +1,12 @@
 import type { HirDiagnostic, HirFuncDiagnostic, HirModuleDiagnostic, HirRule, HirTable, HirWhy, Where } from "./diagnostic.js";
 import type { FrameState, HBlock, HFunc, HFunc0, HFuncS, HInst, HModule, HOp, HTerm, HType, Key, PrimSet, ResumeLink, StateSlot } from "./hir.js";
+import type { TagTest } from "./lir.js";
 import type { IntrinsicDef } from "./tables.js";
+import { CELL_KINDS } from "./tables.js";
+import { implied, UNBOX_NEEDS } from "./verifyLir.js";
 import { assumptionStrings, contractStrings, heapLocStrings, propKeyStrings, shapeStrings } from "./tables.js";
-import { effectsOf, hasEmpty, isSubtype, isValidType, operandUses, resultType, satisfies, T_BOOLEAN } from "./hirTypes.js";
+import { effectsOf, hasEmpty, isSubtype, isValidType, operandUses, resultType, satisfies, T_BOOLEAN, T_UNDEFINED, T_VALUE } from "./hirTypes.js";
+import type { SigOf } from "./hirTypes.js";
 import { PRIM_EMPTY } from "./hir.js";
 import type { Use } from "./hirTypes.js";
 import { blockId, cfgOf, dominates, intFits } from "./skeleton.js";
@@ -20,7 +24,14 @@ const CANONICAL_NAN = 0x7ff8_0000_0000_0000n;
 const nanSlot = (slot: StateSlot): boolean =>
   slot.k === "const" && slot.c.op === "number" && isNanBits(slot.c.bits) && slot.c.bits !== CANONICAL_NAN;
 const isNanBits = (bits: bigint): boolean => (bits & 0x7ff0_0000_0000_0000n) === 0x7ff0_0000_0000_0000n && (bits & 0x000f_ffff_ffff_ffffn) !== 0n;
-const CALL_OPS: ReadonlySet<HOp["op"]> = new Set(["call", "construct", "callKnown", "superCall", "maybeDirectEval"]);
+const CALL_OPS: ReadonlySet<HOp["op"]> = new Set(["call", "construct", "callKnown", "callDirect", "superCall", "maybeDirectEval"]);
+
+export const signatures = (module: HModule): SigOf => (f) => {
+  const fn = module.funcs[f];
+  return fn === undefined ? undefined : { params: fn.params.map((p) => p.ty), result: fn.result };
+};
+
+const sameType = (a: HType, b: HType): boolean => isSubtype(a, b) && isSubtype(b, a);
 
 export const normalEdges = (term: HTerm): readonly BlockId[] => {
   switch (term.t) {
@@ -44,14 +55,24 @@ export const normalEdges = (term: HTerm): readonly BlockId[] => {
 export const suspendTargets = (term: HTerm): readonly BlockId[] =>
   term.t === "yield" ? [term.next, term.ret, term.thr] : term.t === "await" ? [term.next, term.thr] : [];
 
-const termUses = (term: HTerm): readonly Use[] => {
+const returnReq = (result: HType | null): Use["req"] =>
+  result === null
+    ? { k: "is", ty: T_UNDEFINED }
+    : result.k === "js"
+      ? { k: "js", emptyOk: false }
+      : result.k === "machine"
+        ? { k: "machine", m: result.m }
+        : { k: "is", ty: result };
+
+const termUses = (term: HTerm, result: HType | null): readonly Use[] => {
   const J = { k: "js", emptyOk: false } as const;
   switch (term.t) {
     case "branch":
-      return [{ v: term.cond, req: { k: "is", ty: T_BOOLEAN } }];
+      return [{ v: term.cond, req: { k: "cond" } }];
     case "switch":
       return [{ v: term.on, req: { k: "switchOn" } }, ...term.cases.map((c) => ({ v: c.lit, req: { k: "switchOn" } as const }))];
     case "return":
+      return [{ v: term.v, req: returnReq(result) }];
     case "throw":
     case "yield":
     case "await":
@@ -135,11 +156,20 @@ export type VerifyContext = { readonly strings: readonly string[]; readonly intr
 
 export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): readonly HirFuncDiagnostic[] => {
   const { strings, intrinsics } = ctx;
+  const sigOf = signatures(module);
   const out: HirFuncDiagnostic[] = [];
   const report = <R extends HirRule>(rule: R, why: HirWhy[R], where: Where, values: readonly ValueId[] = []): void => {
     out.push({ rule, why, at: { k: "func", func: func.id, where }, values } as HirFuncDiagnostic);
   };
   const blocks: readonly HBlock[] = func.graph.blocks;
+  const intrinsicModule = module.files[func.span.file]?.importsIntrinsics ?? false;
+  if (func.entries === "both" && !(func.result !== null && sameType(func.result, T_VALUE) && func.params.every((p) => p.ty.k === "js" || p.ty.k === "box")))
+    report("H23", "bothSignature", { k: "func" });
+  if (func.entries === "direct" && !intrinsicModule) report("H23", "directOutsideIntrinsics", { k: "func" });
+  if (func.entries === "direct" && func.kind.k !== "normal") report("H23", "directKind", { k: "func" });
+  const signatureType = (t: HType): boolean => t.k === "js" || t.k === "machine" || t.k === "cell";
+  if (func.entries === "direct" && !(func.params.every((p) => signatureType(p.ty)) && (func.result === null || signatureType(func.result))))
+    report("H23", "directSignature", { k: "func" });
   const n = blocks.length;
   const inRange = (b: BlockId): boolean => Number.isInteger(b) && b >= 0 && b < n;
   const block = (b: BlockId): HBlock => blocks[b]!;
@@ -186,7 +216,7 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
   for (const b of order) {
     block(b).insts.forEach((inst) => {
       if (inst.result === null) return;
-      const t = resultType(inst.op, typeOf, intrinsics);
+      const t = resultType(inst.op, typeOf, intrinsics, sigOf);
       if (t !== null) types.set(inst.result, t);
     });
   }
@@ -290,6 +320,8 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
         case "envNew":
           return op.layout < 0 || op.layout >= module.envLayouts.length;
         case "boxNew":
+        case "globalLexLoad":
+        case "globalLexStore":
           return op.binding < 0 || op.binding >= module.bindings.length;
         default:
           return false;
@@ -331,9 +363,9 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
       const at = { block: b, index: i };
       checkRefs(inst.op, where);
       if (!hOpStrings(inst.op).every(strOk)) report("H21", "badString", where);
-      if ((resultType(inst.op, typeOf, intrinsics) === null) !== (inst.result === null)) report("H4", "resultPresence", where);
+      if ((resultType(inst.op, typeOf, intrinsics, sigOf) === null) !== (inst.result === null)) report("H4", "resultPresence", where);
       if (inst.hint !== null && !isValidType(inst.hint)) report("H4", "badType", where);
-      checkUses(operandUses(inst.op, intrinsics), at, where);
+      checkUses(operandUses(inst.op, intrinsics, sigOf), at, where);
       if (inst.op.op === "caught" && !(i === 0 && handlers.has(b))) report("H6", "caughtElsewhere", where);
       if (inst.op.op === "resumed" && !(i === 0 && suspendTargetSet.has(b))) report("H8", "resumedElsewhere", where);
       const st = opState(inst.op);
@@ -341,7 +373,14 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
       if (inst.op.op === "closure") {
         const target = module.funcs[inst.op.func];
         if (target === undefined) report("H15", "badFunc", where);
+        else if (target.entries === "direct") report("H15", "closureOfDirect", where);
         else if (target.captures.length !== inst.op.captures.length) report("H15", "captureCount", where);
+      }
+      if (inst.op.op === "callDirect") {
+        const target = module.funcs[inst.op.func];
+        if (target === undefined) report("H15", "badFunc", where);
+        else if (target.entries !== "direct") report("H15", "callDirectOfBoth", where);
+        else if (target.params.length !== inst.op.args.length) report("H4", "argCount", where);
       }
       if (inst.op.op === "materialize" && func.stage === "speculated") {
         const vo = inst.op.obj;
@@ -359,12 +398,14 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
           report("H4", "operandType", where, [inst.op.env]);
       }
       if (inst.op.op === "boxNew" && module.bindings[inst.op.binding]?.home.k === "ssa") report("H14", "ssaBoxed", where);
+      if ((inst.op.op === "globalLexLoad" || inst.op.op === "globalLexStore") && module.bindings[inst.op.binding]?.home.k !== "globalLexical")
+        report("H14", "lexicalHome", where);
       if (inst.op.op === "maybeDirectEval") {
         const contract = module.evalContracts[inst.op.contract];
         contract?.scopes.forEach((scope) =>
           scope.bindings.forEach((cb) => {
             const home = module.bindings[cb.binding]?.home.k;
-            if (home !== "box" && home !== "env" && home !== "global") report("H14", "contractHome", where);
+            if (home !== "box" && home !== "env" && home !== "global" && home !== "globalLexical") report("H14", "contractHome", where);
           }),
         );
       }
@@ -384,11 +425,12 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
 
     const tw: Where = { k: "term", block: b };
     const tat = { block: b, index: blk.insts.length };
-    checkUses(termUses(blk.term), tat, tw);
+    checkUses(termUses(blk.term, func.result), tat, tw);
     const term = blk.term;
     if (term.t === "branch") {
       const t = typeOf(term.cond);
-      if (t !== undefined && !isSubtype(t, T_BOOLEAN)) report("H5", "condType", tw, [term.cond]);
+      const i1 = t?.k === "machine" && t.m === "i1" && intrinsicModule;
+      if (t !== undefined && !i1 && !isSubtype(t, T_BOOLEAN)) report("H5", "condType", tw, [term.cond]);
     }
     if (term.t === "switch") {
       const keys: string[] = [];
@@ -479,11 +521,11 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
         }),
       );
       ub.insts.forEach((inst, i) =>
-        operandUses(inst.op, intrinsics).forEach((x) => {
+        operandUses(inst.op, intrinsics, sigOf).forEach((x) => {
           if (!atStartOfAll(x.v)) report("H7", "handlerSees", { k: "inst", block: u, index: i }, [x.v]);
         }),
       );
-      termUses(ub.term).forEach((x) => {
+      termUses(ub.term, func.result).forEach((x) => {
         if (!atStartOfAll(x.v)) report("H7", "handlerSees", { k: "term", block: u }, [x.v]);
       });
     });
@@ -501,23 +543,80 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
     if (!cfg.reachable[i]) report("H16", "unreachable", { k: "block", block: blockId(i) });
   });
 
-  if (!(module.files[func.span.file]?.importsIntrinsics ?? false)) {
+  if (!intrinsicModule) {
     const machineUseOk = new Map<ValueId, boolean>();
     for (const [v, t] of types) {
       if (t.k === "machine") machineUseOk.set(v, t.m === "i32");
       if (t.k === "cell") machineUseOk.set(v, false);
     }
     blocks.forEach((blk) => {
-      blk.insts.forEach((inst) => operandUses(inst.op, intrinsics).forEach((u) => machineUseOk.has(u.v) && machineUseOk.set(u.v, false)));
+      blk.insts.forEach((inst) => operandUses(inst.op, intrinsics, sigOf).forEach((u) => machineUseOk.has(u.v) && machineUseOk.set(u.v, false)));
       const t = blk.term;
-      if (t.t !== "switch") termUses(t).forEach((u) => machineUseOk.has(u.v) && machineUseOk.set(u.v, false));
+      if (t.t !== "switch") termUses(t, func.result).forEach((u) => machineUseOk.has(u.v) && machineUseOk.set(u.v, false));
     });
     const bad = [...machineUseOk].filter(([, ok]) => !ok).map(([v]) => v).sort((a, b) => a - b);
     if (bad.length > 0) report("H13", "notIntrinsicModule", { k: "func" }, bad);
   }
+  checkProvenTags(func, cfg, defs, intrinsics, report);
   if (func.stage === "generic") verifyResumePoints(func, report, inRange);
   else verifyFrameStates(module, func, report, stateUses, defs, available, cfg);
   return out;
+};
+
+
+type TagFact = { readonly v: ValueId; readonly test: TagTest };
+
+const sameTag = (x: TagFact, y: TagFact): boolean => x.v === y.v && x.test === y.test;
+const meetTags = (a: readonly TagFact[], b: readonly TagFact[]): TagFact[] => a.filter((x) => b.some((y) => sameTag(x, y)));
+
+const lopOf = (op: HOp, intrinsics: readonly IntrinsicDef[]) => {
+  if (op.op !== "intrinsic") return null;
+  const lower = intrinsics[op.id]?.lower;
+  return lower?.k === "lop" ? lower.template : null;
+};
+
+const checkProvenTags = (func: HFunc, cfg: Cfg, defs: ReadonlyMap<ValueId, Def>, intrinsics: readonly IntrinsicDef[], report: Report): void => {
+  const blocks = func.graph.blocks;
+  const edgeFacts = (from: BlockId, to: BlockId): readonly TagFact[] => {
+    const t = blocks[from]!.term;
+    if (t.t !== "branch" || t.then.to === t.else.to || t.then.to !== to) return [];
+    const d = defs.get(t.cond);
+    if (d?.k !== "inst" || d.op.op !== "intrinsic") return [];
+    const template = lopOf(d.op, intrinsics);
+    const v = template?.op === "tagTest" ? d.op.args[template.a] : undefined;
+    return template?.op === "tagTest" && v !== undefined ? implied(template.test).map((test) => ({ v, test })) : [];
+  };
+  const factsIn: (readonly TagFact[] | null)[] = blocks.map((_, i) => (i === 0 ? [] : null));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const b of cfg.rpo) {
+      if (b === 0) continue;
+      const incoming = cfg.preds[b]!.filter((p) => cfg.reachable[p] && factsIn[p] !== null).map((p) => [...factsIn[p]!, ...edgeFacts(p, b)]);
+      const first = incoming[0];
+      if (first === undefined) continue;
+      const next = incoming.slice(1).reduce(meetTags, first);
+      const prev = factsIn[b];
+      if (prev === null || prev === undefined || prev.length !== next.length || meetTags(prev, next).length !== prev.length) {
+        factsIn[b] = next;
+        changed = true;
+      }
+    }
+  }
+  blocks.forEach((blk, bi) => {
+    const facts = factsIn[bi];
+    if (facts === null || facts === undefined) return;
+    blk.insts.forEach((inst, i) => {
+      const template = lopOf(inst.op, intrinsics);
+      const needs = template === null ? undefined : UNBOX_NEEDS[template.op];
+      if (inst.op.op !== "intrinsic" || template === null || needs === undefined || !("a" in template)) return;
+      const operand = inst.op.args[template.a];
+      if (operand === undefined) return;
+      const where: Where = { k: "inst", block: blockId(bi), index: i };
+      if (!facts.some((f) => f.v === operand && needs.includes(f.test))) report("H22", "unproven", where, [operand]);
+      if (template.op === "unboxRef" && template.kinds.length !== CELL_KINDS.length) report("H22", "kindUnproven", where, [operand]);
+    });
+  });
 };
 
 const blockStartPoints = (f: HFunc0): readonly BlockId[] => {
