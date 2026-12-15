@@ -312,3 +312,13 @@ From the U1b review. hir-build's scopes need a persistent (immutable, shared-str
 - **D. Native `Map` copied per declaration.** Cost: quadratic again; the TS checker's large function bodies have thousands of names per scope.
 
 Recommendation: **A**. The platform has no persistent map, and the AVL uses only constructs already in the slice.
+
+### EX1. May some externals be declared as not calling JS? (21.3)
+
+From U1c and the IR agent. 21.3 declares externals as `{ sym; sig; mayThrow }   // napi_* and C++; all effects assumed`, and requires `invoke` exactly for `mayThrow || mayCallJs` callees. "All effects assumed" includes calling JS, so every external needs `invoke`, even a nounwind C function such as a D201 `c` intrinsic row (libuv, ICU, the shim).
+
+- **A. Externals get the same effect fields as `RuntimeFn`** (`mayThrow`, `mayCallJs`, optionally `allocates`/`reads`/`writes`), dropping "all effects assumed"; `callRuntimeNT` becomes `callNT` naming either a runtime function or an external. `invoke` of an external with neither flag set is an L4 `callForm` error. Cost: one op renamed; externals' effects must be declared honestly (napi functions that call JS keep `mayCallJs`).
+- **B. Keep externals as "all effects assumed", always `invoke`;** C functions that cannot throw or call JS are declared as `RuntimeFn` entries named by their C symbol. Cost: "runtime function" also covers plain C functions.
+- **C. A separate `callExternalNT` op** alongside `callRuntimeNT`, plus A's effect fields. Cost: a near-duplicate op pair.
+
+Recommendation: **A**.
