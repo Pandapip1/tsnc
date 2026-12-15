@@ -11,11 +11,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 branch=$1
 shift
 remote=$(git -C "$here" remote get-url origin)
+land_remote=origin
 host=edamame.local
 test_remote=
 while [ $# -gt 0 ]; do
   case $1 in
-    --remote) [ $# -ge 2 ] || usage; remote=$2; shift 2 ;;
+    --remote) [ $# -ge 2 ] || usage; remote=$2; land_remote=$2; shift 2 ;;
     --test-remote) [ $# -ge 2 ] || usage; test_remote=$2; shift 2 ;;
     --host) [ $# -ge 2 ] || usage; host=$2; shift 2 ;;
     *) usage ;;
@@ -58,16 +59,13 @@ echo "merge: candidate $commit (main $base + $branch $tip), testing on $host" >&
 
 status=0
 ssh -A -o BatchMode=yes "$host" sh -s -- "$test_remote" "$queue" "$commit" < "$here/test-remote.sh" || status=$?
-git push -q origin --delete "$queue" || true
 
 if [ "$status" -ne 0 ]; then
+  git push -q origin --delete "$queue" || true
   echo "merge: the test run on $host failed (output above); main is unchanged" >&2
   exit 1
 fi
 
-if git push -q origin "$commit:refs/heads/main"; then
-  echo "merge: landed $branch on main as $commit" >&2
-else
-  echo "merge: tests passed, but main moved since $base; run the tool again" >&2
-  exit 1
-fi
+short=${queue#refs/heads/}
+echo "merge: npm test passed at $commit; land it with:" >&2
+echo "git fetch $land_remote $short && git push $land_remote $commit:main && git push $land_remote --delete $short"
