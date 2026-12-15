@@ -361,6 +361,7 @@ Recommendations taken (the recommended option of each question as written in doc
 ## Decisions on the second U1 batch (user, 2026-12-15)
 
 - **D227 (EX1).** Externals get the same effect fields as runtime functions (`mayThrow`, `mayCallJs`, and optionally `allocates`/`reads`/`writes`), replacing "all effects assumed"; `callRuntimeNT` becomes `callNT`, naming either a runtime function or an external (option A).
+  - Applied (working call, 2026-12-15): `IntrinsicDef.effects` gains `callsJs: boolean`, set honestly on every row, and HIR's J effect comes from it. A `c` row lowers to `callNT` only when neither `throws` nor `callsJs` is set. Reason: D168 lowers `c` rows to Externals, and D227 makes Externals declare their effects honestly, so the row must carry the effect. `tsm_loop_run` is `callsJs: true`.
 - **D228 (TP1).** A HIR rule mirrors L5: an unbox intrinsic must be dominated by a branch on the matching tag test, checked in HIR (option A).
 - **D229 (LB1).** The LLVM bindings proof judges leaks by counting live LLVM objects through the binding, not by RSS (option C).
 - **D230 (GL1).** "package.json." The TypeScript fork learns a `.js` file's goal itself, from the nearest `package.json` `type`. How this fits D174 (Node 26 syntax detection) and D194 (`--goal`) is still being settled with the fork agent.
