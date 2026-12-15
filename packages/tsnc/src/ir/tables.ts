@@ -1,4 +1,4 @@
-import type { CellKind } from "tsnc-intrinsics/def";
+import type { CellKind, MachineType } from "tsnc-intrinsics/def";
 export { CELL_KINDS, MACHINE_TYPES } from "tsnc-intrinsics/def";
 export type { CellKind, IntrinsicDef, IntrinsicLowering, IntrinsicResult, MachineOrJs, MachineType } from "tsnc-intrinsics/def";
 import type {
@@ -14,7 +14,9 @@ import type {
   StringId,
   IcSiteId,
   AssumptionId,
+  StaticWordId,
 } from "./skeleton.js";
+import { canonicalFloat, intFits } from "./skeleton.js";
 
 export const WELL_KNOWN_SYMBOLS = [
   "asyncIterator",
@@ -212,5 +214,24 @@ export const heapLocStrings = (h: HeapLoc): readonly StringId[] => {
     case "moduleEnv":
     case "globalAny":
       return [];
+  }
+};
+
+export type StaticWord = { readonly id: StaticWordId; readonly ty: MachineType; readonly init: bigint };
+
+export const staticWordInitFits = (w: StaticWord): boolean => {
+  switch (w.ty) {
+    case "i1":
+    case "i8":
+    case "i16":
+    case "i32":
+    case "i64":
+      return intFits(Number(w.ty.slice(1)), w.init);
+    case "f32":
+      return w.init >= 0n && w.init < 1n << 32n && canonicalFloat(32, w.init);
+    case "f64":
+      return w.init >= 0n && w.init < 1n << 64n && canonicalFloat(64, w.init);
+    case "ptr":
+      return w.init >= 0n && w.init < 1n << 64n;
   }
 };

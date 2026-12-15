@@ -1,6 +1,6 @@
 import type { ElemKind, HOp, HType, ObjFact, PrimSet, PropDef, StaticRef } from "./hir.js";
 import { PRIM_EMPTY, PRIM_NONEMPTY, primSet } from "./hir.js";
-import type { IntrinsicDef, MachineOrJs, MachineType } from "./tables.js";
+import type { IntrinsicDef, MachineOrJs, MachineType, StaticWord } from "./tables.js";
 import type { ShapeId, ValueId } from "./skeleton.js";
 
 const js = (prims: PrimSet, obj: ObjFact | null): HType => ({ k: "js", prims, obj });
@@ -79,7 +79,12 @@ const numberType = (bits: bigint): HType => {
 export const fromMachineOrJs = (t: MachineOrJs): HType =>
   t.k === "machine" ? { k: "machine", m: t.m } : t.k === "js" ? T_VALUE : { k: "cell", kinds: t.kinds };
 
-export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, intrinsics: readonly IntrinsicDef[]): HType | null => {
+export const resultType = (
+  op: HOp,
+  typeOf: (v: ValueId) => HType | undefined,
+  intrinsics: readonly IntrinsicDef[],
+  staticWords: readonly StaticWord[],
+): HType | null => {
   switch (op.op) {
     case "undefined":
       return T_UNDEFINED;
@@ -184,6 +189,12 @@ export const resultType = (op: HOp, typeOf: (v: ValueId) => HType | undefined, i
       return T_CALLABLE;
     case "machineInt":
       return { k: "machine", m: op.m };
+    case "staticLoad": {
+      const w = staticWords[op.word];
+      return w === undefined ? null : { k: "machine", m: w.ty };
+    }
+    case "staticStore":
+      return null;
     case "boxNew":
       return { k: "box" };
     case "envNew":
@@ -232,6 +243,7 @@ export type Req =
   | { readonly k: "elems"; readonly kind: ElemKind }
   | { readonly k: "captured" }
   | { readonly k: "machine"; readonly m: MachineType }
+  | { readonly k: "word"; readonly m: MachineType | undefined }
   | { readonly k: "switchOn" }
   | { readonly k: "hasShape"; readonly shape: ShapeId };
 
@@ -247,7 +259,7 @@ const keyUses = (key: { readonly k: string; readonly v?: ValueId }): Use[] =>
 
 const argUses = (args: readonly { readonly v: ValueId }[]): Use[] => args.map((a) => ({ v: a.v, req: J }));
 
-export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[]): readonly Use[] => {
+export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[], staticWords: readonly StaticWord[]): readonly Use[] => {
   switch (op.op) {
     case "undefined":
     case "null":
@@ -270,6 +282,7 @@ export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[]): reado
     case "caught":
     case "resumed":
     case "machineInt":
+    case "staticLoad":
       return op.op === "superCall" ? argUses(op.args) : [];
     case "unary":
     case "toNumeric":
@@ -340,6 +353,8 @@ export const operandUses = (op: HOp, intrinsics: readonly IntrinsicDef[]): reado
       ];
     case "classCreate":
       return [{ v: op.ctor, req: J }, ...(typeof op.parent === "number" ? [{ v: op.parent, req: J }] : [])];
+    case "staticStore":
+      return [{ v: op.val, req: { k: "word", m: staticWords[op.word]?.ty } }];
     case "boxNew":
       return [{ v: op.init, req: JE }];
     case "boxLoad":
@@ -473,6 +488,8 @@ export const satisfies = (t: HType, req: Req): boolean => {
       );
     case "machine":
       return t.k === "machine" && t.m === req.m;
+    case "word":
+      return req.m !== undefined && t.k === "machine" && t.m === req.m;
     case "switchOn":
       return t.k === "js" || (t.k === "machine" && t.m === "i32");
     case "hasShape":
@@ -605,9 +622,11 @@ export const effectsOf = (op: HOp, intrinsics: readonly IntrinsicDef[]): Effects
     }
     case "boxLoad":
     case "envLoad":
+    case "staticLoad":
       return fx("", "e");
     case "boxStore":
     case "envStore":
+    case "staticStore":
       return fx("", null, "e");
     case "checkInit":
       return fx("T");

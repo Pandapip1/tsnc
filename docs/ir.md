@@ -31,7 +31,7 @@ LLVM facts are from the LLVM 23.1.0 documentation (LangRef, Coroutines, Exceptio
 21. Additions from the implementation (D99)
 22. Answers to the section 22 questions (D85 to D99)
 23. Answers to the section 23 questions (D109 to D114)
-24. Static cells and the realm (D120)
+24. Static cells, static words and the realm (D120, D242)
 25. Order-dependent constructs (D133, D138, D143)
 
 ---
@@ -93,6 +93,7 @@ type RuntimeFnId = Brand<number, "RuntimeFnId">; // index into the runtime funct
 type FileId      = Brand<number, "FileId">;
 type AssumptionId= Brand<number, "AssumptionId">; // index into Module.assumptions (section 11.4)
 type HeapLocId   = Brand<number, "HeapLocId">;    // index into Module.heapLocs (section 16)
+type StaticWordId= Brand<number, "StaticWordId">; // index into Module.staticWords (section 24.6)
 
 type Span = { file: FileId; start: number; end: number };  // UTF-16 offsets, as the TS AST gives them
 ```
@@ -346,6 +347,8 @@ type HOp =
   | { op: "boxNew"; init: ValueId }                                  // init may be `empty` (TDZ)
   | { op: "boxLoad"; box: ValueId }
   | { op: "boxStore"; box: ValueId; val: ValueId }
+  | { op: "staticLoad"; word: StaticWordId }                      // D242: a module machine `let`, intrinsic modules only (24.6)
+  | { op: "staticStore"; word: StaticWordId; val: ValueId }       // val has the word's machine type
   | { op: "envNew"; layout: EnvLayoutId; parent: ValueId | null }
   | { op: "envLoad"; env: ValueId; slot: number }
   | { op: "envStore"; env: ValueId; slot: number; val: ValueId }
@@ -444,6 +447,8 @@ Effects and results:
 | boxNew, envNew, dynEnvNew | box / env / dynEnv | | | x | | | |
 | boxLoad, envLoad | value | | | | e | | |
 | boxStore, envStore | none | | | | | e | |
+| staticLoad | the word's machine type | | | | e | | |
+| staticStore | none | | | | | e | |
 | checkInit | the operand, refined to exclude empty | x | | | | | |
 | dynLookup, dynStore, dynThis, dynTypeof, dynDelete | value / none | x | x | x | * | * | |
 | globalLoad, globalStore, globalDeclare | value / none | x | x | x | * | * | |
@@ -511,7 +516,8 @@ type BindingHome =
   | { k: "box" }                                          // captured and assigned after capture, or in a contract (D58)
   | { k: "captured"; index: number }                      // captured, never assigned after capture: copied into the closure
   | { k: "env"; layout: EnvLayoutId; slot: number }       // module bindings (live imports and exports)
-  | { k: "global" };                                      // script-level var/function: global object properties
+  | { k: "global" }                                       // script-level var/function: global object properties
+  | { k: "static"; word: StaticWordId };                  // D242: a module machine `let` in an intrinsic module, or an import of one (24.6)
 ```
 
 Closures are flat (D52): `closure { func, captures }` copies each captured value into the function object. A captured binding that is never assigned after it is captured is copied by value (`captured`). A captured binding that is assigned after capture lives in a box, and the box is what gets captured; all reads and writes go through `boxLoad`/`boxStore`. TDZ for a boxed `let`/`const`/`class` is a box holding `empty`, checked with `checkInit`.
@@ -596,12 +602,13 @@ The verifier is a pure function `verifyHir(module, func) → Diagnostic[]`. Each
 | H20 | (D99, section 21.14) A `number` constant, including one in a frame-state slot, a virtual-object slot or a `materialize`'s fields, whose bits are a NaN is the canonical quiet NaN. |
 | H21 | (D128) Every `StringId` in a HIR module is in the global string table passed beside the module: in the tables, a `SourceFile`'s `path`, `package` and `version`; a binding's name; a shape's builtin prototype name, string property keys and origin names; an IC site's string key; an env layout slot's name; an eval contract's binding and private names; an assumption's builtin or global name; a heap location's builtin site name, string key or global name (each reported once per table row, at the module); in each function, its name, every `StringId` an op names (constants, regexp parts, template strings, name keys, binding and global names, string constants in a `materialize`'s fields) and string constants in frame-state and virtual-object slots (reported at the function). |
 | H24 | (D274) A `c` intrinsic whose row has `restrictedTo` (a non-empty list of modules, each a package and package-relative path) is called only where the call's own span lies in one of them: `tsm_pages_map` and `tsm_pages_unmap` only from the runtime's page table (D209). Rows without the field are callable from any intrinsic-using module. |
+| H25 | (D242, D277, D279) Static words (24.6): `staticLoad` and `staticStore` name an existing `HModule.staticWords` entry and appear only in functions compiled from modules that import `tsnc:intrinsics`; `staticStore`'s value has the word's machine type (H4). Each table row's `id` is its index, its type is `i1` to `i64`, `f32`, `f64` or `ptr`, and its `init` fits that type: the signed range for `i8` and up, 0 or 1 for `i1` (as `machineInt`, D166, D197), the IEEE bits with a canonical NaN for `f32` and `f64`, and 0 to 2⁶⁴ − 1 for `ptr`. A binding with home `static` names an existing word and is a `let` or an `import`. Table diagnostics name the table and index. |
 
 H16 matters for principle 2: a pass leaves its output fully valid, so no "cleanup" pass ever has to run after it.
 
 ### 4.9 Text form (HIR)
 
-A module prints as its interned tables (strings, files, bindings, shapes, IC sites, env layouts, contracts, assumptions, heap locations) in id order, then the `generic` functions (HIR₀) and the `funcs` (the current stage), one function per paragraph. Values print as `%n`, blocks as `bN`, strings as `s"..."` with JSON escapes, numbers by their shortest round-trip decimal (`Number.prototype.toString`) with `-0`, `NaN` and `Infinity` spelled out; IEEE bits are never shown. Each instruction is one line, with its span as `@file:start..end` (UTF-16 offsets, section 21.4) at the end. An op prints its leading run of atomic fields (values, blocks, edges, enums, numbers, strings) positionally, comma-separated, and the rest as `name=value` in type-definition order (D156). The printer never prints anything that depends on memory addresses, timing or hash order. `parse(print(m))` equals `m`, and `print(parse(t)) === t` for every printed `t`.
+A module prints as its interned tables (strings, files, bindings, shapes, IC sites, env layouts, contracts, assumptions, heap locations, static words) in id order, then the `generic` functions (HIR₀) and the `funcs` (the current stage), one function per paragraph. Values print as `%n`, blocks as `bN`, strings as `s"..."` with JSON escapes, numbers by their shortest round-trip decimal (`Number.prototype.toString`) with `-0`, `NaN` and `Infinity` spelled out; IEEE bits are never shown, except in a static word's `init` (24.6). Each instruction is one line, with its span as `@file:start..end` (UTF-16 offsets, section 21.4) at the end. An op prints its leading run of atomic fields (values, blocks, edges, enums, numbers, strings) positionally, comma-separated, and the rest as `name=value` in type-definition order (D156). The printer never prints anything that depends on memory addresses, timing or hash order. `parse(print(m))` equals `m`, and `print(parse(t)) === t` for every printed `t`.
 
 This example is generated by the printer; the IR test suite checks that it parses and prints back unchanged (D156).
 
@@ -622,6 +629,7 @@ envLayouts []
 evalContracts []
 assumptions []
 heapLocs []
+staticWords []
 
 generic
 
@@ -1911,6 +1919,7 @@ type HModule = {
   files: SourceFile[];                       // 21.6
   strings: string[]; shapes: Shape[]; icSites: IcSite[]; envLayouts: EnvLayout[];
   evalContracts: EvalContract[]; assumptions: Assumption[]; heapLocs: HeapLoc[];
+  staticWords: StaticWord[];                 // 24.6 (D242)
   generic: HFunc0[];                         // HIR₀ of every function, indexed by FuncId: frame states resolve here
   funcs: HFunc[];                            // the current stage of every function, indexed by FuncId
 };
@@ -1985,6 +1994,7 @@ Every HIRₛ block carries `entry: ResumeLink`, the current point at its start, 
 | `elemLoad`/`elemStore` | `arr`: `array` or `typedArray` matching `kind`; `index`: `{int32}` |
 | `arrayLength` | `array`; `stringLength`, `stringConcat`: `{string}` |
 | `boxLoad`/`boxStore` | `box`; `envLoad`/`envStore`: `env` with a slot in range |
+| `staticStore` | `val`: the word's machine type |
 | `checkInit` | any JS type, `empty` allowed |
 | generic JS ops | `value` without `empty` (H17) |
 | LIR `iarith`/`icmp` | equal int widths; `farith`/`fcmp`: equal float widths; `boxInt32`: `int 32`; `boxF64`: `float 64`; `boxBool`: `int 1` |
@@ -2085,7 +2095,7 @@ The question texts follow for reference.
 
 ---
 
-## 24. Static cells and the realm (D120)
+## 24. Static cells, static words and the realm (D120, D242)
 
 The realm (the global object, the intrinsic prototypes and constructors, the built-in functions) is static in the image: immortal static cells with the header's `static` bit set (D120). JS code mutates these cells (`globalThis.x = o`, `Array.prototype.f = g`), so static cells come to hold references to heap cells. This section applies D120, D146, D150 to D154, D183 and D184.
 
@@ -2141,6 +2151,22 @@ The exit cycle has no active points, so FR_A is empty and every edge is dead (se
 
 - **The executable holds the realm (D154).** With shared libraries (D22, D101), the realm and the runtime live in the executable's image; libraries are linked without them and import their symbols, which the loader resolves to the executable's copies. The C++ host case (D39's `tsm::Runtime`) is asked again when that is built.
 - **Run-time realms (D152).** `$262.createRealm()` and ShadowRealm clone the image's realm into heap cells: ordinary counted cells, freed like any data.
+
+### 24.6 Static words (D242, D277 to D279)
+
+Runtime state that is not a cell, such as an allocator's free list head or a counter, is a module-level `let` with a machine type in a module that imports `tsnc:intrinsics`. Each one is a static data word in the image (D242).
+
+```ts
+type StaticWordId = Brand<number, "StaticWordId">;   // index into HModule.staticWords and LModule.staticWords
+type StaticWord = { id: StaticWordId; ty: MachineType; init: bigint };
+```
+
+- **Types (D279).** `i1` to `i64`, `f32`, `f64` or `ptr`. Never `ref` or `js`: a counted reference in a static word would be a heap reference outside the barrier (24.2).
+- **Initial value (D277).** The initialiser is a machine constant, and `init` holds it: the signed value for `i8` and up, 0 or 1 for `i1` (as `machineInt` and LIR `int`, D166, D197), the IEEE bits for `f32` and `f64` with NaN canonical, and the unsigned address for `ptr`. Any other initialiser, or none, is a compile error naming the binding. The same holds for a module machine `const` whose initialiser is not a machine constant (SW6).
+- **Constants (D278).** A module machine `const` with a machine constant initialiser has no word: each use is that `machineInt`.
+- **One table per module (SW3).** `staticWords` belongs to the `HModule` and is shared by all its files. A word belongs to the file that declares it. Another intrinsic file that imports the `let` reads and writes the same word, with ES live-binding semantics: its import binding has home `static` naming that word.
+- **HIR.** The binding's home is `{ k: "static"; word }`. Reads are `staticLoad word` and writes `staticStore word, val`. They read and write the `e` part of the heap, like box slots (2.3). Rule H25 checks them and the table.
+- **Under Node (D245, SW5).** Runtime source runs as real JS modules, so the module `let` is itself the simulated word: one per process, with the same initial value and the same live-binding semantics.
 
 ---
 

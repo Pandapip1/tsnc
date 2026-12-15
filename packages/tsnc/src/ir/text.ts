@@ -34,6 +34,7 @@ import {
   shapeSch,
   sourceFileSch,
   staticCellSch,
+  staticWordSch,
   symbolSch,
   virtualObjectSch,
 } from "./schemas.js";
@@ -167,7 +168,8 @@ export const printHir = (strings: readonly string[], m: HModule): string => {
     table("envLayouts", envLayoutSch, m.envLayouts, c) +
     table("evalContracts", contractSch, m.evalContracts, c) +
     table("assumptions", assumptionSch, m.assumptions, c) +
-    table("heapLocs", heapLocSch, m.heapLocs, c);
+    table("heapLocs", heapLocSch, m.heapLocs, c) +
+    table("staticWords", staticWordSch, m.staticWords, c);
   return (
     head +
     "\ngeneric\n" +
@@ -281,6 +283,7 @@ export const parseHir = (text: string): WithStrings<HModule> => {
   const evalContracts = parseTable(p, "evalContracts", contractSch);
   const assumptions = parseTable(p, "assumptions", assumptionSch);
   const heapLocs = parseTable(p, "heapLocs", heapLocSch);
+  const staticWords = parseTable(p, "staticWords", staticWordSch);
   p.word("generic");
   const generic: HFunc0[] = [];
   while (!p.isWord("funcs")) {
@@ -290,7 +293,7 @@ export const parseHir = (text: string): WithStrings<HModule> => {
   p.word("funcs");
   const funcs: HFunc[] = [];
   while (!p.done()) funcs.push(parseHFunc(p));
-  return { strings, module: { files, bindings, shapes, icSites, envLayouts, evalContracts, assumptions, heapLocs, generic, funcs } };
+  return { strings, module: { files, bindings, shapes, icSites, envLayouts, evalContracts, assumptions, heapLocs, staticWords, generic, funcs } };
 };
 
 const printLInst = (inst: LInst, c: Ctx): string =>

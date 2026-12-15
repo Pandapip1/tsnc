@@ -1,8 +1,8 @@
 import type { HirDiagnostic, HirFuncDiagnostic, HirModuleDiagnostic, HirRule, HirTable, HirWhy, Where } from "./diagnostic.js";
 import type { FrameState, HBlock, HFunc, HFunc0, HFuncS, HInst, HModule, HOp, HTerm, HType, Key, PrimSet, ResumeLink, StateSlot } from "./hir.js";
-import type { IntrinsicDef, SourceFile } from "./tables.js";
+import type { IntrinsicDef, SourceFile, StaticWord } from "./tables.js";
 import type { ModulePath } from "tsnc-intrinsics/def";
-import { assumptionStrings, contractStrings, heapLocStrings, propKeyStrings, shapeStrings } from "./tables.js";
+import { assumptionStrings, contractStrings, heapLocStrings, MACHINE_TYPES, propKeyStrings, shapeStrings, staticWordInitFits } from "./tables.js";
 import { effectsOf, hasEmpty, isSubtype, isValidType, operandUses, resultType, satisfies, T_BOOLEAN } from "./hirTypes.js";
 import { PRIM_EMPTY } from "./hir.js";
 import type { Use } from "./hirTypes.js";
@@ -187,7 +187,7 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
   for (const b of order) {
     block(b).insts.forEach((inst) => {
       if (inst.result === null) return;
-      const t = resultType(inst.op, typeOf, intrinsics);
+      const t = resultType(inst.op, typeOf, intrinsics, module.staticWords);
       if (t !== null) types.set(inst.result, t);
     });
   }
@@ -333,9 +333,9 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
       const at = { block: b, index: i };
       checkRefs(inst.op, where);
       if (!hOpStrings(inst.op).every(strOk)) report("H21", "badString", where);
-      if ((resultType(inst.op, typeOf, intrinsics) === null) !== (inst.result === null)) report("H4", "resultPresence", where);
+      if ((resultType(inst.op, typeOf, intrinsics, module.staticWords) === null) !== (inst.result === null)) report("H4", "resultPresence", where);
       if (inst.hint !== null && !isValidType(inst.hint)) report("H4", "badType", where);
-      checkUses(operandUses(inst.op, intrinsics), at, where);
+      checkUses(operandUses(inst.op, intrinsics, module.staticWords), at, where);
       if (inst.op.op === "caught" && !(i === 0 && handlers.has(b))) report("H6", "caughtElsewhere", where);
       if (inst.op.op === "resumed" && !(i === 0 && suspendTargetSet.has(b))) report("H8", "resumedElsewhere", where);
       const st = opState(inst.op);
@@ -357,6 +357,10 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
         const lower = intrinsics[inst.op.id]?.lower;
         const from = module.files[inst.span.file];
         if (lower?.k === "c" && lower.restrictedTo !== undefined && !lower.restrictedTo.some((m) => inModule(from, m))) report("H24", "restrictedRow", where);
+      }
+      if (inst.op.op === "staticLoad" || inst.op.op === "staticStore") {
+        if (module.staticWords[inst.op.word] === undefined) report("H25", "badWord", where);
+        if (!(module.files[func.span.file]?.importsIntrinsics ?? false)) report("H25", "notIntrinsicModule", where);
       }
       if (inst.op.op === "machineInt" && !intFits(Number(inst.op.m.slice(1)), inst.op.v)) report("H4", "constRange", where);
       if (inst.op.op === "envLoad" || inst.op.op === "envStore") {
@@ -486,7 +490,7 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
         }),
       );
       ub.insts.forEach((inst, i) =>
-        operandUses(inst.op, intrinsics).forEach((x) => {
+        operandUses(inst.op, intrinsics, module.staticWords).forEach((x) => {
           if (!atStartOfAll(x.v)) report("H7", "handlerSees", { k: "inst", block: u, index: i }, [x.v]);
         }),
       );
@@ -515,7 +519,7 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
       if (t.k === "cell") machineUseOk.set(v, false);
     }
     blocks.forEach((blk) => {
-      blk.insts.forEach((inst) => operandUses(inst.op, intrinsics).forEach((u) => machineUseOk.has(u.v) && machineUseOk.set(u.v, false)));
+      blk.insts.forEach((inst) => operandUses(inst.op, intrinsics, module.staticWords).forEach((u) => machineUseOk.has(u.v) && machineUseOk.set(u.v, false)));
       const t = blk.term;
       if (t.t !== "switch") termUses(t).forEach((u) => machineUseOk.has(u.v) && machineUseOk.set(u.v, false));
     });
@@ -704,8 +708,25 @@ export const verifyHirStrings = (module: HModule, strings: readonly string[]): r
   ];
 };
 
+const STATIC_KINDS: ReadonlySet<string> = new Set(["let", "import"]);
+
+export const verifyStaticWords = (module: HModule): readonly HirModuleDiagnostic[] => {
+  const at = (table: "staticWords" | "bindings", index: number) => ({ k: "module", table, index }) as const;
+  const wordRows = module.staticWords.flatMap((w: StaticWord, i): HirModuleDiagnostic[] => {
+    const why = w.id !== i ? "tableId" : !MACHINE_TYPES.includes(w.ty) ? "badType" : !staticWordInitFits(w) ? "initRange" : null;
+    return why === null ? [] : [{ rule: "H25", why, at: at("staticWords", i), values: [] }];
+  });
+  const bindingRows = module.bindings.flatMap((b, i): HirModuleDiagnostic[] => {
+    if (b.home.k !== "static") return [];
+    const why = module.staticWords[b.home.word] === undefined ? "badWord" : !STATIC_KINDS.has(b.kind) ? "staticKind" : null;
+    return why === null ? [] : [{ rule: "H25", why, at: at("bindings", i), values: [] }];
+  });
+  return [...wordRows, ...bindingRows];
+};
+
 export const verifyHirModule = (module: HModule, ctx: VerifyContext): readonly HirDiagnostic[] => [
   ...verifyHirStrings(module, ctx.strings),
+  ...verifyStaticWords(module),
   ...module.generic.flatMap((f) => verifyHir(module, f, ctx)),
   ...module.funcs.flatMap((f) => (f.stage === "speculated" ? verifyHir(module, f, ctx) : [])),
 ];

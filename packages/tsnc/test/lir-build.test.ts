@@ -124,6 +124,7 @@ envLayouts []
 evalContracts []
 assumptions []
 heapLocs []
+staticWords []
 generic
 ${funcs.join("")}
 funcs

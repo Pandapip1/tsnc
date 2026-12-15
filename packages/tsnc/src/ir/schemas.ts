@@ -21,6 +21,7 @@ import {
   runtimeFnId,
   shapeId,
   staticCellId,
+  staticWordId,
   valueId,
 } from "./skeleton.js";
 
@@ -29,6 +30,7 @@ const B = S.id("b", blockId);
 const shape = S.id("shape", shapeId);
 const func = S.id("fn", funcId);
 const fs = S.id("fs", frameStateId);
+const word = S.id("sw", staticWordId);
 const span = S.span;
 const str = S.str;
 const bool = S.bool;
@@ -251,6 +253,8 @@ const hOpCommonCases = [
   c("homeObject"),
   c("importMeta"),
   c("machineInt", f("m", S.enum("i1", "i8", "i16", "i32", "i64")), f("v", S.bigint)),
+  c("staticLoad", f("word", word)),
+  c("staticStore", f("word", word), f("val", V)),
   c("boxNew", f("init", V), f("binding", S.id("bind", bindingId))),
   c("boxLoad", f("box", V)),
   c("boxStore", f("box", V), f("val", V)),
@@ -366,9 +370,11 @@ export const bindingSch = S.rec(
       c("captured", f("index", int)),
       c("env", f("layout", S.id("envl", envLayoutId)), f("slot", int)),
       c("global"),
+      c("static", f("word", word)),
     ),
   ),
 );
+export const staticWordSch = S.rec(f("id", word), f("ty", machineType), f("init", S.bigint));
 
 const INT_BITS = [1, 8, 16, 32, 64] as const;
 const FLOAT_BITS = [32, 64] as const;

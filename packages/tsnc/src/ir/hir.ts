@@ -14,6 +14,7 @@ import type {
   ResumeId,
   ShapeId,
   Span,
+  StaticWordId,
   StringId,
   ValueId,
 } from "./skeleton.js";
@@ -28,6 +29,7 @@ import type {
   MachineType,
   Shape,
   SourceFile,
+  StaticWord,
   TypedElem,
   WellKnownSymbol,
 } from "./tables.js";
@@ -199,6 +201,8 @@ export type HOpCommon =
   | { readonly op: "homeObject" }
   | { readonly op: "importMeta" }
   | { readonly op: "machineInt"; readonly m: MachineIntType; readonly v: bigint }
+  | { readonly op: "staticLoad"; readonly word: StaticWordId }
+  | { readonly op: "staticStore"; readonly word: StaticWordId; readonly val: ValueId }
   | { readonly op: "boxNew"; readonly init: ValueId; readonly binding: BindingId }
   | { readonly op: "boxLoad"; readonly box: ValueId }
   | { readonly op: "boxStore"; readonly box: ValueId; readonly val: ValueId }
@@ -307,7 +311,7 @@ export const WJ_OPS = [
   "call", "construct", "superCall", "maybeDirectEval", "classCreate", "dynLookup", "dynStore", "dynThis", "dynTypeof",
   "dynDelete", "globalLoad", "globalStore", "globalDeclare", "getIterator", "iterNext", "iterClose", "iterCloseOnThrow",
   "iterResultDone", "iterResultValue", "forInStart", "forInNext", "callKnown", "newArraySpread", "dynamicImport", "boxStore", "envStore",
-  "slotStore", "shapeTransition", "elemLoad", "elemStore", "kill",
+  "staticStore", "slotStore", "shapeTransition", "elemLoad", "elemStore", "kill",
 ] as const;
 export type WJOpName = (typeof WJ_OPS)[number];
 type FieldDependentName = "unary" | "binary" | "intrinsic";
@@ -394,7 +398,8 @@ export type BindingHome =
   | { readonly k: "box" }
   | { readonly k: "captured"; readonly index: number }
   | { readonly k: "env"; readonly layout: EnvLayoutId; readonly slot: number }
-  | { readonly k: "global" };
+  | { readonly k: "global" }
+  | { readonly k: "static"; readonly word: StaticWordId };
 
 export type Binding = {
   readonly id: BindingId;
@@ -464,6 +469,7 @@ export type HModule = {
   readonly evalContracts: readonly EvalContract[];
   readonly assumptions: readonly Assumption[];
   readonly heapLocs: readonly HeapLoc[];
+  readonly staticWords: readonly StaticWord[];
   readonly generic: readonly HFunc0[];
   readonly funcs: readonly HFunc[];
 };

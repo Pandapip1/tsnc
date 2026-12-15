@@ -125,6 +125,7 @@ describe("the IR accepts the intrinsics table (D163)", () => {
       evalContracts: [],
       assumptions: [],
       heapLocs: [],
+      staticWords: [],
       generic: funcs,
       funcs,
     };

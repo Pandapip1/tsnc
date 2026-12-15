@@ -40,6 +40,7 @@ evalContracts [
 ]
 assumptions [(id=asm0 fact=builtinIntact(builtin=s"f"))]
 heapLocs []
+staticWords []
 `;
 
 const NORMAL = "normal(strict=true thisMode=strict constructorKind=none)";
@@ -384,6 +385,55 @@ b2: handler=none
     assert.deepStrictEqual(twoFiles(1, [row("f", "x")]), []);
     const open: IntrinsicDef = { ...parseIntrinsic(), lower: { k: "c", symbol: "x" } };
     assert.deepStrictEqual(twoFiles(1, [open]), []);
+  });
+  test("H25 static words: loads and stores of a module word in intrinsic code (D242, D279)", () => {
+    const words = (rows: string): string => swap(header(true, '(id=bind0 name=s"x" kind=let home=static(word=sw0))'), "staticWords []", `staticWords [${rows}]`);
+    const check = (rows: string, text: string, importsIntrinsics = true): readonly HirDiagnostic[] => {
+      const h = swap(words(rows), "importsIntrinsics=true", `importsIntrinsics=${importsIntrinsics}`);
+      return verifyHirModule(parseHir(h + "generic\n" + text + "funcs\n" + text).module, ctx());
+    };
+    const I64 = "(id=sw0 ty=i64 init=-1)";
+    const ok = body(`b0: handler=none\n  %4 = staticLoad sw0${sp}\n  %5 = machineInt i64, 7${sp}\n  staticStore sw0, %5${sp}\n  return %1`);
+    assert.deepStrictEqual(check(I64, ok), []);
+    expectRule(check(I64, ok, false), "H25", "notIntrinsicModule");
+    const missing = body(`b0: handler=none\n  %4 = staticLoad sw1${sp}\n  return %1`);
+    expectRule(check(I64, missing), "H25", "badWord");
+    const narrow = body(`b0: handler=none\n  %4 = machineInt i32, 7${sp}\n  staticStore sw0, %4${sp}\n  return %1`);
+    expectRule(check(I64, narrow), "H4", "operandType");
+    const intoJs = body(`b0: handler=none\n  %4 = staticLoad sw0${sp}\n  %5 = toBoolean %4${sp}\n  return %1`);
+    expectRule(check(I64, intoJs), "H13", "machineIntoJs");
+  });
+  test("H25 the static word table: ids, types i1 to i64, f32, f64 and ptr, initial bits in range (D277, D279)", () => {
+    const table = (rows: string, bindings = BOXED): readonly HirDiagnostic[] =>
+      verifyHirModule(parseHir(swap(header(true, bindings), "staticWords []", `staticWords [${rows}]`) + "generic\nfuncs\n").module, ctx());
+    const good = [
+      "(id=sw0 ty=i1 init=1)",
+      "(id=sw1 ty=i8 init=-128)",
+      "(id=sw2 ty=i16 init=32767)",
+      "(id=sw3 ty=i32 init=-2147483648)",
+      "(id=sw4 ty=i64 init=9223372036854775807)",
+      "(id=sw5 ty=f32 init=2143289344)",
+      "(id=sw6 ty=f64 init=9221120237041090560)",
+      "(id=sw7 ty=ptr init=18446744073709551615)",
+    ];
+    assert.deepStrictEqual(table(good.join(", ")), []);
+    expectRule(table("(id=sw1 ty=i64 init=0)"), "H25", "tableId");
+    for (const bad of [
+      "(id=sw0 ty=i1 init=-1)",
+      "(id=sw0 ty=i8 init=128)",
+      "(id=sw0 ty=i64 init=9223372036854775808)",
+      "(id=sw0 ty=f32 init=4290772992)",
+      "(id=sw0 ty=f32 init=4294967296)",
+      "(id=sw0 ty=f64 init=-1)",
+      "(id=sw0 ty=f64 init=9221120237041090561)",
+      "(id=sw0 ty=ptr init=-1)",
+      "(id=sw0 ty=ptr init=18446744073709551616)",
+    ])
+      expectRule(table(bad), "H25", "initRange");
+    assert.throws(() => parseHir(swap(header(true), "staticWords []", "staticWords [(id=sw0 ty=value init=0)]")));
+    expectRule(table("", '(id=bind0 name=s"x" kind=let home=static(word=sw0))'), "H25", "badWord");
+    expectRule(table("(id=sw0 ty=i64 init=0)", '(id=bind0 name=s"x" kind=const home=static(word=sw0))'), "H25", "staticKind");
+    assert.deepStrictEqual(table("(id=sw0 ty=i64 init=0)", '(id=bind0 name=s"x" kind=import home=static(word=sw0))'), []);
   });
   test("H13 machine value outside an intrinsic-using module", () => {
     const text = body(`b0: handler=none\n  %4 = machineInt i64, 3${sp}\n  %5 = toBoolean %4${sp}\n  return %1`);

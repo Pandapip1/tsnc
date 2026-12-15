@@ -7,7 +7,7 @@ import { CELL_KINDS } from "./tables.js";
 import { calleeArgChecks, calleeDecl, convOf, GENERIC_CLOSURE, isRc, lEqual, lSubtype, lSuccs, typeLOp } from "./lirTypes.js";
 import type { Check } from "./lirTypes.js";
 import { checkBalance } from "./balance.js";
-import { blockId, cfgOf, dominates, intFits } from "./skeleton.js";
+import { blockId, canonicalFloat, cfgOf, dominates, intFits } from "./skeleton.js";
 import type { BlockId, Cfg, StringId, ValueId } from "./skeleton.js";
 
 type Def =
@@ -140,14 +140,6 @@ const RC_PRODUCERS: ReadonlySet<LOp["op"]> = new Set([
   "unboxRef", "loadField", "loadElem", "loadSlot", "loadRaw", "loadRawOwned", "callRuntimeNT", "extract", "exnValue",
 ]);
 const isRcType = (t: LType | undefined): boolean => t !== undefined && isRc(t);
-const canonicalFloat = (bits: 32 | 64, raw: bigint): boolean => {
-  if (bits === 64) {
-    const nan = (raw & 0x7ff0_0000_0000_0000n) === 0x7ff0_0000_0000_0000n && (raw & 0x000f_ffff_ffff_ffffn) !== 0n;
-    return !nan || raw === 0x7ff8_0000_0000_0000n;
-  }
-  const nan = (raw & 0x7f80_0000n) === 0x7f80_0000n && (raw & 0x007f_ffffn) !== 0n;
-  return !nan || raw === 0x7fc0_0000n;
-};
 
 const UNDEFINED_BITS = 0xan;
 

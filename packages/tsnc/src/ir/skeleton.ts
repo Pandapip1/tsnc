@@ -20,6 +20,7 @@ export type HeapLocId = Brand<number, "HeapLocId">;
 export type BindingId = Brand<number, "BindingId">;
 export type LayoutId = Brand<number, "LayoutId">;
 export type StaticCellId = Brand<number, "StaticCellId">;
+export type StaticWordId = Brand<number, "StaticWordId">;
 
 export const funcId = (n: number): FuncId => n as FuncId;
 export const blockId = (n: number): BlockId => n as BlockId;
@@ -39,9 +40,19 @@ export const heapLocId = (n: number): HeapLocId => n as HeapLocId;
 export const bindingId = (n: number): BindingId => n as BindingId;
 export const layoutId = (n: number): LayoutId => n as LayoutId;
 export const staticCellId = (n: number): StaticCellId => n as StaticCellId;
+export const staticWordId = (n: number): StaticWordId => n as StaticWordId;
 
 export const intFits = (bits: number, v: bigint): boolean =>
   bits === 1 ? v === 0n || v === 1n : v >= -(1n << BigInt(bits - 1)) && v < 1n << BigInt(bits - 1);
+
+export const canonicalFloat = (bits: 32 | 64, raw: bigint): boolean => {
+  if (bits === 64) {
+    const nan = (raw & 0x7ff0_0000_0000_0000n) === 0x7ff0_0000_0000_0000n && (raw & 0x000f_ffff_ffff_ffffn) !== 0n;
+    return !nan || raw === 0x7ff8_0000_0000_0000n;
+  }
+  const nan = (raw & 0x7f80_0000n) === 0x7f80_0000n && (raw & 0x007f_ffffn) !== 0n;
+  return !nan || raw === 0x7fc0_0000n;
+};
 
 export type Span = { readonly file: FileId; readonly start: number; readonly end: number };
 

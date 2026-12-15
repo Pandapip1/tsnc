@@ -27,6 +27,7 @@ import {
   parseLir,
   makeInstS,
   staticCellId,
+  staticWordId,
   ParseError,
   primSet,
   printHir,
@@ -109,6 +110,8 @@ const hOps: HOpSamples = {
   homeObject: { op: "homeObject" },
   importMeta: { op: "importMeta" },
   machineInt: { op: "machineInt", m: "i64", v: -(2n ** 63n) },
+  staticLoad: { op: "staticLoad", word: staticWordId(1) },
+  staticStore: { op: "staticStore", word: staticWordId(0), val: v(1) },
   boxNew: { op: "boxNew", init: v(0), binding: bindingId(0) },
   boxLoad: { op: "boxLoad", box: v(0) },
   boxStore: { op: "boxStore", box: v(0), val: v(1) },
@@ -251,7 +254,10 @@ const hModule = (): HModule => {
     envLayouts: [{ id: envLayoutId(0), slots: [{ binding: bindingId(0), name: s(1) }] }],
     generic: [generic],
     funcs: [speculated, generic],
-    bindings: [{ id: bindingId(0), name: s(0), kind: "catchParam", home: { k: "env", layout: envLayoutId(0), slot: 2 } }],
+    bindings: [
+      { id: bindingId(0), name: s(0), kind: "catchParam", home: { k: "env", layout: envLayoutId(0), slot: 2 } },
+      { id: bindingId(1), name: s(0), kind: "let", home: { k: "static", word: staticWordId(1) } },
+    ],
     shapes: [
       {
         id: shapeId(0),
@@ -287,6 +293,11 @@ const hModule = (): HModule => {
       { id: assumptionId(1), fact: { k: "varExtensionEmpty", site: contractId(0) } },
     ],
     heapLocs: [{ k: "prop", site: { k: "inst", func: funcId(0), v: v(4) }, key: { k: "symbol", wk: "toStringTag" } }, { k: "globalAny" }],
+    staticWords: [
+      { id: staticWordId(0), ty: "i8", init: -128n },
+      { id: staticWordId(1), ty: "f64", init: 0x7ff8_0000_0000_0000n },
+      { id: staticWordId(2), ty: "ptr", init: 2n ** 64n - 1n },
+    ],
   };
 };
 
@@ -476,6 +487,7 @@ envLayouts []
 evalContracts []
 assumptions []
 heapLocs []
+staticWords []
 
 generic
 

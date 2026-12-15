@@ -27,6 +27,7 @@ import type {
   Span,
   StaticCell,
   StaticCellId,
+  StaticWord,
   StringId,
   Symbol_,
   ValueId,
@@ -172,11 +173,11 @@ const termUses = (t: HTerm0): readonly ValueId[] => {
   }
 };
 
-const usesValue = (func: HFunc0, v: ValueId, intrinsics: readonly IntrinsicDef[]): boolean =>
+const usesValue = (func: HFunc0, v: ValueId, intrinsics: readonly IntrinsicDef[], staticWords: readonly StaticWord[]): boolean =>
   func.graph.blocks.some(
     (b) =>
       b.join.some((phi) => phi.incoming.some((x) => x.v === v)) ||
-      b.insts.some((i) => operandUses(i.op, intrinsics).some((u) => u.v === v)) ||
+      b.insts.some((i) => operandUses(i.op, intrinsics, staticWords).some((u) => u.v === v)) ||
       termUses(b.term).includes(v),
   );
 
@@ -234,7 +235,7 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
   if (kindProblem !== null) notYet(kindProblem, func.span);
   if (func.captures.length > 0) notYet("closure captures", func.span);
   if (func.restParam) notYet("rest parameter", func.span);
-  if (usesValue(func, func.params[2]!.id, input.intrinsics)) notYet("new.target in the direct entry", func.span);
+  if (usesValue(func, func.params[2]!.id, input.intrinsics, input.module.staticWords)) notYet("new.target in the direct entry", func.span);
 
   const blocks: PreBlock[] = [];
   const newBlock = (join: Param<LType>[], group: number): number => {

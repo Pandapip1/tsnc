@@ -28,6 +28,7 @@ export type HirWhy = {
   readonly H20: "nanNotCanonical";
   readonly H21: "badString";
   readonly H24: "restrictedRow";
+  readonly H25: "badWord" | "notIntrinsicModule";
 };
 export type HirRule = keyof HirWhy;
 
@@ -50,12 +51,19 @@ export type HirTable =
   | "assumptions"
   | "heapLocs";
 
-export type HirModuleDiagnostic = {
-  readonly rule: "H21";
-  readonly why: "badString";
-  readonly at: { readonly k: "module"; readonly table: HirTable; readonly index: number };
-  readonly values: readonly ValueId[];
-};
+export type HirModuleDiagnostic =
+  | {
+      readonly rule: "H21";
+      readonly why: "badString";
+      readonly at: { readonly k: "module"; readonly table: HirTable; readonly index: number };
+      readonly values: readonly ValueId[];
+    }
+  | {
+      readonly rule: "H25";
+      readonly why: "tableId" | "badType" | "initRange" | "badWord" | "staticKind";
+      readonly at: { readonly k: "module"; readonly table: "staticWords" | "bindings"; readonly index: number };
+      readonly values: readonly ValueId[];
+    };
 
 export type HirDiagnostic = HirFuncDiagnostic | HirModuleDiagnostic;
 
