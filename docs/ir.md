@@ -880,7 +880,7 @@ LIR has no frame states. HIR's `deopt` terminator is lowered to plain LIR code (
 | L12 | (D75, D85) A `twin` function is called only from cold blocks lowered from HIR `deopt`. Its params are the resume id (`int 32`) and the union of the live values of its used resume points (`LModule.resumePoints`), in `ValueId` order, all owned. Slots that the resume point does not use get `undefined` (RC types) or `0` (machine types). |
 | L13 | Refcount balance (section 10.4) holds. This rule runs only after Perceus; LIR-pre is checked with the other rules. |
 | L14 | (D99, section 21.14) A `float` constant whose bits are a NaN is the canonical quiet NaN of its width (`0x7FF8000000000000` for `f64`, `0x7FC00000` for `f32`). |
-| L15 | (D104) No interior pointers in tracked address spaces: every `value` and `ref` holds a cell's start address or an immediate. Producers of RC types are only: function and block params, `alloc`, `allocVar`, `allocReuse`, `staticCell`, `valueConst`, `retain`, `box*`/`unboxRef`, RC-typed `loadField`/`loadSlot`/`loadRaw` (which read stored references), `loadRawOwned` (D199), call results, `extract` of an RC element, and `exnValue`. No op turns a `raw` or integer into a `ref` or `value`; addresses inside cells (element storage, slot arrays) are always `raw`. |
+| L15 | (D104) No interior pointers in tracked address spaces: every `value` and `ref` holds a cell's start address or an immediate. Producers of RC types are only: function and block params, `alloc`, `allocVar`, `allocReuse`, `staticCell`, `valueConst`, `retain`, `box*`/`unboxRef`, RC-typed `loadField`/`loadSlot`/`loadRaw` (which read stored references), `loadRawOwned` (D199), call results, and `exnValue`. Tuple elements are never RC types (5.1, D262). No op turns a `raw` or integer into a `ref` or `value`; addresses inside cells (element storage, slot arrays) are always `raw`. |
 | L16 | (D90, D199) References enter and leave the heap, meaning cells (19.1), only through the barriered stores (`initField`, `storeField`, `storeSlot`, `clearField`, `clearSlot`); `storeRaw` never stores an RC-typed value. `loadRawOwned` and `storeRawOwned` (intrinsic modules only) load and store a counted reference in memory that is not a cell. `loadRawOwned` is `loadRaw` then `retain` (D167): the memory keeps its own count and the result is a new owned reference, so two loads from one address make two counts, never two owners of one. `storeRawOwned` consumes its value into the memory. For both, the address not being inside a cell is a precondition no verifier checks, and it rests on the runtime's code. |
 | L17 | (D150) `LModule.staticCells` is well formed (section 24.1): one `string` cell per distinct string, every `ShapeId`, `RuntimeFnId` and `StaticCellId` names an existing entry, the cells a template object names are `string` cells, and `immediate` slots hold a valid D30 value: a canonical double, an int32, `null`, `undefined`, `true` or `false` (not `empty` or `deleted`; SC1 may allow `empty` holes). Checked once per module; diagnostics name the table index. A `staticCell` op names an existing entry (L4). |
 | L18 | (D128) Every `StringId` in the LIR tables is in the global string table passed beside the module: a `SourceFile`'s `path`, `package` and `version`; a shape's builtin prototype name, its string property keys and its origin's type name, transition key or builtin name; an IC site's string key; a `string` static cell's string; a runtime function's name. Checked once per module; diagnostics name the table and index. |
@@ -1059,7 +1059,7 @@ A pure pass over each source file computes, for every binding: its kind, whether
 
 ### 7.3 Hints
 
-Each instruction that reads a value whose TS type is known gets `hint`. Hints come from the checker (`checker.getTypeAtLocation`) mapped to `HType`: `number` → `{int32, double}`, a `number` the checker proves integer-valued from literal types → `{int32}`, `string` → `{string}`, an interface or class type → `obj: shapes [predicted]`, unions → joins, `any`/`unknown` → no hint. D28's own inference (section 8) adds hints where TS has none.
+Each instruction that reads a value whose TS type is known gets `hint`. Hints come from the checker (`checker.getTypeAtLocation`) mapped to `HType`: `number` → `{int32, double}`, a `number` the checker proves integer-valued from literal types → `{int32}`, `string` → `{string}`, an interface or class type → `obj: shapes [predicted]` once U3 predicts shapes, and until then `obj: anyObject` with 4.1's `array` and `callable` facts where the TS type says so (D259), unions → joins, `any`/`unknown` → no hint. D28's own inference (section 8) adds hints where TS has none.
 
 ### 7.4 `finally` and completion records
 
@@ -1170,11 +1170,11 @@ Each JS function `f` becomes:
 | LIR function | Signature | Used by |
 |---|---|---|
 | `f.direct` | `(closure: ref borrowed, this: value, p₀ … pₙ₋₁: value or unboxed per speculation) → value` | `callKnown` with a matching argument count |
-| `f.generic` | `(closure: ref borrowed, this: value borrowed, newTarget: value borrowed, argc: i32, a₀ a₁ a₂ a₃: value, rest: value) → value` | every call through a closure; adapts to `f.direct` (fills missing params with undefined, builds `arguments`/rest from the extra args) |
+| `f.generic` | `(closure: ref borrowed, this: value owned, newTarget: value owned, argc: i32, a₀ a₁ a₂ a₃: value owned, rest: value owned) → value` (D249) | every call through a closure; adapts to `f.direct` (fills missing params with undefined, builds `arguments`/rest from the extra args) |
 | `f.twin` | `(resume: i32, s₀ … sₘ₋₁: owned) → value`, where the sᵢ are the union of the live values of the resume points that deopt sites use (D85) | deopt sequences only (section 9.7) |
 | `f.coro` | coroutine body (generators, async) | the generator/async runtime |
 
-The closure's `code` field points at `f.generic`. Parameter conventions in `f.direct` come from borrow inference (section 10.2); `f.generic`'s conventions are fixed: `this` and `a₀..a₃` borrowed; `rest` is owned and is `undefined` when `argc ≤ 4`, otherwise an internal array cell holding arguments 4 and up. JS-level tail calls go through `tailCall` to `f.generic`, all owned (section 13.4).
+The closure's `code` field points at `f.generic`. Parameter conventions in `f.direct` come from borrow inference (section 10.2); `f.generic`'s conventions are fixed (D249): `this`, `newTarget`, `a₀..a₃` and `rest` are owned, and the generic entry releases what it does not pass on; `rest` is owned and is `undefined` when `argc ≤ 4`, otherwise an internal array cell holding arguments 4 and up. JS-level tail calls go through `tailCall` to `f.generic`, all owned (section 13.4).
 
 ### 9.4 Variables and closures
 
@@ -1424,7 +1424,7 @@ Nothing else in it is ours.
 | LIR | LLVM |
 |---|---|
 | `int n`, `float n` | `iN`, `float`/`double` |
-| `value` | `ptr addrspace(1)` (64-bit; immediates made with `inttoptr`) (D63) |
+| `value` | a pointer in tsnc's tracked address space, a number no backend in tsnc's target set uses (D63, D253; written `addrspace(1)` in this document's examples) (64-bit; immediates made with `inttoptr`) |
 | `ref` | `ptr addrspace(1)` |
 | `stack` | `ptr` (an `alloca`) |
 | `raw` | `ptr` |
@@ -1475,7 +1475,7 @@ D38's "Itanium C++ exception ABI" holds on every target except windows-msvc, whe
 
 ### 13.4 Tail calls (D97)
 
-ECMA-262 proper tail calls (strict mode) need unbounded tail recursion. Every JS entry (direct, generic, twin) uses the `tailcc` calling convention, and a `tailCall` becomes `musttail call tailcc`. LangRef 23: with `tailcc`, `musttail` does not require the prototypes to match, so a direct entry can tail-call any generic entry. Rule L10 makes the caller own nothing at the call, and borrow inference (10.2 c) makes the arguments owned, so no release runs after the call.
+ECMA-262 proper tail calls (strict mode) need unbounded tail recursion. Every JS entry (direct, generic, twin) uses the `tailcc` calling convention, and a `tailCall` becomes `musttail call tailcc`. LangRef 23: with `tailcc`, `musttail` does not require the prototypes to match, so a direct entry can tail-call any generic entry. Rule L10 makes the caller own nothing at the call, and borrow inference (10.2 c) makes the arguments owned, so no release runs after the call. The generic entry's parameters are owned (D249), so a JS-to-JS call in tail position (`return f(n - 1)`, or a call passing a fresh `undefined` as `this` and `newTarget`) passes owned values and is `musttail`; D239's pass-through rule applies to borrowed parameters, which only direct entries still have.
 
 The tail call is guaranteed only on targets and in situations that LLVM supports (CodeGenerator doc, "Tail call optimization"):
 - x86/x86-64, PowerPC, AArch64 and WebAssembly only;
