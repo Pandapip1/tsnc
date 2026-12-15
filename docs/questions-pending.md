@@ -71,7 +71,7 @@ D133 makes an unproven race a compile error. D246 says "flag".
 - **B. A warning** (D70's level for type errors), fatal only when the project asks. Cost: non-determinism can ship unnoticed.
 - **C. An error by default, with a per-site acknowledgement** in the source (a comment or a call that marks the use as intended). Cost: an escape hatch, which D141 ruled out for races.
 
-Recommendation: **B** until the check exists and its false-positive rate is known; then the user decides between A and B.
+Recommendation: **A**, a compile error as D133. D246 extends D133, whose words were "If we can't prove no races, compile error"; a warning would undercut that.
 
 ### CVI. The shim's C interface for the condvar loop (D226, D231, D235)
 
