@@ -1146,10 +1146,10 @@ Pure HIR₀ ops that are not JS operations:
 | `isEmpty v` (D158) | `tagTest v empty`, then `boxBool` |
 | `intrinsic` with an `llvm` lowering | LIR `intrinsic` |
 | `intrinsic` with a `runtime` lowering (D169) | a call of that runtime function, as for a generic op |
-| `intrinsic` with a `lop` lowering (D164) | the template's LIR op, each argument index replaced by that operand of the call; an unbox row (`unboxInt32`, `unboxF64`, `unboxBool`, `unboxRef`) is not yet implemented (D126) until a branch can give it the tag proof L5 needs |
+| `intrinsic` with a `lop` lowering (D164) | the template's LIR op, each argument index replaced by that operand of the call; an unbox row's tag proof comes from a dominating branch on the matching tag-test row (H22, D228), which L5 then finds in LIR |
 | `intrinsic` with a `c` lowering (D168) | a call of the `External` named by the C symbol (one row per symbol, parameters borrowed, effects from the row: `throws` and `callsJs` become `mayThrow` and `mayCallJs`): `invoke` when either is set, whose normal block takes the result, `callNT` otherwise (EX1); a `never` row's call is followed by `trap` |
 | `unreachable` | `trap unreachable` |
-| `branch c then else` | `tagTest c true`, then `branch` on it (D213); each edge passes the target's phi values for that edge |
+| `branch c then else` | a JS boolean `c`: `tagTest c true`, then `branch` on it (D213); a `machine i1` `c` (D218): `branch` on `c`; each edge passes the target's phi values for that edge |
 
 ### 9.2 Speculated ops
 

@@ -1,4 +1,4 @@
-import { blockId, funcId, runtimeFnId, staticCellId, stringId, valueId } from "../ir/index.js";
+import { blockId, funcId, resultType, runtimeFnId, staticCellId, stringId, valueId } from "../ir/index.js";
 import type {
   BlockId,
   BlockKind,
@@ -41,7 +41,6 @@ import type { Result } from "../result.js";
 import { EMPTY_BITS, FALSE_BITS, NULL_BITS, numberBits, numberValueBits, TRUE_BITS, UNDEFINED_BITS } from "./encoding.js";
 import { GENERIC_ARG_REGISTERS, genericLowering } from "./generic.js";
 import { fillLop } from "./lop.js";
-import type { LopTemplate } from "tsnc-intrinsics/def";
 import type { RtArg } from "./generic.js";
 import { renameBlock } from "./renumber.js";
 import { entrySymbol } from "./symbols.js";
@@ -172,9 +171,19 @@ type PreBlock = {
 
 const PROLOGUE_GROUP = -1;
 
-const UNBOX_TEMPLATES: ReadonlySet<LopTemplate["op"]> = new Set(["unboxInt32", "unboxF64", "unboxBool", "unboxRef"]);
-
 const MACHINE_INT_BITS: Readonly<Record<MachineIntType, IntBits>> = { i1: 1, i8: 8, i16: 16, i32: 32, i64: 64 };
+
+const hirTypesOf = (func: HFunc0, intrinsics: readonly IntrinsicDef[]): ReadonlyMap<ValueId, HType> => {
+  const types = new Map<ValueId, HType>(func.params.map((p) => [p.id, p.ty]));
+  func.graph.blocks.forEach((b) => b.join.forEach((phi) => types.set(phi.id, phi.ty)));
+  func.graph.blocks.forEach((b) =>
+    b.insts.forEach((inst) => {
+      const t = inst.result === null ? null : resultType(inst.op, (v) => types.get(v), intrinsics);
+      if (inst.result !== null && t !== null) types.set(inst.result, t);
+    }),
+  );
+  return types;
+};
 
 const lookup = <K, V>(map: ReadonlyMap<K, V>, what: string) => (k: K): V => {
   const found = map.get(k);
@@ -225,6 +234,7 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
     errors.push({ k: "notYetImplemented", construct, span });
   };
   const hBlocks = func.graph.blocks;
+  const hirTypes = hirTypesOf(func, input.intrinsics);
   const maxHir = Math.max(
     -1,
     ...func.params.map((p) => p.id),
@@ -345,9 +355,7 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
             case "runtime":
               return callRuntime(def.lower.name, op.args.map((v) => ({ k: "operand", v })), inst.result, inst.span);
             case "lop":
-              return UNBOX_TEMPLATES.has(def.lower.template.op)
-                ? notYet(`${def.lower.template.op} intrinsic`, inst.span)
-                : emit(inst.result, inst.span, fillLop(def.lower.template, op.args));
+              return emit(inst.result, inst.span, fillLop(def.lower.template, op.args));
             case "c": {
               const ext = cExternal(def, def.lower.symbol);
               const callee = { k: "external", sym: externals.add(ext) } as const;
@@ -379,7 +387,9 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
         case "unreachable":
           return { t: "trap", reason: "unreachable" };
         case "branch": {
-          const truth = constant(func.span, { op: "tagTest", a: t.cond, test: "true" });
+          const condType = hirTypes.get(t.cond);
+          const truth =
+            condType?.k === "machine" && condType.m === "i1" ? t.cond : constant(func.span, { op: "tagTest", a: t.cond, test: "true" });
           const second = t.else.to === t.then.to ? 1 : 0;
           return { t: "branch", cond: truth, then: edgeTo(b, t.then.to, 0), else: edgeTo(b, t.else.to, second), weight: "none" };
         }

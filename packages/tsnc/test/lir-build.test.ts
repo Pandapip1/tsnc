@@ -646,9 +646,8 @@ b1(): normal
     );
   });
 
-  test("an unbox row is not yet implemented until a branch can supply its tag proof (D126, LW3)", () => {
-    const span = (start: number, end: number): LowerError["span"] => ({ file: 0, start, end }) as LowerError["span"];
-    failsWith(
+  test("an unbox row lowers to its op under a branch on the matching tag-test row, an i1 condition (D218, H22, L5)", () => {
+    lowersTo(
       hirModule(
         [
           hirFn(
@@ -656,22 +655,38 @@ b1(): normal
             "script",
             3,
             `b0: handler=none
-  %3 = intrinsic ${intr("unboxInt32")} args=[%1] @0:1..2
-  %4 = intrinsic ${intr("unboxF64")} args=[%1] @0:2..3
-  %5 = intrinsic ${intr("unboxBool")} args=[%1] @0:3..4
-  %6 = intrinsic ${intr("unboxRefObject")} args=[%1] @0:4..5
+  %3 = intrinsic ${intr("isInt32")} args=[%1] @0:1..2
+  branch %3, b1, b2
+b1: handler=none
+  %4 = intrinsic ${intr("unboxInt32")} args=[%1] @0:2..3
+  %5 = intrinsic ${intr("boxInt32")} args=[%4] @0:3..4
+  return %5
+b2: handler=none
   return %1`,
           ),
         ],
         true,
       ),
-      [
-        { k: "notYetImplemented", construct: "unboxInt32 intrinsic", span: span(1, 2) },
-        { k: "notYetImplemented", construct: "unboxF64 intrinsic", span: span(2, 3) },
-        { k: "notYetImplemented", construct: "unboxBool intrinsic", span: span(3, 4) },
-        { k: "notYetImplemented", construct: "unboxRef intrinsic", span: span(4, 5) },
-      ],
-      RUNTIME,
+      lirModule(
+        [],
+        [
+          lirFn(
+            0,
+            0,
+            `${prologue(0)}
+b1(): normal
+  %4 = tagTest %1, int32 @0:1..2
+  branch %4, b2(), b3(), none
+b2(): normal
+  %5 = unboxInt32 %1 @0:2..3
+  %6 = boxInt32 %5 @0:3..4
+  return %6
+b3(): normal
+  return %1`,
+          ),
+        ],
+        true,
+      ),
       TABLE,
     );
   });
