@@ -52,6 +52,16 @@ D191 implements wasi and bare metal now and leaves libuv on bare metal as a sepa
 
 Recommendation: **B** until a bare-metal target with real use is scheduled, then A.
 
+### RW1. How runtime code reaches a cell's header words (rcword) from a `ref`
+
+From U1a. The runtime's retain/release slow paths, overflow side table (D109) and collector read and write a cell's rcword (3.2). Header access other than the shape needs the cell's address as `raw`, but there is no op from `ref` to `raw` (L15 forbids the reverse; D199 covers raw memory that is not a cell).
+
+- **A. A new intrinsic-only op `cellAddress(ref): raw`** that borrows its operand; the raw address is valid while the borrow is. Cost: a ref-to-raw escape hatch, checked only by the borrow rule (L13).
+- **B. The slow paths and the collector work only on `raw` addresses** handed out by the allocator and the root walk; runtime code never converts a `ref`. Cost: the LIR retain/release lowering must pass the slow path a raw address (the lowering, not runtime code, does the conversion), and every runtime entry that needs the header takes `raw`, not `ref`.
+- **C. Header access intrinsics take `ref` directly** (`loadRcword(ref)`, `storeRcword(ref, raw)`), lowered to fixed-offset loads and stores. Cost: one intrinsic per header word, no general address.
+
+Recommendation: **C**: no general ref-to-raw conversion exists, the header layout (3.2) is fixed, and each access stays typed.
+
 ## Answered
 
 The question texts, options and costs of these are in git history (this file before plan-d134). Each answer is a DESIGN.md record.
