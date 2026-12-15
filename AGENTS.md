@@ -14,3 +14,7 @@ Every heavy job on edamame goes through the qd queue in `~/Projects/fpgacc-work/
 - Principle 12: chain commands with `&&`, never `;`. Never match or kill processes by name or pattern; stop only your own processes by PID.
 - Principle 13: use the machine fully, never thrash it.
 - Nothing heavy on the Mac while the Mac restriction stands.
+
+## Landing on main
+
+Every change reaches main through `tools/merge/merge.sh` (D202, docs/landing.md), docs-only commits included: no direct pushes to main. Run the landing push it prints, so the guard sees it.
