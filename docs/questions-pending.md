@@ -6,6 +6,24 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### PC1. How far drop-reuse reaches (10.3, "on the same path")
+
+From U1d. 10.3 turns a `release` of a unique cell followed, "on the same path", by an `alloc` of the same layout into `releaseReuse` plus `allocReuse`.
+
+- **A. Within one block for U1;** path-wide reuse comes with U8's optimising passes. Cost: fewer reuses until U8.
+- **B. Path-wide now:** the reuse token flows through block parameters along a path. Cost: more Perceus machinery in U1, and tokens in block signatures.
+
+Recommendation: **A**.
+
+### PC2. Where copies for edge arguments go (10.3, 10.4)
+
+From U1d. When a value passed as an edge argument is still needed elsewhere, Perceus must retain a copy for the edge.
+
+- **A. Retain in the predecessor,** before the branch. Cost: on the edge not taken, the copy is retained and then released.
+- **B. An edge block** that holds the retain for that edge only. Cost: one more block per such edge.
+
+Recommendation: **A**.
+
 ### HT2. The object hint for interface and class types until U3 (7.3, 4.1)
 
 From U1b. 7.3 maps interface and class types to `obj: shapes [predicted]`, but shape prediction is U3's, and 4.1 requires `shapes` to have at least one entry.
