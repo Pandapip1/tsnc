@@ -6,6 +6,44 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### PT1. The page table's data model (D121, D209)
+
+From U1f (`u1f-pages`). The runtime's page table checks every unmap (D209) and owns which page runs are mapped.
+
+- **A. An open-addressing hash** from page address to run. Cost: a second structure for the per-page side tables of 19.x.
+- **B. A sorted array** of runs. Cost: lookups by binary search, inserts move entries.
+- **C. A radix page map** that also holds the 19.x per-page side tables (heap counts, trace states) and serves RW2's `cellPage`. Cost: the largest structure of the three, but the only one that serves all three uses.
+
+Recommendation: **C**.
+
+### PT2. The shim's error contract for page mapping
+
+- **A. NULL or `-errno`,** as today. Cost: errno values differ per OS, so callers see OS-specific numbers.
+- **B. A `TSM_OK` / `TSM_ERROR_NOT_MAPPED` / `TSM_ERROR_OS` enum.** Cost: OS detail is lost unless logged.
+- **C. `void` unmap that aborts on failure.** Cost: no recovery is possible.
+
+Recommendation: **B**, one contract on every OS (principle 7).
+
+### PT3. D193's OS query against D209's page table
+
+D193 detects an unmap of an unmapped run by asking the OS first; D209 has the runtime's page table check every unmap before calling the shim.
+
+- **A. Both checks.** Cost: a system call per unmap that D209 already makes redundant.
+- **B. D209 replaces the OS query;** the shim no longer queries. Cost: callers outside the runtime are unchecked (there are none).
+- **C. The OS query as a debug-only assertion.** Cost: a build switch (principle 4).
+
+Recommendation: **B**.
+
+### PT4. Keeping `tsm_pages_map` and `tsm_pages_unmap` to the page table
+
+Only the page table should call the shim's mapping functions, or D209's check can be bypassed.
+
+- **A. A `restrictedTo` field on `c` rows,** naming the modules allowed to call them, checked in HIR. Cost: one field and one check.
+- **B. An import lint.** Cost: a separate tool, and a lint can be skipped.
+- **C. No intrinsic rows for them;** only a private function in the page table calls the shim. Cost: the page table needs its own C-call path outside the rows.
+
+Recommendation: **A**.
+
 ### PC1. How far drop-reuse reaches (10.3, "on the same path")
 
 From U1d. 10.3 turns a `release` of a unique cell followed, "on the same path", by an `alloc` of the same layout into `releaseReuse` plus `allocReuse`.
