@@ -78,6 +78,25 @@ const INTRINSICS: readonly IntrinsicDef[] = [
     effects: { throws: false, allocates: false, reads: false, writes: false },
     lower: { k: "lop", template: { op: "iarith", o: "add", a: argIndex(0), b: argIndex(1) } },
   },
+  {
+    id: 3 as IntrinsicId,
+    name: "sample_c",
+    params: [
+      { k: "machine", m: "i32" },
+      { k: "machine", m: "i32" },
+    ],
+    result: { k: "machine", m: "i32" },
+    effects: { throws: false, allocates: false, reads: true, writes: true },
+    lower: { k: "c", symbol: "sample_c" },
+  },
+  {
+    id: 4 as IntrinsicId,
+    name: "sample_exit",
+    params: [{ k: "machine", m: "i32" }],
+    result: { k: "never" },
+    effects: { throws: false, allocates: false, reads: true, writes: true },
+    lower: { k: "c", symbol: "sample_exit" },
+  },
 ];
 
 const symbolOf = (f: HFunc0, entry: string) => ({ mangled: `f${f.id}.${entry}` });
@@ -127,6 +146,7 @@ const lirModule = (
   importsIntrinsics = false,
   strings: readonly string[] = ["f"],
   staticCells: readonly string[] = [],
+  externals: readonly string[] = [],
 ): string => `lir
 strings [${[...strings, ...runtimeNames].map((s) => `s${JSON.stringify(s)}`).join(", ")}]
 files [(id=file0 path=s"f" importsIntrinsics=${importsIntrinsics} package=s"f" version=s"f")]
@@ -135,7 +155,7 @@ icSites []
 layouts []
 staticCells [${staticCells.map((s) => `string(s=s${JSON.stringify(s)})`).join(", ")}]
 runtimeFns [${runtimeNames.map((n, i) => `(id=rt${i} name=s"${n}" ${RUNTIME_ROWS[n]!})`).join(", ")}]
-externals []
+externals [${externals.join(", ")}]
 resumePoints []
 ${funcs.join("")}`;
 
@@ -415,6 +435,55 @@ b1(): normal
           ),
         ],
         true,
+      ),
+    );
+  });
+});
+
+describe("C intrinsics are External calls (D168)", () => {
+  test("each C row becomes an invoke of one External per symbol; a never-returning one ends in a trap (D201)", () => {
+    lowersTo(
+      hirModule(
+        [
+          hirFn(
+            0,
+            "script",
+            3,
+            `b0: handler=none
+  %3 = machineInt i32, 1 @0:1..2
+  %4 = intrinsic intr3 args=[%3, %3] @0:2..3
+  %5 = intrinsic intr3 args=[%4, %3] @0:3..4
+  intrinsic intr4 args=[%5] @0:4..5
+  unreachable`,
+          ),
+        ],
+        true,
+      ),
+      lirModule(
+        [],
+        [
+          lirFn(
+            0,
+            0,
+            `${prologue(0)}
+b1(): normal
+  %3 = int i32, 1 @0:1..2
+  invoke callee=external(sym=(mangled="sample_c")) args=[%3, %3] normal=b2() unwind=none
+b2(%4: i32): normal
+  invoke callee=external(sym=(mangled="sample_c")) args=[%4, %3] normal=b3() unwind=none
+b3(%5: i32): normal
+  invoke callee=external(sym=(mangled="sample_exit")) args=[%5] normal=b4() unwind=none
+b4(): normal
+  trap unreachable`,
+          ),
+        ],
+        true,
+        ["f"],
+        [],
+        [
+          '(sym=(mangled="sample_c") sig=(params=[(ty=i32 conv=borrowed), (ty=i32 conv=borrowed)] ret=(ty=i32 conv=owned)) mayThrow=false)',
+          '(sym=(mangled="sample_exit") sig=(params=[(ty=i32 conv=borrowed)] ret=none) mayThrow=false)',
+        ],
       ),
     );
   });

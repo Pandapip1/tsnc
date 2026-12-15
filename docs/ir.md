@@ -1142,6 +1142,7 @@ Pure HIR₀ ops that are not JS operations:
 | `isEmpty v` (D158) | `tagTest v empty`, then `boxBool` |
 | `intrinsic` with an `llvm` lowering | LIR `intrinsic` |
 | `intrinsic` with a `runtime` lowering (D169) | a call of that runtime function, as for a generic op |
+| `intrinsic` with a `c` lowering (D168) | `invoke` of the `External` named by the C symbol (one row per symbol, parameters borrowed, `mayThrow` from the row's effects); the normal block takes the result; a `never` row's block ends in `trap` |
 | `unreachable` | `trap unreachable` |
 
 ### 9.2 Speculated ops
