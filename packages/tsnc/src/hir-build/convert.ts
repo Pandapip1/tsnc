@@ -6,6 +6,7 @@ import { bindingId, fileId, funcId } from "../ir/skeleton.js";
 import type { BindingKind, IntrinsicDef, MachineOrJs } from "../ir/tables.js";
 import { err, ok, type Result } from "../result.js";
 import { hintOf } from "./hints.js";
+import { internal } from "./internal.js";
 import { cons, get, insert, toArray, type List, type PMap } from "./persistent.js";
 import type { Callee, Expr, FuncSyntax, GlobalFunction, Hoisted, Key, Stmt, Ty } from "./syntax.js";
 
@@ -85,7 +86,7 @@ const KIND_NAMES: ReadonlyMap<number, string> = new Map(
 
 const kindWords = (node: ts.Node): string => {
   const name = KIND_NAMES.get(node.kind);
-  if (name === undefined) throw new Error(`internal: syntax kind ${node.kind} has no name`);
+  if (name === undefined) return internal(`syntax kind ${node.kind} has no name`);
   return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
 };
 
@@ -454,7 +455,7 @@ const convertDeclarations = (ctx: Ctx, list: ts.VariableDeclarationList, level: 
       if (level === "script") return reject("script-level lexical binding", d);
       if (!ts.isIdentifier(d.name)) return reject("destructuring declaration", d.name);
       const res = lookup(acc.scope, d.name.text);
-      if (res.k !== "binding") throw new Error(`internal: ${d.name.text} was not declared in its scope`);
+      if (res.k !== "binding") return internal(`${d.name.text} was not declared in its scope`);
       const ty = init === null ? JS : init.ty;
       const stmt = map(optional(init === null ? null : init.expr), (e): Stmt => ({ k: "let", binding: res.id, ty, init: e, span: spanOf(ctx.f, d) }));
       return { out: cons(stmt, acc.out), scope: declare(acc.scope, d.name.text, { ...res, ty }) };
@@ -644,7 +645,7 @@ const convertFile = (f: FileCtx, st: St, source: HirSource): Step<FuncId> => {
 
 const dense = <T extends { readonly id: number }>(xs: readonly T[], what: string): readonly T[] => {
   const sorted = [...xs].sort((a, b) => a.id - b.id);
-  if (!sorted.every((x, i) => x.id === i)) throw new Error(`internal: ${what} ids are not dense`);
+  if (!sorted.every((x, i) => x.id === i)) return internal(`${what} ids are not dense`);
   return sorted;
 };
 
