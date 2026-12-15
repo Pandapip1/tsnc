@@ -6,6 +6,15 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### XR1. Tuple elements that are RC types: 5.1 against L15
+
+5.1 says a `tuple`'s elements "are unowned, never tuples" (D48), so a tuple cannot carry a counted reference. L15's list of producers of RC types includes "`extract` of an RC element", which presumes one can. The two rules contradict each other.
+
+- **A. Follow 5.1:** tuple elements are never RC types; L15 drops "`extract` of an RC element", and the verifier rejects a tuple type with a `value` or `ref` element. Cost: a future multi-result op that returns a reference must return it some other way (a second result through a block parameter, or a separate op).
+- **B. Follow L15:** tuple elements may be RC types, with ownership rules for `extract` (owned once, the tuple consumed) added to 10.3 and 10.4. Cost: ownership through tuples in Perceus and the balance rule, for no op that needs it today (`iarithOvf` returns integers only).
+
+Recommendation: **A**.
+
 ### PT1. The page table's data model (D121, D209)
 
 From U1f (`u1f-pages`). The runtime's page table checks every unmap (D209) and owns which page runs are mapped.
