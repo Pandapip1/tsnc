@@ -1142,7 +1142,7 @@ Pure HIR₀ ops that are not JS operations:
 | `isEmpty v` (D158) | `tagTest v empty`, then `boxBool` |
 | `intrinsic` with an `llvm` lowering | LIR `intrinsic` |
 | `intrinsic` with a `runtime` lowering (D169) | a call of that runtime function, as for a generic op |
-| `intrinsic` with a `lop` lowering (D164) | the template's LIR op, each argument index replaced by that operand of the call |
+| `intrinsic` with a `lop` lowering (D164) | the template's LIR op, each argument index replaced by that operand of the call; an unbox row (`unboxInt32`, `unboxF64`, `unboxBool`, `unboxRef`) is not yet implemented (D126) until a branch can give it the tag proof L5 needs |
 | `intrinsic` with a `c` lowering (D168) | `invoke` of the `External` named by the C symbol (one row per symbol, parameters borrowed, `mayThrow` from the row's effects); the normal block takes the result; a `never` row's block ends in `trap` |
 | `unreachable` | `trap unreachable` |
 

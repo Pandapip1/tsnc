@@ -188,8 +188,13 @@ const lowersTo = (hir: string, lir: string, intrinsics: readonly IntrinsicDef[] 
 
 const intr = (name: string): string => `intr${INTRINSICS_BY_NAME.get(name)!.id}`;
 
-const failsWith = (hir: string, errors: readonly LowerError[], runtime: ReadonlyMap<string, RuntimeDecl> = RUNTIME): void => {
-  const r = lower(hir, runtime);
+const failsWith = (
+  hir: string,
+  errors: readonly LowerError[],
+  runtime: ReadonlyMap<string, RuntimeDecl> = RUNTIME,
+  intrinsics: readonly IntrinsicDef[] = INTRINSICS,
+): void => {
+  const r = lower(hir, runtime, intrinsics);
   assert.deepEqual(r, { kind: "err", error: errors });
 };
 
@@ -508,8 +513,9 @@ b1(): normal
     );
   });
 
-  test("unbox templates lower to their ops; L5 then asks for the tag proof that a branch would give (LW3)", () => {
-    const { value, diagnostics } = lowered(
+  test("an unbox row is not yet implemented until a branch can supply its tag proof (D126, LW3)", () => {
+    const span = (start: number, end: number): LowerError["span"] => ({ file: 0, start, end }) as LowerError["span"];
+    failsWith(
       hirModule(
         [
           hirFn(
@@ -526,39 +532,14 @@ b1(): normal
         ],
         true,
       ),
-      TABLE,
-    );
-    assert.deepEqual(
-      value.module.funcs[0]!.graph.blocks[1]!.insts.map((i) => i.op),
-      parseLir(
-        lirModule(
-          [],
-          [
-            lirFn(
-              0,
-              0,
-              `${prologue(0)}
-b1(): normal
-  %3 = unboxInt32 %1 @0:1..2
-  %4 = unboxF64 %1 @0:2..3
-  %5 = unboxBool %1 @0:3..4
-  %6 = unboxRef %1 kinds=[object] @0:4..5
-  return %1`,
-            ),
-          ],
-          true,
-        ),
-      ).module.funcs[0]!.graph.blocks[1]!.insts.map((i) => i.op),
-    );
-    assert.deepEqual(
-      diagnostics.map((d) => [d.rule, d.why]),
       [
-        ["L5", "unproven"],
-        ["L5", "unproven"],
-        ["L5", "unproven"],
-        ["L5", "unproven"],
-        ["L5", "kindUnproven"],
+        { k: "notYetImplemented", construct: "unboxInt32 intrinsic", span: span(1, 2) },
+        { k: "notYetImplemented", construct: "unboxF64 intrinsic", span: span(2, 3) },
+        { k: "notYetImplemented", construct: "unboxBool intrinsic", span: span(3, 4) },
+        { k: "notYetImplemented", construct: "unboxRef intrinsic", span: span(4, 5) },
       ],
+      RUNTIME,
+      TABLE,
     );
   });
 });

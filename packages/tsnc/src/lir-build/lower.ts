@@ -38,6 +38,7 @@ import type { Result } from "../result.js";
 import { EMPTY_BITS, FALSE_BITS, NULL_BITS, numberBits, numberValueBits, TRUE_BITS, UNDEFINED_BITS } from "./encoding.js";
 import { genericLowering } from "./generic.js";
 import { fillLop } from "./lop.js";
+import type { LopTemplate } from "tsnc-intrinsics/def";
 import type { RtArg } from "./generic.js";
 import { renameBlock } from "./renumber.js";
 
@@ -147,6 +148,8 @@ type PreBlock = {
 };
 
 const PROLOGUE_GROUP = -1;
+
+const UNBOX_TEMPLATES: ReadonlySet<LopTemplate["op"]> = new Set(["unboxInt32", "unboxF64", "unboxBool", "unboxRef"]);
 
 const MACHINE_INT_BITS: Readonly<Record<MachineIntType, IntBits>> = { i1: 1, i8: 8, i16: 16, i32: 32, i64: 64 };
 
@@ -338,7 +341,9 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, externals: Externals, st
             case "runtime":
               return callRuntime(def.lower.name, op.args.map((v) => ({ k: "operand", v })), inst.result, inst.span);
             case "lop":
-              return emit(inst.result, inst.span, fillLop(def.lower.template, op.args));
+              return UNBOX_TEMPLATES.has(def.lower.template.op)
+                ? notYet(`${def.lower.template.op} intrinsic`, inst.span)
+                : emit(inst.result, inst.span, fillLop(def.lower.template, op.args));
             case "c": {
               const ext = cExternal(def, def.lower.symbol);
               return invoke({ k: "external", sym: externals.add(ext) }, op.args, ext.sig.ret === null ? null : ext.sig.ret.ty, inst.result);
