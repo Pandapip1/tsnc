@@ -379,6 +379,8 @@ Recommendations taken (the recommended option of each question as written in doc
 
 - **BA1 (principle 8, D113 pattern).** llvm-bindings emission APIs that are missing go on a `feat/emission-api` branch of our fork, merged into `ours` by its single owner.
 - **RA1 (D122, D211).** The runtime ABI rows that emission needs live in U1f's table in `packages/runtime`.
+- **FA4 (D122, D205).** The layout table stays in `packages/runtime`, and `packages/intrinsics` imports it to generate the D244 rows.
+- **NIX1 (D192).** Cross links use an unwrapped clang with `--target` and `--sysroot`.
 
 ## Decisions on MS1, NC1, RS1, RW2, FA1, NB1 (user, 2026-12-15)
 
