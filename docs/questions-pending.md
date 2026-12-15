@@ -6,6 +6,16 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### CVI. The shim's C interface for the condvar loop (D226, D231, D235)
+
+D226 puts one condvar interface in the shim, implemented with libc on POSIX (D231) and, per CV7, possibly IOCP on Windows. Its C shape is not decided.
+
+- **A. Readiness:** `watch(fd, events)`, `timer(deadline)`, `cancel(token)`, `wait()` returning ready tokens; the runtime does the reads and writes. Recommended by U1h: it keeps the shim OS glue only (D210). Cost: regular files are always ready under `poll`, so file I/O rests on CV8's answer; readiness does not map onto IOCP, which reports completions.
+- **A'. As A, but `wait(timeout_ns)` takes the timeout directly** and there are no timer tokens; the runtime keeps its own timer heap. Cost: as A, with timers moved into runtime code.
+- **B. Operations:** `read`, `write`, `accept`, `connect`, `timer`, `child`, each issued with its buffer or arguments, then `wait()` returning completions. Cost: the shim does the I/O calls and holds buffers in raw memory (D185); it matches D235's wording (one-shot operations, re-issued) and IOCP's completion model directly.
+
+The lead leans toward B; U1h recommends A. Recommendation left to the user between **A** (shim stays thinner) and **B** (one model on every OS, including IOCP).
+
 ### NIX3. Linking executables for the host on NixOS
 
 On NixOS there is no global `/usr/lib` or `/lib`: the C runtime, crt files and libraries live in the nix store, and the system `c++` driver finds them only through nix's wrapper environment. tsnc's link step (U1h, D118) must find them the same way on NixOS and elsewhere.
