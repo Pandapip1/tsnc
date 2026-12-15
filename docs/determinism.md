@@ -4,14 +4,14 @@ The user: "we should also flag non-determinisms in non-async too (like iterating
 
 ## What is already deterministic by spec
 
-These orders are fixed by ECMA-262, the same on every conforming engine, so under R5's rule (D142: only orders that depend on the implementation or the environment count) they are not flagged. Whether the user wants them flagged anyway is ND1.
+These orders are fixed by ECMA-262, the same on every conforming engine. Under R5's rule (D142) they would not count, but D247 (ND1) counts incidental dependence on them too: a non-commutative fold over an object's keys, a Map or a Set is flagged even though the spec fixes the order, because an unrelated change in insertion order changes the result.
 
 - **Ordinary-object key order.** OrdinaryOwnPropertyKeys gives integer-like keys in ascending numeric order, then string keys in creation order, then symbols in creation order. `Object.keys`, `Object.entries`, `Object.getOwnPropertyNames`, `Reflect.ownKeys`, `JSON.stringify`, object spread and `Object.assign` all follow it. `for-in` follows it too for an object that is not changed during the loop (EnumerateObjectProperties, since ES2020).
 - **Map and Set** iterate in insertion order.
 - **Array iteration and `Array.prototype.sort` with a consistent comparator**: `sort` has been stable since ES2019, so equal elements keep their order.
 - **Module namespace objects** list exports in a fixed (sorted) order.
 
-The example in the user's words, iterating an object's keys, is therefore deterministic when the object is ordinary and unchanged during the iteration; it becomes non-deterministic only through the cases below, or if ND1 counts spec-fixed incidental orders too.
+The example in the user's words, iterating an object's keys in a non-commutative way, is flagged (D247): the order is spec-fixed but incidental. A commutative use (summing values, building a set) is not flagged.
 
 ## Real sources of synchronous non-determinism
 
@@ -28,9 +28,9 @@ Each is a place where the spec leaves the result to the implementation or the en
 ## How this relates to D133, D142 and R5
 
 - **D133** proves commutativity between concurrent activities; D246 asks the same of a single activity's results: a result must not depend on anything the program does not fix.
-- **D142 (R5)** counts as concurrent only orders that depend on the implementation or the environment, not those ECMA-262 or Node fix. Applied to D246 it gives the list above: spec-fixed orders are not flagged; implementation-defined and environment-defined ones are. ND1 asks whether that line holds for D246 too.
-- **D234** makes tsnc's own nextTick and promise-job order differ from Node's; for D133 that order became implementation-dependent (docs/condvar.md). D246 adds no new case there.
-- **What "flag" means** (an error, as D133 does for races, or a warning) is ND7. As for D133, tsnc's own source must pass whatever D246 decides once the check exists.
+- **D142 (R5)** counts as concurrent only orders that depend on the implementation or the environment. D246's order check goes further (D247): implementation-defined and environment-defined orders are flagged, and so is a non-commutative result that depends on a spec-fixed insertion order.
+- **D257** keeps Node's nextTick-first order, so nextTick and promise jobs stay sequential for D133.
+- **What "flag" means** (an error, as D133 does for races, or a warning) is ND7. Both checks are per package (D248): on by default, settable in the package.json `tsm` field, and applied to the package's own code only.
 
 ## Shape of the analysis
 

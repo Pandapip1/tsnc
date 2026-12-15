@@ -334,7 +334,7 @@ Recommendations taken (the recommended option of each question as written in doc
 
 ## Decisions on the U1 questions (user, 2026-12-15)
 
-- **D204 (RW1).** Runtime code reaches a cell's header words through typed intrinsics on a `ref`, `loadRcword(ref)` and `storeRcword(ref, raw)`, lowered to fixed-offset loads and stores (option C). There is no general ref-to-raw conversion.
+- **D204 (RW1).** Runtime code reaches a cell's header words through typed intrinsics on a `ref`, `loadRcword(ref): i64` and `storeRcword(ref, i64)` (corrected by D263), lowered to fixed-offset loads and stores (option C). There is no general ref-to-raw conversion.
 - **D205 (CY1).** The bootstrap (`tsc -b`) builds a cycle of packages as one tsc project per cycle; the packages stay separate npm packages (option A).
 - **D206 (CY2).** tsm builds each strongly connected group of packages as one compilation unit; a second build that checks the fixed point runs in the fixed-point harness (option A).
 - **D207 (CY3).** A cycle still produces one library per package (option A).
@@ -364,11 +364,11 @@ Recommendations taken (the recommended option of each question as written in doc
   - Applied (working call, 2026-12-15): `IntrinsicDef.effects` gains `callsJs: boolean`, set honestly on every row, and HIR's J effect comes from it. A `c` row lowers to `callNT` only when neither `throws` nor `callsJs` is set. Reason: D168 lowers `c` rows to Externals, and D227 makes Externals declare their effects honestly, so the row must carry the effect. `tsm_loop_run` is `callsJs: true`.
 - **D228 (TP1).** A HIR rule mirrors L5: an unbox intrinsic must be dominated by a branch on the matching tag test, checked in HIR (option A).
 - **D229 (LB1).** The LLVM bindings proof judges leaks by counting live LLVM objects through the binding, not by RSS (option C).
-- **D230 (GL1).** "package.json." The TypeScript fork learns a `.js` file's goal itself, from the nearest `package.json` `type`. How this fits D174 (Node 26 syntax detection) and D194 (`--goal`) is still being settled with the fork agent.
+- **D230 (GL1; fit settled by D254 to D256).** "package.json." The TypeScript fork learns a `.js` file's goal itself, from the nearest `package.json` `type`. How this fits D174 (Node 26 syntax detection) and D194 (`--goal`) is still being settled with the fork agent.
 - **D231 (CV1).** "libc." Under the condvar interface on hosted OSes, the shim uses plain libc calls; libuv goes. What this means per OS, and the platforms libc alone does not cover, are in docs/condvar.md.
 - **D232 (CV2).** Woken completions resume in arrival order (option B).
 - **D233 (CV3).** Not needed: with arrival order (D232) the EL1 hang cannot happen.
-- **D234 (CV4).** "Whichever is fastest/simplest while still being spec-compliant." Delegated by the user and recorded as the simplest order ECMA-262 permits: promise jobs exactly per spec; `process.nextTick`, timers, I/O completions and `setImmediate` in the simplest order that stays spec-compliant. The exact order, and the Node ordering tests that diverge from it by this decision (D16 still counts them), are in docs/condvar.md.
+- **D234 (CV4; nextTick order changed by D257).** "Whichever is fastest/simplest while still being spec-compliant." Delegated by the user and recorded as the simplest order ECMA-262 permits: promise jobs exactly per spec; `process.nextTick`, timers, I/O completions and `setImmediate` in the simplest order that stays spec-compliant. The exact order, and the Node ordering tests that diverge from it by this decision (D16 still counts them), are in docs/condvar.md.
 - **D235 (CV5).** Servers, stdin, signals, child-process events and timers are one-shot operations, re-issued after each event; the sleep's timeout is the earliest timer deadline (option A).
 - **D236 (CV6).** D133's race check is unchanged: it still proves commutativity under every implementation-dependent order (option A).
 - **D237 (LK1).** rustc's model: each entry in tsnc's target table names its default linker (windows-gnu: `x86_64-w64-mingw32-gcc` or the mingw32 ld; wasm: lld), and a flag or the `tsm` config overrides it.
@@ -381,6 +381,9 @@ Recommendations taken (the recommended option of each question as written in doc
 - **RA1 (D122, D211).** The runtime ABI rows that emission needs live in U1f's table in `packages/runtime`.
 - **FA4 (D122, D205).** The layout table stays in `packages/runtime`, and `packages/intrinsics` imports it to generate the D244 rows.
 - **NIX1 (D192).** Cross links use an unwrapped clang with `--target` and `--sysroot`.
+- **CVa (D126).** Where no condvar backend exists for a target, the compiler raises the D126 not-yet-implemented error when a program needs the loop; `link()` still links programs without I/O, and it exports which targets have a condvar backend.
+- **WA1a (D253).** The tracked address space is number 64, free on every backend in tsnc's target set.
+- **AB1a (D266).** U1c adds the `site` field to LIR `alloc`, `allocVar` and `allocReuse`.
 - **LE1 (D61, 5.5, 6.2, 13.1): U1e's emission defaults.**
   - (b) Calling conventions: plain functions, `cxxExport`, runtime and external callees use the C convention; `jsEntry` and twin functions use `tailcc` (D61).
   - (c) A `RuntimeFn`'s symbol is its `name` string verbatim (for example `rt_free`).
@@ -403,6 +406,38 @@ Recommendations taken (the recommended option of each question as written in doc
 ## Requirement: flag synchronous non-determinism (user, 2026-12-15)
 
 - **D246.** The user: "we should also flag non-determinisms in non-async too (like iterating across an object's keys in a non-commutative way)". D133's commutativity check extends to synchronous code: wherever a result depends on an order or a value that is not fixed, it is flagged. Like D133 (D134), it applies after self-hosting. What counts, and how it is flagged, is in docs/determinism.md; the open choices are ND1 to ND7 in docs/questions-pending.md.
+
+## Decisions of round 6 (user, 2026-12-15)
+
+- **D247 (ND1).** The order check (D246) covers implementation-defined orders and also incidental dependence on insertion order: a non-commutative fold over an object's keys, a Map or a Set is flagged even though ECMA-262 fixes the order.
+- **D248 (per-package checks).** The user: "we should also make these checks per-package. Default is enabled race checks, enabled order checks. If we want, we can also add strict race checks which skips the 'each branch of the race is explicitly checked' and makes all such patterns invalid within that package (note that e.g. a library that uses that pattern has its own rule set applied, not the toplevel caller)." Each package has its own race-check (D133), order-check (D246) and strict-race settings; both checks are on by default; strict race removes the D143/D186 handled-race exception inside that package; a package's settings apply to its own code only, never to its callers or dependencies. The settings live in the package.json `tsm` field, as D21's options do. These are package settings the user chose, an explicit decision beside principle 4 (no switches for experiments), not experiment switches. Open details: PK1 to PK3.
+- **D249 (TC3).** The generic entry takes `this`, `newTarget` and `a0` to `a3` owned, and the callee releases them (option A), so JS-to-JS calls in tail position are `musttail` (D97). docs/ir.md 9.3 and 13.4 updated.
+- **D250 (CVI).** The shim's condvar interface is an operation interface (option B): `read`, `write`, `accept`, `connect`, `timer` and `child`, each issued with its arguments, then `wait` returning completions.
+- **D251 (CV8).** "Platform-specific helper subpackages (explicit exception to rule)." Calls that cannot be made nonblocking (regular-file I/O, `getaddrinfo`) are handled by platform-specific helper subpackages. An explicit user exception to principle 7 (one behaviour everywhere, no platform branches in shared code). docs/condvar.md describes them; open details: CV9.
+- **D252 (CV7).** Windows implements the interface through a helper subpackage, the same mechanism as D251.
+- **D253 (WA1).** C plus A: D63 keeps its tracked pointers in an address-space number that no backend in tsnc's target set uses; our LLVM fork adds 64-bit pointers in that address space and `tailcc` on wasm (the D113 pattern). wasm waits on the fork work.
+- **D254 (GL1a).** The TypeScript fork does Node's ESM syntax detection for a `.js` file with no package `type`; tsnc's `hasModuleSyntax` goes (option a).
+- **D255 (GL1b).** `--goal` reaches the fork as a new host-set `goal: "script" | "module" | "commonjs"` on `CreateSourceFileOptions`, which wins over `package.json` and detection (option a).
+- **D256 (GL1c).** The fork is the single source of a file's goal: `file.goal` is read by the binder's strictness, by emit and by tsnc (option a). D230's fit with D174 and D194 is settled by D254 to D256.
+- **D257 (nextTick).** `process.nextTick` keeps Node's order, which is spec-compliant: after each task, every queued nextTick callback runs before promise jobs, in a fixed order. This changes D234's recorded order; docs/condvar.md updated.
+- **D258 (RA2).** Runtime rows mark each `MachineOrJs` parameter owned or borrowed (option A). RA2b is moot.
+- **D259 (HT2).** Interface and class types hint `obj: anyObject` until U3, plus 4.1's `array` and `callable` facts; 7.3 says so (option A, the recommendation, by the user's choice).
+- **D260 (PC1).** Drop-reuse within one block in U1; path-wide with U8 (option A, the recommendation).
+- **D261 (PC2).** Copies for edge arguments are retained in the predecessor (option A, the recommendation).
+- **D262 (XR1).** Tuple elements are never RC types (5.1); L15 drops "`extract` of an RC element" (option A, the recommendation).
+- **D263 (RC5).** The rcword is an `i64`: D204's text is corrected to `storeRcword(ref, i64)` (option A, the recommendation).
+- **D264 (EM1).** Stage outputs keep the names `--emit=hir`, `--emit=lir` and `--emit=perceus` (option A, the recommendation).
+- **D265 (EG1).** The e2e suite stays out of the merge gate; its pass counts go into STATUS.md at each landing, and it joins the gate once every stage exists (option B, the recommendation).
+- **D266 (AB1).** A `site` field on LIR `alloc`, `allocVar` and `allocReuse`, passed to `rt_alloc` as an `i32` (option A, the recommendation).
+- **D267 (AB2).** `rt_alloc(bytes i64, shape ptr, site i32) -> ref owned`, `rt_allocVar` the same, and `releaseReuse` as an inline uniqueness test plus `rt_releaseReuse(ref owned, bytes i64) -> ptr` (option A, the recommendation).
+- **D268 (AB3).** One `rt_barrier(old js, new js)`, skipped when both values are statically non-cells; the marking halves sit inside it (option A, the recommendation).
+- **D269 (AB4).** The shape cell layout as proposed: kind as the `CELL_KINDS` index (`i8`, so the list is append-only), flags, inline slots, cell size, proto, props and transitions, and a pointer to a static trace word list (option A, the recommendation).
+- **D270 (AB5).** `rt_rcOverflowInc(ref)` and `rt_rcOverflowDec(ref) -> i1`, entered when the count field is saturated (option A, the recommendation).
+- **D271 (PT1).** The page table is a radix page map that also holds the per-page side tables of 19.x and serves `cellPage` (option C, the recommendation).
+- **D272 (PT2).** The shim's page-mapping calls return a `TSM_OK` / `TSM_ERROR_NOT_MAPPED` / `TSM_ERROR_OS` enum on every OS (option B, the recommendation).
+- **D273 (PT3).** D209's page-table check replaces D193's OS query; the shim no longer queries (option B, the recommendation).
+- **D274 (PT4).** `c` rows carry a `restrictedTo` field naming the modules allowed to call them, checked in HIR (option A, the recommendation).
+- **D275 (NIX3).** Host links use a nix host sysroot, the same mechanism as D192's cross sysroot (option A, the recommendation).
 
 ## Open questions for the user
 

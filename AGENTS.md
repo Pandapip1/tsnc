@@ -18,3 +18,8 @@ Every heavy job on edamame goes through the qd queue in `~/Projects/fpgacc-work/
 ## Landing on main
 
 Every change reaches main through `tools/merge/merge.sh` (D202, docs/landing.md), docs-only commits included: no direct pushes to main. Run the landing push it prints, so the guard sees it.
+
+## Explicit exceptions to the principles (user decisions)
+
+- Principle 4 (no switches for experiments): per-package race-check, order-check and strict-race settings in the package.json `tsm` field (D248) are package settings the user chose, not experiment switches.
+- Principle 7 (one behaviour everywhere): calls that cannot be made nonblocking, and Windows I/O, go through platform-specific helper subpackages (D251, D252).

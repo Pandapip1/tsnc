@@ -23,21 +23,21 @@ Still open: CV7 (Windows) and CV8 (libc calls that block), below and in question
 
 ## libc under the interface, per OS (D231)
 
-The interface is: issue an operation; when nothing is runnable, sleep until at least one issued operation completes or the earliest timer is due; then hand each completion to the runtime in arrival order (D232).
+The interface is an operation interface (D250): the runtime issues `read`, `write`, `accept`, `connect`, `timer` or `child`, each with its arguments and buffers (raw memory, D185); when nothing is runnable it calls `wait`, which sleeps until at least one issued operation completes or the earliest timer is due, and returns the completions, which the runtime takes in arrival order (D232). The shim does the I/O calls; the runtime never sees file descriptors being polled.
 
 ### Linux, macOS, FreeBSD, NetBSD, OpenBSD
 
 - **Sleeping:** `poll` (or `ppoll`, where available, to unblock signals atomically) over the descriptors of every pending operation, with the earliest timer deadline as the timeout. One wake-up handles every descriptor `poll` reports ready.
 - **Sockets, pipes, terminals:** set nonblocking (`fcntl(O_NONBLOCK)`). An operation issues its `read`/`write`/`accept`/`connect`; on `EAGAIN` it waits in `poll` and is retried when ready. A completion is the moment the call succeeds or fails.
-- **Regular files:** `poll` always reports regular files ready, so a file operation never waits in `poll`: its `read`/`write`/`open`/`stat` runs at issue time and completes immediately, as a blocking call (on a slow disk or network file system, the whole program waits for it). That is CV8.
+- **Regular files:** `poll` always reports regular files ready, so a file operation never waits in `poll`: its `read`/`write`/`open`/`stat` runs at issue time and completes immediately, as a blocking call, unless it goes to a helper subpackage (D251, below).
 - **Timers:** a timer is an operation completing at a deadline (D235) on the monotonic clock (`clock_gettime(CLOCK_MONOTONIC)`); the sleep's timeout is the earliest pending deadline.
 - **Signals:** `sigaction` handlers write the signal number to a self-pipe whose read end is one of the `poll` descriptors; a signal wait is a one-shot read of that pipe (D235). With `ppoll`, signals are unblocked only during the sleep.
 - **Child processes:** `posix_spawn`; `SIGCHLD` arrives through the self-pipe, and a child-exit operation completes when `waitpid(pid, WNOHANG)` reports it. Child stdio pipes are ordinary nonblocking descriptors.
-- **DNS:** `getaddrinfo` has no nonblocking form in libc; it blocks like a file operation (CV8).
+- **DNS:** `getaddrinfo` has no nonblocking form in libc; it goes to a helper subpackage (D251, below).
 
 ### Windows
 
-The C runtime (D190: msvcrt on windows-gnu; the MSVC runtime on windows-msvc) has no `poll`, and its file, pipe and console handles are not waitable through libc. Winsock's `WSAPoll` covers sockets only. libc alone cannot implement the interface on Windows, so how it is done is a question for the user (CV7). Nothing is picked here.
+The C runtime (D190: msvcrt on windows-gnu; the MSVC runtime on windows-msvc) has no `poll`, and its file, pipe and console handles are not waitable through libc. Winsock's `WSAPoll` covers sockets only. libc alone cannot implement the interface on Windows; Windows implements it through a helper subpackage (D252, below).
 
 ### wasi and bare metal
 
@@ -53,7 +53,7 @@ wasi-libc provides `poll` on top of `poll_oneoff`, which covers its file descrip
 
 ECMA-262 fixes only the order of promise jobs (FIFO, in enqueue order) and leaves everything else to the host. `process.nextTick`, `setTimeout`, `setImmediate` and I/O callbacks are Node's, not ECMA-262's. The simplest order that keeps promise jobs per spec:
 
-1. **One job queue** for promise jobs and `process.nextTick` callbacks, in the order they were enqueued. Promise jobs keep their spec order among themselves; a nextTick callback is a host job placed in the same FIFO.
+1. **Two job queues, Node's order (D257):** after each task, run every queued `process.nextTick` callback, then promise jobs in their spec order; if promise jobs queued new nextTick callbacks, run those, then any new promise jobs, until both are empty. This is Node's order and spec-compliant (nextTick callbacks are host jobs run before the promise job queue).
 2. **One task queue** for everything else, in the order each item became ready: an I/O completion when it arrives (D232), a timer when its deadline passes (timers due at the same moment in deadline order, then creation order), a `setImmediate` callback when it is called.
 3. Run one task, then drain the job queue completely; repeat. When the task queue is empty and jobs are drained, sleep in the interface (D231) until a completion or the earliest timer deadline.
 
@@ -63,7 +63,6 @@ There are no phases: timers, completions, immediates and close callbacks share o
 
 Node's own tests count normally (D16); these kinds fail by the user's decision:
 
-- **nextTick before promise jobs:** Node runs every queued `process.nextTick` callback before any promise job (`Promise.resolve().then(a); process.nextTick(b)` gives b, a in Node and a, b here).
 - **Phase order within one loop turn:** Node runs all expired timers, then pending I/O callbacks, then poll, then `setImmediate` (check), then close callbacks. Tests that check, for example, that every timer due in a turn runs before an I/O callback that arrived earlier, or that close callbacks run after immediates, diverge.
 - **`setImmediate` against `setTimeout(0)` inside an I/O callback:** Node always runs the immediate first (check phase before the next timers phase). Here the immediate is ready at once and the timer only after its 1 ms clamp, so the immediate usually runs first too, but the order follows readiness, not a phase, so tests that rely on the guarantee can fail.
 - **Immediates queued from an immediate:** Node defers them to the next turn's check phase, after that turn's timers and I/O; here they join the one FIFO behind whatever is already ready.
@@ -71,12 +70,22 @@ Node's own tests count normally (D16); these kinds fail by the user's decision:
 
 ### What this does to D142 and D133
 
-D142 counts as sequential the orders fixed by ECMA-262 or by Node, including "nextTick before promise jobs". tsnc now orders nextTick and promise jobs differently from Node, so that order depends on the implementation; by D142's own rule the race check (D133, D236) treats nextTick callbacks and promise jobs as concurrent with each other. Same-deadline timers in creation order are kept, so that order stays sequential.
+D142 counts as sequential the orders fixed by ECMA-262 or by Node, including "nextTick before promise jobs". D257 keeps Node's nextTick-first order, so that order stays sequential for the race check (D133, D236), as do same-deadline timers in creation order. (An earlier version of D234 interleaved nextTick callbacks with promise jobs, which would have made them concurrent; D257 replaced it.)
+
+## Helper subpackages (D251, D252)
+
+The user: "Platform-specific helper subpackages (explicit exception to rule)", an explicit exception to principle 7. Calls that cannot be made nonblocking under libc (regular-file I/O and `getaddrinfo` on POSIX), and the whole interface on Windows, go through a helper subpackage.
+
+What the decisions settle:
+- A helper subpackage is a tsm package per platform family (for example one for POSIX's blocking calls, one for Windows), a dependency of the runtime chosen by the target, so the platform code is a package of its own and not a branch inside shared code.
+- It implements the D250 operation interface for the operations it covers: the runtime issues the same `read`, `write` and so on, and `wait` returns their completions alongside the shim's own.
+- Completion data stays in raw memory until it becomes cells after the wait (D185, D232).
+
+What they do not settle: whether a helper is C or TS on intrinsics, whether it uses threads (a pool, or one per operation) and how a completion made on another thread wakes `wait` (a self-pipe on POSIX; `PostQueuedCompletionStatus` or an event on Windows), and so how D185's raw-memory handoff crosses threads. That is CV9 in questions-pending.md.
 
 ## Still open
 
-- CV7: how Windows implements the interface (questions-pending.md).
-- CV8: libc calls that block (regular-file I/O, `getaddrinfo`).
+- CV9: the shape of a helper subpackage (language, threads, completion handoff).
 
 ## What changes in each earlier record
 
