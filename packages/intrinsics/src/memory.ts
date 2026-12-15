@@ -1,6 +1,7 @@
 export type Bytes = 1 | 2 | 4 | 8;
 
-export const REGION_ALIGN = 0x1_0000n;
+export const PAGE_BYTES = 0x1_0000n;
+export const REGION_ALIGN = PAGE_BYTES;
 export const CELL_ALIGN = 16n;
 export const MIN_CELL = 0x10n;
 

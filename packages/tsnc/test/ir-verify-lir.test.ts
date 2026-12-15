@@ -671,6 +671,20 @@ b3(): normal
     expectRule(intrinsicModule(onRef(`  loadRcword %0${sp}\n  %1 = int i64, 0${sp}\n  return %1`)), "L4", "resultPresence");
     expectRule(intrinsicModule(onRef(`  %1 = int i64, 0${sp}\n  %2 = storeRcword %0, %1${sp}\n  return %1`)), "L4", "resultPresence");
   });
+  test("L11, L4 and L13 cell page, key and retirement: intrinsic modules only, on a ref, retireCell consumes (D243)", () => {
+    const sig = (conv: string) => `sig=(params=[(ty=ref(kinds=[object]) conv=${conv})] ret=(ty=i64 conv=owned))`;
+    const onRef = (conv: string, body: string) => one(`b0(%0: ref(kinds=[object])): normal\n${body}`, sig(conv), "plain");
+    const intrinsicModule = (text: string, check = verifyLirModule) =>
+      check(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, lctx([]));
+    const retire = onRef("owned", `  %1 = cellPage %0${sp}\n  %2 = cellKey %0${sp}\n  %3 = retireCell %0${sp}\n  return %2`);
+    expectRule(pre(retire), "L11", "notIntrinsicModule");
+    assert.deepStrictEqual(intrinsicModule(retire), []);
+    assert.deepStrictEqual(intrinsicModule(retire, verifyLirCountedModule), []);
+    expectRule(intrinsicModule(onRef("borrowed", `  %1 = cellKey %0${sp}\n  %2 = retireCell %0${sp}\n  return %1`), verifyLirCountedModule), "L13", "consumedNotOwned");
+    expectRule(intrinsicModule(onRef("owned", `  %1 = retireCell %0${sp}\n  %2 = cellKey %0${sp}\n  return %2`), verifyLirCountedModule), "L13", "borrowInvalid");
+    for (const op of ["cellPage", "cellKey", "retireCell"])
+      expectRule(intrinsicModule(one(`b0(%0: value): normal\n  %1 = ${op} %0${sp}\n  %2 = retain %0${sp}\n  return %2`)), "L4", "operandType");
+  });
   test("L4 bitcast never takes or makes raw; ptrToInt and intToPtr are 64-bit (D196)", () => {
     const intrinsicModule = (text: string) =>
       verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, lctx([]));

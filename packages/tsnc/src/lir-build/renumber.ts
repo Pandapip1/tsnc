@@ -33,6 +33,9 @@ const opValues = (op: LOp, v: (x: ValueId) => ValueId): LOp => {
     case "kindTest":
     case "loadShape":
     case "loadRcword":
+    case "cellPage":
+    case "cellKey":
+    case "retireCell":
     case "retain":
     case "release":
     case "releaseReuse":

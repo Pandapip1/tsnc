@@ -207,6 +207,11 @@ export const typeLOp = (
       return { checks: [{ v: op.a, ok: isRef }], result: { k: "int", bits: 64 } };
     case "storeRcword":
       return { checks: [{ v: op.a, ok: isRef }, { v: op.val, ok: (t) => t.k === "int" && t.bits === 64 }], result: null };
+    case "cellPage":
+    case "retireCell":
+      return { checks: [{ v: op.a, ok: isRef }], result: L_RAW };
+    case "cellKey":
+      return { checks: [{ v: op.a, ok: isRef }], result: { k: "int", bits: 64 } };
     case "loadRaw":
       return { checks: [{ v: op.ptr, ok: isRaw }], result: op.ty.k === "tuple" ? "bad" : op.ty };
     case "storeRaw":

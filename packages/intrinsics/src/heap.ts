@@ -24,25 +24,37 @@ const checkCell = (cell: bigint): bigint => {
 export class SimHeap {
   readonly memory: SimMemory;
   #overflow = new Map<bigint, Excess>();
+  #retired = new Set<bigint>();
 
   constructor(memory: SimMemory) {
     this.memory = memory;
   }
 
   rcWord(cell: bigint): RcWord {
-    return decodeRcWord(this.memory.load(checkCell(cell) + RCWORD_OFFSET, 8));
+    return decodeRcWord(this.memory.load(this.#live(cell) + RCWORD_OFFSET, 8));
+  }
+
+  retire(cell: bigint): void {
+    const word = this.rcWord(cell);
+    if (word.static || word.count !== 0n || this.#overflow.has(cell)) throw new RangeError(`retireCell of 0x${cell.toString(16)}, which is not a dead cell`);
+    this.#retired.add(cell);
+  }
+
+  #live(cell: bigint): bigint {
+    if (this.#retired.has(checkCell(cell))) throw new RangeError(`0x${cell.toString(16)} was retired`);
+    return cell;
   }
 
   setRcWord(cell: bigint, word: RcWord): void {
-    this.memory.store(checkCell(cell) + RCWORD_OFFSET, 8, encodeRcWord(word));
+    this.memory.store(this.#live(cell) + RCWORD_OFFSET, 8, encodeRcWord(word));
   }
 
   shape(cell: bigint): bigint {
-    return this.memory.load(checkCell(cell) + SHAPE_OFFSET, 8);
+    return this.memory.load(this.#live(cell) + SHAPE_OFFSET, 8);
   }
 
   setShape(cell: bigint, shape: bigint): void {
-    this.memory.store(checkCell(cell) + SHAPE_OFFSET, 8, shape);
+    this.memory.store(this.#live(cell) + SHAPE_OFFSET, 8, shape);
   }
 
   refCount(cell: bigint): RefCount {

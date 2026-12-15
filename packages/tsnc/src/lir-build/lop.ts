@@ -24,6 +24,9 @@ export const fillLop = (template: LopTemplate, args: readonly ValueId[]): LOp =>
     case "unboxBool":
     case "loadShape":
     case "loadRcword":
+    case "cellPage":
+    case "cellKey":
+    case "retireCell":
     case "unboxRef":
     case "tagTest":
       return { ...template, a: v(template.a) };

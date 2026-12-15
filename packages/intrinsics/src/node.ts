@@ -1,6 +1,6 @@
 import type { ConvOp, FCmpOp, IArithOp, ICmpOp, IntrinsicDef, LTypeTemplate, LopTemplate, MachineOrJs, MachineType, TagTest } from "./def.js";
 import { RCWORD_OFFSET, type SimHeap } from "./heap.js";
-import { CELL_ALIGN, MIN_CELL, bitsF32, bitsF64, f32Bits, f64Bits, type Bytes } from "./memory.js";
+import { CELL_ALIGN, MIN_CELL, PAGE_BYTES, bitsF32, bitsF64, f32Bits, f64Bits, type Bytes } from "./memory.js";
 
 export type NodeFn = (...args: readonly unknown[]) => unknown;
 
@@ -405,6 +405,16 @@ const lop = (def: IntrinsicDef, t: LopTemplate, heap: SimHeap): NodeFn => {
       return (c) => heap.shape(toBits({ k: "cell" }, c));
     case "loadRcword":
       return (c) => intOut(64, heap.memory.load(toBits({ k: "cell" }, c) + RCWORD_OFFSET, 8));
+    case "cellPage":
+      return (c) => toBits({ k: "cell" }, c) & ~(PAGE_BYTES - 1n);
+    case "cellKey":
+      return (c) => intOut(64, toBits({ k: "cell" }, c));
+    case "retireCell":
+      return (c) => {
+        const cell = toBits({ k: "cell" }, c);
+        heap.retire(cell);
+        return cell;
+      };
     case "storeRcword":
       return (c, w) => {
         heap.memory.store(toBits({ k: "cell" }, c) + RCWORD_OFFSET, 8, BigInt.asUintN(64, intIn(64, w)));
