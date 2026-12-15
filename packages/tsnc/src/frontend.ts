@@ -116,9 +116,6 @@ const staticallyReached = (program: ts.Program, host: ts.CompilerHost, options: 
   return step(new Set(), roots.map((root) => program.getSourceFile(root)?.fileName ?? root));
 };
 
-const isRelative = (specifier: string): boolean =>
-  specifier.startsWith("./") || specifier.startsWith("../") || specifier.startsWith("/");
-
 const loaderFor = (
   program: ts.Program,
   host: ts.CompilerHost,
@@ -126,20 +123,17 @@ const loaderFor = (
   parsed: readonly { readonly file: ts.SourceFile; readonly kind: SourceKind }[],
 ): Loader => {
   const modules = new Map(parsed.filter(({ kind }) => kind.goal === "module").map(({ file }) => [file.fileName, sourceTextRecord(file)]));
-  const pathOf = (from: string, specifier: string): string | null => {
-    if (isRelative(specifier)) {
-      const directory = from.slice(0, from.lastIndexOf("/"));
-      const joined = specifier.startsWith("/") ? specifier : `${directory}/${specifier}`;
-      const normal = joined.split("/").reduce<readonly string[]>((parts, part) => (part === ".." ? parts.slice(0, -1) : part === "." ? parts : [...parts, part]), []).join("/");
-      return host.fileExists(normal) ? normal : null;
-    }
-    return ts.resolveModuleName(specifier, from, options, host).resolvedModule?.resolvedFileName ?? null;
+  const jsonPath = (from: string, specifier: string): string | null => {
+    const resolved = ts.resolveModuleName(specifier, from, { ...options, resolveJsonModule: true }, host).resolvedModule?.resolvedFileName;
+    return resolved !== undefined && resolved.endsWith(".json") ? resolved : null;
   };
   return (from, request): ModuleRecord | null => {
-    const path = pathOf(from.fileName, request.specifier);
-    if (path === null) return null;
-    if (request.json) return { kind: "json", fileName: path };
-    return modules.get(program.getSourceFile(path)?.fileName ?? path) ?? null;
+    if (request.json) {
+      const path = jsonPath(from.fileName, request.specifier);
+      return path === null ? null : { kind: "json", fileName: path };
+    }
+    const path = ts.resolveModuleName(request.specifier, from.fileName, options, host).resolvedModule?.resolvedFileName;
+    return path === undefined ? null : (modules.get(program.getSourceFile(path)?.fileName ?? path) ?? null);
   };
 };
 
@@ -150,8 +144,24 @@ const typeScriptPhases = (program: ts.Program, options: ts.CompilerOptions): rea
   ...phased("declaration", options.declaration === true ? program.getDeclarationDiagnostics() : []),
 ];
 
+const withNodeGoal = (base: ts.CompilerHost): ts.CompilerHost => ({
+  ...base,
+  getSourceFile: (fileName, languageVersionOrOptions, onError, shouldCreate) =>
+    base.getSourceFile(
+      fileName,
+      {
+        ...(typeof languageVersionOrOptions === "object" ? languageVersionOrOptions : { languageVersion: languageVersionOrOptions }),
+        setExternalModuleIndicator: (file) => {
+          Object.assign(file, { externalModuleIndicator: sourceKindOf(file, packageTypeOf(file.fileName, base)).goal === "module" ? file : undefined });
+        },
+      },
+      onError,
+      shouldCreate,
+    ),
+});
+
 export const createFrontend = (input: FrontendInput): FrontendResult => {
-  const host = input.host ?? ts.createCompilerHost(input.options, true);
+  const host = withNodeGoal(input.host ?? ts.createCompilerHost(input.options, true));
   const program = ts.createProgram({
     rootNames: input.rootNames,
     options: input.options,

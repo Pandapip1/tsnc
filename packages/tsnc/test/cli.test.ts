@@ -148,6 +148,17 @@ describe("tsnc CLI", () => {
     return byLine;
   };
 
+  const expectAccepted = (result: { readonly status: number | null; readonly stderr: string }): void => {
+    const errors = jsonLines(result.stderr)
+      .map(record)
+      .filter((diagnostic) => diagnostic["level"] === "error")
+      .map((diagnostic) => String(diagnostic["message"]));
+    assert.deepEqual(errors.slice(0, 1), ["code generation is not implemented"]);
+    assert.equal(errors.length, 2);
+    assert.match(errors[1] ?? "", /^aborting due to 1 previous error/);
+    assert.equal(result.status, 1);
+  };
+
   const ownProject = async (name: string, text: string): Promise<{ readonly cwd: string; readonly input: string }> => {
     const cwd = join(project, name.replace(/\.ts$/, ""));
     await mkdir(join(cwd, "src"), { recursive: true });
@@ -302,12 +313,108 @@ describe("tsnc CLI", () => {
     assert.match(human.stderr, /= note\[TS1215\]: /);
   });
 
+  const filesProject = async (
+    name: string,
+    files: Readonly<Record<string, string>>,
+    packageType: "module" | "commonjs" | null,
+  ): Promise<string> => {
+    const cwd = join(project, name);
+    await mkdir(cwd, { recursive: true });
+    await writeFile(join(cwd, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "es2025", module: "preserve", allowJs: true } }));
+    if (packageType !== null) await writeFile(join(cwd, "package.json"), JSON.stringify({ type: packageType }));
+    await Promise.all(Object.entries(files).map(([file, text]) => writeFile(join(cwd, file), text)));
+    return cwd;
+  };
+
+  const specDiagnostics = (stderr: string): readonly Record<string, unknown>[] =>
+    jsonLines(stderr).map(record).filter((diagnostic) => clauseOf(diagnostic) !== null);
+
+  test("linking errors follow ResolveExport and InitializeEnvironment, as resolution-phase SyntaxErrors", async () => {
+    const cwd = await filesProject(
+      "linking",
+      {
+        "a.ts": "export const x = 1;\n",
+        "s1.ts": "export const z = 1;\n",
+        "s2.ts": "export const z = 2;\n",
+        "star.ts": 'export * from "./s1.js";\nexport * from "./s2.js";\n',
+        "data.json": '{ "name": "tsnc" }\n',
+        "main.ts": [
+          'import { y } from "./a.js";',
+          'import { z } from "./star.js";',
+          'import "./a.js" with { other: "x" };',
+          'import { name } from "./data.json" with { type: "json" };',
+          'import data from "./data.json" with { type: "json" };',
+          "export { y, z, name, data };",
+        ].join("\n") + "\n",
+      },
+      null,
+    );
+    const found = specDiagnostics(run(cwd, ["main.ts", "--error-format=json"]).stderr);
+    const byLine = new Map(found.map((diagnostic) => [Number(record((diagnostic["spans"] as unknown[])[0])["line_start"]), diagnostic]));
+    for (const [line, clause] of [
+      [1, "sec-source-text-module-record-initialize-environment"],
+      [2, "sec-source-text-module-record-initialize-environment"],
+      [3, "sec-InnerModuleLoading"],
+      [4, "sec-source-text-module-record-initialize-environment"],
+    ] as const) {
+      const diagnostic = byLine.get(line);
+      assert.ok(diagnostic !== undefined, `no linking error on line ${line}`);
+      assert.equal(clauseOf(diagnostic), clause);
+      assert.equal(diagnostic["level"], "error");
+      assert.deepEqual(diagnostic["negative"], { phase: "resolution", type: "SyntaxError" });
+    }
+    assert.equal(byLine.has(5), false);
+  });
+
+  test("an early error in a module reached only through import() is a warning about the rejecting stub (D173)", async () => {
+    const cwd = await filesProject("stub", { "main.ts": 'export {};\nawait import("./bad.js");\n', "bad.ts": "export {};\nwith ({}) {}\n" }, null);
+    const [diagnostic, ...rest] = specDiagnostics(run(cwd, ["main.ts", "--error-format=json"]).stderr);
+    assert.ok(diagnostic !== undefined);
+    assert.equal(rest.length, 0);
+    assert.equal(diagnostic["level"], "warning");
+    assert.equal(diagnostic["negative"], null);
+    const children = diagnostic["children"];
+    assert.ok(Array.isArray(children));
+    assert.ok(children.map(record).some((child) => String(child["message"]).includes("compiles to a stub whose import rejects")));
+  });
+
+  test("a JavaScript file's goal follows package.json type (D174)", async () => {
+    const asModule = await filesProject("type-module", { "main.js": "import.meta;\n" }, "module");
+    expectAccepted(run(asModule, ["main.js", "--error-format=json"]));
+    const asCommonjs = await filesProject("type-commonjs", { "main.js": "import.meta;\n" }, "commonjs");
+    const [diagnostic] = specDiagnostics(run(asCommonjs, ["main.js", "--error-format=json"]).stderr);
+    assert.ok(diagnostic !== undefined);
+    assert.equal(clauseOf(diagnostic), "sec-left-hand-side-expressions-static-semantics-early-errors");
+  });
+
+  test("without a package type, Node's syntax detection decides the goal (D174)", async () => {
+    const detected: readonly (readonly [string, string])[] = [
+      ["import-statement.js", 'import "./empty.js";\nwith ({}) {}\n'],
+      ["export-statement.js", "export {};\nwith ({}) {}\n"],
+      ["import-meta.js", "import.meta;\nwith ({}) {}\n"],
+      ["top-level-await.js", "await 0;\nwith ({}) {}\n"],
+      ["wrapper-redeclaration.js", "const require = 1;\nwith ({}) {}\n"],
+    ];
+    const cwd = await filesProject("detection", Object.fromEntries([...detected, ["empty.js", ""], ["commonjs.js", "with ({}) {}\nreturn;\n"]]), null);
+    for (const [file] of detected) {
+      const clauses = specDiagnostics(run(cwd, [file, "--error-format=json"]).stderr).map(clauseOf);
+      assert.ok(clauses.includes("sec-with-statement-static-semantics-early-errors"), `${file} was not a module`);
+    }
+    expectAccepted(run(cwd, ["commonjs.js", "--error-format=json"]));
+  });
+
+  test("proposal syntax is rejected as not ECMA-262 (D145)", async () => {
+    const cwd = await filesProject("proposal", { "a.ts": "export const x = 1;\n", "main.ts": 'import defer * as a from "./a.js";\nexport { a };\n' }, null);
+    const clauses = specDiagnostics(run(cwd, ["main.ts", "--error-format=json"]).stderr).map(clauseOf);
+    assert.ok(clauses.includes("sec-imports"));
+  });
+
   test("Annex B sloppy-mode forms are not early errors", async () => {
     const sloppy = join(project, "sloppy");
     await mkdir(sloppy, { recursive: true });
     await writeFile(
       join(sloppy, "tsconfig.json"),
-      JSON.stringify({ compilerOptions: { target: "es2025", module: "preserve", allowJs: true, strict: false, alwaysStrict: false } }),
+      JSON.stringify({ compilerOptions: { target: "es2025", module: "preserve", allowJs: true } }),
     );
     await writeFile(
       join(sloppy, "annexb.js"),
@@ -322,9 +429,7 @@ describe("tsnc CLI", () => {
         "with (o) {}",
       ].join("\n") + "\n",
     );
-    const result = run(sloppy, ["annexb.js", "--error-format=json"]);
-    const negatives = jsonLines(result.stderr).map(record).filter((diagnostic) => diagnostic["negative"] !== null);
-    assert.deepEqual(negatives, []);
+    expectAccepted(run(sloppy, ["annexb.js", "--error-format=json"]));
   });
 
   test("a syntax error is a parse-phase SyntaxError", async () => {

@@ -1,5 +1,3 @@
-import { createRequire } from "node:module";
-import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
@@ -8,6 +6,7 @@ import ts from 'typescript';
 import { fromFrontend } from '../../packages/tsnc/dist/src/diagnostic.js';
 import { ambiguousCodes as ambiguousCodeNumbers, negativeCodes } from '../../packages/tsnc/dist/src/negative-codes.js';
 import { createFrontend, isSpecDiagnostic } from '../../packages/tsnc/dist/src/frontend.js';
+import { commitOf, fingerprint, type SourceFingerprint } from './fingerprint.ts';
 import { modesOf, parseFrontmatter } from './frontmatter.ts';
 
 type Phase = "parse" | "resolution";
@@ -36,7 +35,6 @@ type Divergence = { readonly test: string; readonly variant: Variant; readonly d
 
 type ProposalRejection = { readonly test: string; readonly variant: Variant; readonly features: readonly string[] };
 
-type SourceFingerprint = { readonly files: readonly string[]; readonly typescript: string; readonly sha256: string };
 
 type GapRecord = {
   readonly sources: SourceFingerprint;
@@ -77,8 +75,10 @@ const positiveDirectories: readonly string[] = [
   "language/function-code",
   "language/statements/variable",
   "language/statements/function",
-  "annexB/language/global-code",
-  "annexB/language/function-code",
+  "language/statements/with",
+  "language/literals/numeric",
+  "language/literals/string",
+  "annexB/language",
 ];
 
 type Variants = { readonly tag: 'ok'; readonly variants: readonly Variant[] } | { readonly tag: 'invalid-metadata'; readonly message: string };
@@ -202,28 +202,6 @@ const runAll = (tests: readonly NegativeTest[], read: (path: string) => Promise<
       Promise.resolve([]),
     );
 
-const sourceFiles = async (root: string): Promise<readonly string[]> => {
-  const pass = (await readdir(join(root, "packages/tsnc/src/early-errors"))).filter((name) => name.endsWith(".ts")).map((name) => `packages/tsnc/src/early-errors/${name}`);
-  return [
-    ...pass,
-    "packages/tsnc/src/negative-codes.ts",
-    "packages/tsnc/src/frontend.ts",
-    "packages/tsnc/src/goal.ts",
-    "packages/tsnc/src/linking.ts",
-    "packages/tsnc/src/diagnostic.ts",
-    "harness/test262/negative-gap.ts",
-    "harness/test262/frontmatter.ts",
-  ].sort();
-};
-
-const fingerprint = async (root: string): Promise<SourceFingerprint> => {
-  const files = await sourceFiles(root);
-  const hash = createHash("sha256");
-  for (const file of files) hash.update(`${file}\0${await readFile(join(root, file), "utf8")}\0`);
-  hash.update(`typescript:${ts.version}\0${await readFile(createRequire(import.meta.url).resolve("typescript"), "utf8")}`);
-  return { files, typescript: ts.version, sha256: hash.digest("hex") };
-};
-
 const decisions: Decisions = {
   D145: "valid tests of proposals listed under 'Proposed language features' in test262's features.txt are correct rejections: positives.proposalRejections",
   D148: "await in a class field initializer follows the spec text and is accepted; the staging test that rejects it is a recorded divergence",
@@ -272,7 +250,7 @@ const run = async (suite: string, root: string): Promise<GapRecord> => {
   });
   const invalid = [...negatives.invalid, ...positives.flatMap((found) => found.invalid)];
   return {
-    sources: await fingerprint(root),
+    sources: await fingerprint(root, commitOf(suite, 'HEAD')),
     decisions,
     divergences: diverging,
     tests: negatives.tests.length,

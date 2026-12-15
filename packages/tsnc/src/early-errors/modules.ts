@@ -12,6 +12,7 @@ import {
   varDeclaredNames,
 } from "./semantics.js";
 import { scopeErrors } from "./statements.js";
+import { commonjsWrapperNames } from "../goal.js";
 import { clause, error, type Context, type EarlyError } from "./types.js";
 
 const scripts = clause("sec-scripts-static-semantics-early-errors", "Scripts: Early Errors");
@@ -153,12 +154,11 @@ const moduleErrors = (file: ts.SourceFile, ctx: Context): readonly EarlyError[] 
   ];
 };
 
-const commonjsParameters: readonly string[] = ["exports", "require", "module", "__filename", "__dirname"];
 
 const commonjsErrors = (file: ts.SourceFile, ctx: Context): readonly EarlyError[] => [
   ...scopeErrors(file.statements, "top", functionDefinitions, ctx),
   ...lexicallyDeclaredNames(file.statements, "top")
-    .filter((binding) => commonjsParameters.includes(binding.name))
+    .filter((binding) => commonjsWrapperNames.includes(binding.name))
     .map((binding) => error(functionDefinitions, ctx.file, binding.node, `'${binding.name}' is a parameter of the CommonJS module wrapper and cannot be declared lexically`)),
 ];
 

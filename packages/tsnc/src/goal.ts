@@ -33,8 +33,24 @@ const isModuleDeclaration = (statement: ts.Statement): boolean =>
     (ts.isExportAssignment(statement) && statement.isExportEquals !== true) ||
     (ts.canHaveModifiers(statement) && (ts.getModifiers(statement) ?? []).some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)));
 
+export const commonjsWrapperNames: readonly string[] = ["exports", "require", "module", "__filename", "__dirname"];
+
+const lexicalNames = (statement: ts.Statement): readonly string[] => {
+  if (ts.isClassDeclaration(statement)) return statement.name === undefined ? [] : [statement.name.text];
+  if (!ts.isVariableStatement(statement) || (statement.declarationList.flags & ts.NodeFlags.BlockScoped) === 0) return [];
+  const names = (name: ts.BindingName): readonly string[] =>
+    ts.isIdentifier(name) ? [name.text] : name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : names(element.name)));
+  return statement.declarationList.declarations.flatMap((declaration) => names(declaration.name));
+};
+
+const redeclaresWrapperName = (statement: ts.Statement): boolean =>
+  lexicalNames(statement).some((name) => commonjsWrapperNames.includes(name));
+
 export const hasModuleSyntax = (file: ts.SourceFile): boolean =>
-  file.statements.some(isModuleDeclaration) || file.statements.some(isImportMeta) || file.statements.some(isTopLevelAwait);
+  file.statements.some(isModuleDeclaration) ||
+  file.statements.some(isImportMeta) ||
+  file.statements.some(isTopLevelAwait) ||
+  file.statements.some(redeclaresWrapperName);
 
 export const sourceKindOf = (file: ts.SourceFile, packageType: PackageType): SourceKind => {
   const extension = extensionOf(file.fileName);
