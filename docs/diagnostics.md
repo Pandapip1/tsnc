@@ -88,6 +88,8 @@ The record lists the negative variants tsnc still accepts (`gaps`, with the TS c
 
 `sources` fingerprints the files that decide the result (the pass, the TS code table, the frontend, the diagnostic conversion, the gap tool) and the TypeScript version. It also records the test262 commit the run used. `harness/test262/negative-gap-record.test.ts`, part of `npm test`, recomputes the fingerprint with the test262 commit pinned by the submodule and fails when the committed record does not match, so the record cannot drift. The file list lives once, in `harness/test262/fingerprint.ts`.
 
+On edamame the whole check runs as one qd job: `tools/qd/submit-tsnc-full.sh <job id> <worktree> <branch> <test262 checkout> <results dir>` queues `tools/qd/tsnc-full.sh`, which fetches the branch, builds, re-records the gap, runs the gap check and the full `npm test`, and leaves `negative-gap.json` and `npmtest.log` in the results directory.
+
 An early error in a module reached only through `import()` is a warning with `negative: null` and a note that the module compiles to a stub whose import rejects with that SyntaxError (D173). Linking errors stay compile errors wherever the module is reached from.
 
 ## Human format
