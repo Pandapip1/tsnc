@@ -6,7 +6,7 @@ What tsnc's self-host set uses (D115). The set is every file reached from the re
 
 | group | files |
 | --- | ---: |
-| compiler | 7 |
+| compiler | 8 |
 | intrinsics | 8 |
 | runtime | 0 |
 | tsm | 11 |
@@ -65,7 +65,7 @@ An upper bound on the places that can write shared state, without points-to: eve
 
 | group | async functions | awaits | Promise combinators | write targets | write targets in async functions | call sites | implicit-call sites | upper bound |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| compiler | 0 | 0 | 0 | 98 | 0 | 142 | 282 | 522 |
+| compiler | 0 | 0 | 0 | 102 | 0 | 142 | 284 | 528 |
 | intrinsics | 0 | 2 | 0 | 193 | 0 | 505 | 539 | 1237 |
 | runtime | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | tsm | 16 | 27 | 0 | 182 | 51 | 398 | 571 | 1151 |
@@ -1068,7 +1068,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | BarEqualsToken |  |  |  |  | 590 | 7 |  |
 | BarToken |  | 12 |  |  | 1249 | 14 |  |
 | BigIntLiteral |  | 75 |  |  |  |  |  |
-| BinaryExpression | 86 | 272 |  | 192 | 56659 | 10526 | 3003 |
+| BinaryExpression | 87 | 272 |  | 192 | 56659 | 10526 | 3003 |
 | BindingElement | 11 | 12 |  | 23 | 2176 | 898 | 304 |
 | Block | 26 | 65 |  | 95 | 35014 | 3917 | 1006 |
 | BreakStatement |  |  |  |  | 1211 | 115 | 114 |
@@ -1079,10 +1079,10 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | CatchClause | 1 |  |  | 4 | 38 | 58 | 15 |
 | ClassDeclaration |  | 2 |  | 1 | 3 | 29 | 19 |
 | ClassExpression |  |  |  |  | 45 | 36 |  |
-| ColonToken | 26 | 50 |  | 37 | 7728 | 913 | 270 |
+| ColonToken | 27 | 50 |  | 37 | 7728 | 913 | 270 |
 | CommaToken |  |  |  |  | 59 | 1041 | 2 |
 | ComputedPropertyName |  |  |  |  | 488 | 51 | 2 |
-| ConditionalExpression | 26 | 50 |  | 37 | 7728 | 913 | 270 |
+| ConditionalExpression | 27 | 50 |  | 37 | 7728 | 913 | 270 |
 | Constructor |  | 1 |  | 1 | 44 | 59 | 19 |
 | ContinueStatement |  |  |  |  | 423 | 144 | 10 |
 | DeclareKeyword |  | 3 |  | 1 |  |  |  |
@@ -1092,22 +1092,22 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | DotDotDotToken | 1 | 3 |  |  | 93 | 38 | 13 |
 | ElementAccessExpression | 6 | 10 |  | 8 | 6803 | 1740 | 344 |
 | EmptyStatement |  |  |  |  | 3 | 1 |  |
-| EndOfFileToken | 7 | 8 |  | 11 | 1 | 135 | 95 |
-| EqualsEqualsEqualsToken | 43 | 79 |  | 100 | 8667 | 1514 | 590 |
+| EndOfFileToken | 8 | 8 |  | 11 | 1 | 135 | 95 |
+| EqualsEqualsEqualsToken | 44 | 79 |  | 100 | 8667 | 1514 | 590 |
 | EqualsEqualsToken |  |  |  |  | 1653 | 86 | 12 |
 | EqualsGreaterThanToken | 44 | 133 |  | 100 | 9120 | 1077 | 344 |
 | ExclamationEqualsEqualsToken | 3 | 12 |  | 17 | 2736 | 621 | 147 |
 | ExclamationEqualsToken |  |  |  |  |  | 26 |  |
 | ExportDeclaration |  |  |  |  |  | 3 |  |
-| ExportKeyword | 13 | 50 |  | 28 |  | 22 | 37 |
+| ExportKeyword | 17 | 50 |  | 28 |  | 22 | 37 |
 | ExportSpecifier |  |  |  |  |  | 3 |  |
 | ExpressionStatement | 6 | 22 |  | 23 | 26443 | 3350 | 1655 |
 | FalseKeyword | 2 | 4 |  | 5 | 3262 | 411 | 160 |
 | FirstAssignment | 3 | 2 |  | 4 | 15070 | 2700 | 889 |
 | FirstBinaryOperator |  | 18 |  |  | 884 | 281 | 71 |
 | FirstCompoundAssignment |  |  |  |  | 429 | 139 | 137 |
-| FirstLiteralToken | 31 | 108 |  | 31 | 50209 | 3334 | 800 |
-| FirstStatement | 91 | 189 |  | 173 | 22701 | 3208 | 1375 |
+| FirstLiteralToken | 33 | 108 |  | 31 | 50209 | 3334 | 800 |
+| FirstStatement | 95 | 189 |  | 173 | 22701 | 3208 | 1375 |
 | FirstTemplateToken | 1 |  |  | 1 | 88 | 268 | 4 |
 | ForInStatement |  |  |  |  | 37 | 18 |  |
 | ForOfStatement | 1 |  |  | 6 | 1018 | 221 | 61 |
@@ -1121,12 +1121,12 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | GreaterThanGreaterThanToken |  | 8 |  |  | 19 | 3 | 1 |
 | GreaterThanToken | 4 | 7 |  | 4 | 573 | 163 | 73 |
 | HeritageClause |  |  |  |  | 10 | 22 | 10 |
-| Identifier | 952 | 2236 |  | 2201 | 402021 | 45882 | 17604 |
+| Identifier | 965 | 2236 |  | 2201 | 402021 | 45882 | 17604 |
 | IfStatement | 20 | 28 |  | 68 | 19224 | 2434 | 964 |
-| ImportClause | 14 | 9 |  | 40 |  | 8 | 62 |
-| ImportDeclaration | 14 | 9 |  | 40 |  | 8 | 62 |
+| ImportClause | 15 | 9 |  | 40 |  | 8 | 62 |
+| ImportDeclaration | 15 | 9 |  | 40 |  | 8 | 62 |
 | ImportKeyword |  |  |  |  |  |  | 1 |
-| ImportSpecifier | 21 | 52 |  | 96 |  | 8 | 120 |
+| ImportSpecifier | 24 | 52 |  | 96 |  | 8 | 120 |
 | InKeyword | 1 |  |  | 2 | 15 | 12 | 28 |
 | InstanceOfKeyword | 1 |  |  | 2 | 12 | 56 | 29 |
 | LabeledStatement |  |  |  |  | 15 | 13 | 4 |
@@ -1141,7 +1141,7 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | MinusEqualsToken |  |  |  |  | 15 | 22 | 10 |
 | MinusToken | 2 | 14 |  | 1 | 839 | 187 | 108 |
 | NamedExports |  |  |  |  |  | 3 |  |
-| NamedImports | 10 | 9 |  | 33 |  | 8 | 60 |
+| NamedImports | 11 | 9 |  | 33 |  | 8 | 60 |
 | NewExpression | 1 | 30 |  | 12 | 891 | 732 | 157 |
 | NonNullExpression |  | 3 |  |  |  |  |  |
 | NullKeyword | 30 | 8 |  | 16 | 1684 | 295 | 170 |
@@ -1156,13 +1156,13 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | PrefixUnaryExpression | 2 | 21 |  | 12 | 10178 | 2027 | 396 |
 | PrivateIdentifier |  | 19 |  | 8 |  | 2183 |  |
 | PrivateKeyword |  |  |  | 3 |  |  |  |
-| PropertyAccessExpression | 211 | 300 |  | 453 | 73984 | 11615 | 4420 |
+| PropertyAccessExpression | 213 | 300 |  | 453 | 73984 | 11615 | 4420 |
 | PropertyAssignment | 135 | 189 |  | 249 | 15088 | 2232 | 990 |
 | PropertyDeclaration |  | 4 |  | 2 |  | 477 |  |
 | QuestionDotToken | 1 |  |  | 9 |  | 228 | 80 |
 | QuestionQuestionEqualsToken |  |  |  |  |  | 34 |  |
 | QuestionQuestionToken | 15 | 1 |  | 7 | 568 | 52 | 69 |
-| QuestionToken | 26 | 50 |  | 37 | 7728 | 913 | 270 |
+| QuestionToken | 27 | 50 |  | 37 | 7728 | 913 | 270 |
 | ReadonlyKeyword |  | 1 |  | 2 |  |  |  |
 | RegularExpressionLiteral | 1 |  |  |  | 132 | 297 | 77 |
 | ReturnStatement | 51 | 166 |  | 160 | 22358 | 2057 | 625 |
@@ -1170,11 +1170,11 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | SetAccessor |  |  |  |  | 3 | 8 |  |
 | ShorthandPropertyAssignment | 23 | 28 |  | 35 | 4995 | 405 | 178 |
 | SlashToken |  | 4 |  |  | 19 | 23 | 3 |
-| SourceFile | 7 | 8 |  | 11 | 1 | 135 | 95 |
+| SourceFile | 8 | 8 |  | 11 | 1 | 135 | 95 |
 | SpreadAssignment | 6 | 6 |  | 1 | 176 | 111 | 12 |
 | SpreadElement | 14 | 12 |  | 11 | 438 | 146 | 31 |
 | StaticKeyword |  |  |  | 4 | 17 | 31 | 6 |
-| StringLiteral | 156 | 458 |  | 358 | 17373 | 5348 | 2336 |
+| StringLiteral | 158 | 458 |  | 358 | 17373 | 5348 | 2336 |
 | SuperKeyword |  |  |  |  | 19 | 36 | 13 |
 | SwitchStatement | 5 | 20 |  | 16 | 872 | 27 | 63 |
 | TaggedTemplateExpression |  |  |  |  | 2 |  |  |
@@ -1187,8 +1187,8 @@ Members read on values the checker cannot type (`any` in JavaScript files), incl
 | TrueKeyword | 13 | 21 |  | 7 | 3231 | 319 | 224 |
 | TryStatement | 1 |  |  | 4 | 52 | 60 | 18 |
 | TypeOfExpression | 2 | 7 |  | 8 | 251 | 290 | 121 |
-| VariableDeclaration | 93 | 189 |  | 183 | 24557 | 4275 | 1495 |
-| VariableDeclarationList | 92 | 189 |  | 179 | 24132 | 3613 | 1474 |
+| VariableDeclaration | 97 | 189 |  | 183 | 24557 | 4275 | 1495 |
+| VariableDeclarationList | 96 | 189 |  | 179 | 24132 | 3613 | 1474 |
 | VoidExpression |  |  |  |  | 8527 | 300 |  |
 | WhileStatement |  |  |  |  | 413 | 52 | 37 |
 | YieldExpression |  |  |  |  | 16 | 20 | 127 |
