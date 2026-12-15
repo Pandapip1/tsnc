@@ -389,6 +389,10 @@ Recommendations taken (the recommended option of each question as written in doc
 - **D244 (FA1).** D122's layout table generates intrinsic rows per layout (typed field loads and stores, allocation), plus LIR ops `loadElem` and `storeElem` for variable tails (option A).
 - **D245 (NB1).** Runtime source runs under Node for tests through a `module.registerHooks` loader that maps `tsnc:intrinsics` to the Node implementations on the simulated heap, plus a simulated shim (option A).
 
+## Requirement: flag synchronous non-determinism (user, 2026-12-15)
+
+- **D246.** The user: "we should also flag non-determinisms in non-async too (like iterating across an object's keys in a non-commutative way)". D133's commutativity check extends to synchronous code: wherever a result depends on an order or a value that is not fixed, it is flagged. Like D133 (D134), it applies after self-hosting. What counts, and how it is flagged, is in docs/determinism.md; the open choices are ND1 to ND7 in docs/questions-pending.md.
+
 ## Open questions for the user
 
 None at the moment.
