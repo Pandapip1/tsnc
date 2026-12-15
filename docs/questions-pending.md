@@ -301,3 +301,14 @@ From the U1b review. TypeScript lets `{}`, `Object` and interfaces whose members
 - **B. They give "primitive or object"** (all primitive kinds plus `anyObject`). Cost: a wide hint that rarely helps.
 
 Recommendation: **B**, since it is still true and keeps the object half for later shape prediction.
+
+### PM1. A hand-written persistent map, or a package
+
+From the U1b review. hir-build's scopes need a persistent (immutable, shared-structure) map so declarations don't copy the scope (principle 14, linear cost). U1b wrote a 55-line AVL map (`persistent.ts`). Two user rules pull against each other: "no hand-rolled code where the platform or a package already does it" and keeping tsnc's self-host set (D115) small.
+
+- **A. Keep the hand-written AVL map,** moved to a shared place (`packages/tsnc/src/persistent.ts`) with its own tests (random inserts against a native Map, the balance invariant, sorted keys). Cost: we own 55 lines of tree code.
+- **B. `immutable` (immutable.js Map).** Cost: about 5k lines of classes, iterators and Symbol protocols join the self-host set and the census.
+- **C. A small package such as `functional-red-black-tree`.** Cost: small, but unmaintained; joins the self-host set.
+- **D. Native `Map` copied per declaration.** Cost: quadratic again; the TS checker's large function bodies have thousands of names per scope.
+
+Recommendation: **A**. The platform has no persistent map, and the AVL uses only constructs already in the slice.
