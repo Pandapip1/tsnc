@@ -6,6 +6,15 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### RC5. The type of the rcword in D204
+
+D204 says `storeRcword(ref, raw)`. U1f built `loadRcword(ref): i64` and `storeRcword(ref, i64)`, because the rcword is an integer bit field (count, site id, flags; 3.2) and `raw` is an address.
+
+- **A. Correct D204 to `i64`.** Cost: a change to the recorded decision's wording.
+- **B. Keep `raw`.** Cost: the rcword's bit operations need a conversion from `raw` to an integer at every use (D196's `ptrToInt`), on a word that is not an address.
+
+Recommendation: **A**.
+
 ### EG1. When the e2e suite joins the merge gate (D202)
 
 The merge gate runs `npm test`. U1i's e2e programs fail until every stage exists (today 0 of 6 run natively; 6 of 6 under Node).
