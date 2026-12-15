@@ -1,3 +1,4 @@
+import { CANONICAL_NAN32_BITS, CANONICAL_NAN_BITS } from "tsnc-intrinsics/def";
 import { PRIM_KINDS, primKinds, primSet } from "./hir.js";
 import type { PrimKind, PrimSet } from "./hir.js";
 import { blockId, fileId, stringId, valueId } from "./skeleton.js";
@@ -27,7 +28,6 @@ export type SumOf<Tag extends string, C extends readonly Case[]> = {
 export type SchT<S> = S extends Sch<infer T> ? T : never;
 export type SumSch<T> = Sch<T> & { readonly bare: Sch<T> };
 
-const CANONICAL_NAN = 0x7ff8_0000_0000_0000n;
 
 const f64FromBits = (bits: bigint): number => {
   const view = new DataView(new ArrayBuffer(8));
@@ -35,20 +35,19 @@ const f64FromBits = (bits: bigint): number => {
   return view.getFloat64(0);
 };
 const bitsFromF64 = (d: number): bigint => {
-  if (Number.isNaN(d)) return CANONICAL_NAN;
+  if (Number.isNaN(d)) return CANONICAL_NAN_BITS;
   const view = new DataView(new ArrayBuffer(8));
   view.setFloat64(0, d);
   return view.getBigUint64(0);
 };
 
-const CANONICAL_NAN32 = 0x7fc0_0000n;
 const f32FromBits = (bits: bigint): number => {
   const view = new DataView(new ArrayBuffer(4));
   view.setUint32(0, Number(BigInt.asUintN(32, bits)));
   return view.getFloat32(0);
 };
 const bitsFromF32 = (d: number): bigint => {
-  if (Number.isNaN(d)) return CANONICAL_NAN32;
+  if (Number.isNaN(d)) return CANONICAL_NAN32_BITS;
   const view = new DataView(new ArrayBuffer(4));
   view.setFloat32(0, d);
   return BigInt(view.getUint32(0));
@@ -184,7 +183,7 @@ export const S = {
     },
     parse: (p: Parser) => {
       const t = p.next();
-      if (t.k === "word" && t.s === "NaN") return CANONICAL_NAN;
+      if (t.k === "word" && t.s === "NaN") return CANONICAL_NAN_BITS;
       if (t.k !== "num") p.fail("a number");
       return bitsFromF64(Number(t.s));
     },
@@ -205,7 +204,7 @@ export const S = {
     },
     parse: (p: Parser) => {
       const t = p.next();
-      if (t.k === "word" && t.s === "NaN") return CANONICAL_NAN32;
+      if (t.k === "word" && t.s === "NaN") return CANONICAL_NAN32_BITS;
       if (t.k !== "num") p.fail("a number");
       const d = Number(t.s);
       if (Math.fround(d) !== d) p.fail("a float32 value");

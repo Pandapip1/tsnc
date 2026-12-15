@@ -1,3 +1,4 @@
+import { CANONICAL_NAN_BITS } from "tsnc-intrinsics/def";
 import type { HirDiagnostic, HirFuncDiagnostic, HirModuleDiagnostic, HirRule, HirTable, HirWhy, Where } from "./diagnostic.js";
 import type { FrameState, HBlock, HFunc, HFunc0, HFuncS, HInst, HModule, HOp, HTerm, HType, Key, PrimSet, ResumeLink, StateSlot } from "./hir.js";
 import type { IntrinsicDef } from "./tables.js";
@@ -16,9 +17,8 @@ type Def =
 type Point = { readonly block: BlockId; readonly index: number };
 
 const CONST_OPS: ReadonlySet<HOp["op"]> = new Set(["undefined", "null", "empty", "bool", "number", "string", "bigint", "machineInt"]);
-const CANONICAL_NAN = 0x7ff8_0000_0000_0000n;
 const nanSlot = (slot: StateSlot): boolean =>
-  slot.k === "const" && slot.c.op === "number" && isNanBits(slot.c.bits) && slot.c.bits !== CANONICAL_NAN;
+  slot.k === "const" && slot.c.op === "number" && isNanBits(slot.c.bits) && slot.c.bits !== CANONICAL_NAN_BITS;
 const isNanBits = (bits: bigint): boolean => (bits & 0x7ff0_0000_0000_0000n) === 0x7ff0_0000_0000_0000n && (bits & 0x000f_ffff_ffff_ffffn) !== 0n;
 const CALL_OPS: ReadonlySet<HOp["op"]> = new Set(["call", "construct", "callKnown", "superCall", "maybeDirectEval"]);
 
@@ -347,7 +347,7 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
         const vo = inst.op.obj;
         vo.fields.forEach((f) => slotValues(f, func).forEach((v) => checkUse(v, at, where)));
       }
-      if (inst.op.op === "number" && isNanBits(inst.op.bits) && inst.op.bits !== CANONICAL_NAN) report("H20", "nanNotCanonical", where);
+      if (inst.op.op === "number" && isNanBits(inst.op.bits) && inst.op.bits !== CANONICAL_NAN_BITS) report("H20", "nanNotCanonical", where);
       if (inst.op.op === "materialize" && inst.op.obj.fields.some(nanSlot)) report("H20", "nanNotCanonical", where);
       if (inst.op.op === "intrinsic" && intrinsics[inst.op.id]?.result?.k === "never" && !(i === blk.insts.length - 1 && blk.term.t === "unreachable"))
         report("H4", "neverFollow", where);
@@ -565,7 +565,7 @@ const verifyFrameStates = (
   const states = func.frameStates;
   const stateOk = (st: FrameStateId): boolean => st >= 0 && st < states.length;
   const constBad = (slot: StateSlot): boolean =>
-    slot.k === "const" && slot.c.op === "number" && isNanBits(slot.c.bits) && slot.c.bits !== CANONICAL_NAN;
+    slot.k === "const" && slot.c.op === "number" && isNanBits(slot.c.bits) && slot.c.bits !== CANONICAL_NAN_BITS;
   states.forEach((fs, i) => {
     if (fs.slots.some(constBad)) report("H20", "nanNotCanonical", { k: "frameState", state: i as FrameStateId });
   });

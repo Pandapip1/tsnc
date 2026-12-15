@@ -1,4 +1,5 @@
 import type { ConvOp, FCmpOp, IArithOp, ICmpOp, IntrinsicDef, LTypeTemplate, LopTemplate, MachineOrJs, MachineType, TagTest } from "./def.js";
+import { BOOL_TAG, CANONICAL_NAN_BITS, DOUBLE_OFFSET, NUMBER_TAG, OTHER_TAG, UNDEFINED_TAG } from "./def.js";
 import type { SimHeap } from "./heap.js";
 import { CELL_ALIGN, MIN_CELL, bitsF32, bitsF64, f32Bits, f64Bits, type Bytes } from "./memory.js";
 
@@ -23,13 +24,7 @@ type Scalar =
   | { readonly k: "js" }
   | { readonly k: "cell" };
 
-const NUMBER_TAG = 0xfffe_0000_0000_0000n;
-const DOUBLE_OFFSET = 1n << 49n;
-const OTHER_TAG = 0x2n;
-const BOOL_TAG = 0x4n;
-const UNDEFINED_TAG = 0x8n;
 const NOT_CELL_MASK = NUMBER_TAG | OTHER_TAG;
-const CANONICAL_NAN = 0x7ff8_0000_0000_0000n;
 const ADDRESS_LIMIT = 1n << 48n;
 const WORD_LIMIT = 1n << 64n;
 
@@ -276,7 +271,7 @@ const tagTest = (test: TagTest, v: bigint): boolean => {
 
 const expect = (test: TagTest, v: bigint): bigint => (tagTest(test, v) ? v : fail(`0x${v.toString(16)} is not a boxed ${test}`));
 
-const boxF64 = (d: number): bigint => (Number.isNaN(d) ? CANONICAL_NAN : f64Bits(d)) + DOUBLE_OFFSET;
+const boxF64 = (d: number): bigint => (Number.isNaN(d) ? CANONICAL_NAN_BITS : f64Bits(d)) + DOUBLE_OFFSET;
 
 const toInteger = (x: number, bits: number): bigint => {
   if (!Number.isFinite(x)) return fail(`fptosi of ${x}`);

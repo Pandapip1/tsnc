@@ -101,3 +101,16 @@ export type IntrinsicDef = {
 
 export const argIndex = (n: number): ArgIndex => n as ArgIndex;
 export const intrinsicId = (n: number): IntrinsicId => n as IntrinsicId;
+
+export const NUMBER_TAG = 0xfffe_0000_0000_0000n;
+export const DOUBLE_OFFSET = 1n << 49n;
+export const OTHER_TAG = 0x2n;
+export const BOOL_TAG = 0x4n;
+export const UNDEFINED_TAG = 0x8n;
+export const EMPTY_BITS = 0x0n;
+export const NULL_BITS = OTHER_TAG;
+export const FALSE_BITS = OTHER_TAG | BOOL_TAG;
+export const TRUE_BITS = FALSE_BITS | 1n;
+export const UNDEFINED_BITS = OTHER_TAG | UNDEFINED_TAG;
+export const CANONICAL_NAN_BITS = 0x7ff8_0000_0000_0000n;
+export const CANONICAL_NAN32_BITS = 0x7fc0_0000n;
