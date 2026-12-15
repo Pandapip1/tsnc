@@ -1,11 +1,12 @@
-import type { Arg, BinOp, HOp0, Key, UnaryOp, ValueId } from "../ir/index.js";
+import type { Arg, BinOp, HOp0, Key, StringId, UnaryOp, ValueId } from "../ir/index.js";
 
 export type RtArg =
   | { readonly k: "operand"; readonly v: ValueId }
   | { readonly k: "undefined" }
   | { readonly k: "int32"; readonly i: number }
   | { readonly k: "i32"; readonly n: number }
-  | { readonly k: "i1"; readonly b: boolean };
+  | { readonly k: "i1"; readonly b: boolean }
+  | { readonly k: "string"; readonly s: StringId };
 
 export type GenericLowering =
   | { readonly k: "runtime"; readonly name: string; readonly args: readonly RtArg[] }
@@ -49,6 +50,7 @@ const rt = (name: string, args: readonly RtArg[]): GenericLowering => ({ k: "run
 const notYet = (construct: string): GenericLowering => ({ k: "notYet", construct });
 const operand = (v: ValueId): RtArg => ({ k: "operand", v });
 const i1 = (b: boolean): RtArg => ({ k: "i1", b });
+const string = (s: StringId): RtArg => ({ k: "string", s });
 
 const keyArg = (key: Key): RtArg | string => {
   switch (key.k) {
@@ -57,7 +59,7 @@ const keyArg = (key: Key): RtArg | string => {
     case "index":
       return { k: "int32", i: key.i };
     case "name":
-      return "string constant";
+      return string(key.s);
     case "symbol":
       return "well-known symbol key";
   }
@@ -101,8 +103,9 @@ export const genericLowering = (op: HOp0): GenericLowering | null => {
     case "deleteProp":
       return withKey(op.op, [operand(op.obj)], op.key, [i1(op.strict)]);
     case "globalLoad":
+      return rt(op.op, [string(op.name), i1(op.typeofContext)]);
     case "globalStore":
-      return notYet("string constant");
+      return rt(op.op, [string(op.name), operand(op.val), i1(op.strict)]);
     case "call": {
       const packed = callArgs(op.args);
       return typeof packed === "string" ? notYet(packed) : rt(op.op, [operand(op.callee), operand(op.thisArg), ...packed]);

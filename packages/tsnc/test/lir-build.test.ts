@@ -31,6 +31,8 @@ const RUNTIME_ROWS: Readonly<Record<string, string>> = {
   rt_getProp: `sig=(params=[${B}, ${B}] ${RET}) ${JS}`,
   rt_setProp: `sig=(params=[${B}, ${B}, ${B}, (ty=i1 conv=borrowed)] ret=none) ${JS}`,
   rt_call: `sig=(params=[${B}, ${B}, (ty=i32 conv=borrowed), ${B}, ${B}, ${B}, ${B}, (ty=value conv=owned)] ${RET}) ${JS}`,
+  rt_globalLoad: `sig=(params=[${B}, (ty=i1 conv=borrowed)] ${RET}) ${JS}`,
+  rt_globalStore: `sig=(params=[${B}, ${B}, (ty=i1 conv=borrowed)] ret=none) ${JS}`,
   rt_liveCells: `sig=(params=[] ret=(ty=i32 conv=owned)) ${PURE}`,
 };
 
@@ -95,13 +97,19 @@ ${funcs.join("")}
 funcs
 ${funcs.join("")}`;
 
-const lirModule = (runtimeNames: readonly string[], funcs: readonly string[], importsIntrinsics = false): string => `lir
-strings [${["f", ...runtimeNames].map((s) => `s${JSON.stringify(s)}`).join(", ")}]
+const lirModule = (
+  runtimeNames: readonly string[],
+  funcs: readonly string[],
+  importsIntrinsics = false,
+  strings: readonly string[] = ["f"],
+  staticCells: readonly string[] = [],
+): string => `lir
+strings [${[...strings, ...runtimeNames].map((s) => `s${JSON.stringify(s)}`).join(", ")}]
 files [(id=file0 path=s"f" importsIntrinsics=${importsIntrinsics} package=s"f" version=s"f")]
 shapes []
 icSites []
 layouts []
-staticCells []
+staticCells [${staticCells.map((s) => `string(s=s${JSON.stringify(s)})`).join(", ")}]
 runtimeFns [${runtimeNames.map((n, i) => `(id=rt${i} name=s"${n}" ${RUNTIME_ROWS[n]!})`).join(", ")}]
 externals []
 resumePoints []
@@ -349,11 +357,85 @@ b1(): normal
   });
 });
 
+describe("strings through static cells (D150)", () => {
+  test("string constants, property names and global names share one string cell per distinct string", () => {
+    const strings = ["f", "console", "log", "a", "b"];
+    lowersTo(
+      hirModule(
+        [
+          hirFn(
+            0,
+            "script",
+            3,
+            `b0: handler=none
+  %3 = globalLoad s"console", false @0:0..1
+  %4 = getProp %3 key=name(s=s"log") @0:1..2
+  %5 = number 1 @0:2..3
+  %6 = number 2 @0:3..4
+  %7 = binary "+", %5, %6 @0:2..4
+  %8 = call %4, %3 args=[(v=%7 spread=false)] @0:0..5
+  %9 = string s"a" @0:5..6
+  %10 = string s"b" @0:6..7
+  %11 = binary "+", %9, %10 @0:5..7
+  %12 = string s"a" @0:7..8
+  globalStore s"log", %11, true @0:8..9
+  return %12`,
+          ),
+        ],
+        false,
+        strings,
+      ),
+      lirModule(
+        ["rt_globalLoad", "rt_getProp", "rt_add", "rt_call", "rt_globalStore"],
+        [
+          lirFn(
+            0,
+            0,
+            `${prologue(0)}
+b1(): normal
+  %4 = staticCell static0 @0:0..1
+  %5 = int i1, 0 @0:0..1
+  invoke callee=runtime(fn=rt0) args=[%4, %5] normal=b2() unwind=none
+b2(%6: value): normal
+  %7 = staticCell static1 @0:1..2
+  invoke callee=runtime(fn=rt1) args=[%6, %7] normal=b3() unwind=none
+b3(%8: value): normal
+  %9 = valueConst ${int32(1)} @0:2..3
+  %10 = valueConst ${int32(2)} @0:3..4
+  invoke callee=runtime(fn=rt2) args=[%9, %10] normal=b4() unwind=none
+b4(%11: value): normal
+  %12 = int i32, 1 @0:0..5
+  %13 = valueConst 10 @0:0..5
+  %14 = valueConst 10 @0:0..5
+  %15 = valueConst 10 @0:0..5
+  %16 = valueConst 10 @0:0..5
+  invoke callee=runtime(fn=rt3) args=[%8, %6, %12, %11, %13, %14, %15, %16] normal=b5() unwind=none
+b5(%17: value): normal
+  %18 = staticCell static2 @0:5..6
+  %19 = staticCell static3 @0:6..7
+  invoke callee=runtime(fn=rt2) args=[%18, %19] normal=b6() unwind=none
+b6(%20: value): normal
+  %21 = staticCell static2 @0:7..8
+  %22 = staticCell static1 @0:8..9
+  %23 = int i1, 1 @0:8..9
+  invoke callee=runtime(fn=rt4) args=[%22, %20, %23] normal=b7() unwind=none
+b7(): normal
+  return %21`,
+          ),
+        ],
+        false,
+        strings,
+        ["console", "log", "a", "b"],
+      ),
+    );
+  });
+});
+
 describe("what does not lower yet is reported, never lowered silently", () => {
   const span = { file: 0, start: 0, end: 9 } as LowerError["span"];
   const at = (start: number, end: number): LowerError["span"] => ({ ...span, start, end });
 
-  test("string constants and branches are not yet implemented (D126)", () => {
+  test("well-known symbol keys and branches are not yet implemented (D126)", () => {
     failsWith(
       hirModule(
         [
@@ -362,7 +444,7 @@ describe("what does not lower yet is reported, never lowered silently", () => {
             "script",
             3,
             `b0: handler=none
-  %3 = string s"a" @0:1..2
+  %3 = getProp %1 key=symbol(wk=iterator) @0:1..2
   %4 = bool true @0:2..3
   branch %4, b1, b2
 b1: handler=none
@@ -371,11 +453,9 @@ b2: handler=none
   return %4`,
           ),
         ],
-        false,
-        ["f", "a"],
       ),
       [
-        { k: "notYetImplemented", construct: "string constant", span: at(1, 2) },
+        { k: "notYetImplemented", construct: "well-known symbol key", span: at(1, 2) },
         { k: "notYetImplemented", construct: "branch", span },
       ],
     );

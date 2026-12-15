@@ -1,4 +1,4 @@
-import { blockId, funcId, runtimeFnId, stringId, valueId } from "../ir/index.js";
+import { blockId, funcId, runtimeFnId, staticCellId, stringId, valueId } from "../ir/index.js";
 import type {
   BlockId,
   BlockKind,
@@ -21,6 +21,9 @@ import type {
   RuntimeFn,
   RuntimeFnId,
   Span,
+  StaticCell,
+  StaticCellId,
+  StringId,
   Symbol_,
   ValueId,
   WithStrings,
@@ -87,6 +90,24 @@ const runtimeRegistry = (): Runtime => {
   };
 };
 
+type Strings = {
+  readonly cellOf: (s: StringId) => StaticCellId;
+  readonly cells: () => readonly StaticCell[];
+};
+
+const stringCells = (): Strings => {
+  const cells: StringId[] = [];
+  return {
+    cellOf: (s) => {
+      const found = cells.indexOf(s);
+      if (found >= 0) return staticCellId(found);
+      cells.push(s);
+      return staticCellId(cells.length - 1);
+    },
+    cells: () => cells.map((s): StaticCell => ({ k: "string", s })),
+  };
+};
+
 type PreBlock = {
   readonly join: Param<LType>[];
   readonly insts: LInst[];
@@ -127,7 +148,7 @@ const unsupportedKind = (func: HFunc0): string | null => {
   }
 };
 
-const lowerFunc = (input: LowerInput, runtime: Runtime, func: HFunc0, errors: LowerError[]): LFunc => {
+const lowerFunc = (input: LowerInput, runtime: Runtime, strings: Strings, func: HFunc0, errors: LowerError[]): LFunc => {
   const notYet = (construct: string, span: Span): void => {
     errors.push({ k: "notYetImplemented", construct, span });
   };
@@ -197,6 +218,8 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, func: HFunc0, errors: Lo
           return constant(span, { op: "int", bits: 32, v: BigInt(a.n) });
         case "i1":
           return constant(span, { op: "int", bits: 1, v: a.b ? 1n : 0n });
+        case "string":
+          return constant(span, { op: "staticCell", cell: strings.cellOf(a.s) });
       }
     };
     const callRuntime = (name: string, args: readonly RtArg[], result: ValueId | null, span: Span): void => {
@@ -233,7 +256,7 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, func: HFunc0, errors: Lo
         case "number":
           return emit(inst.result, inst.span, { op: "valueConst", raw: numberBits(op.bits) });
         case "string":
-          return notYet("string constant", inst.span);
+          return emit(inst.result, inst.span, { op: "staticCell", cell: strings.cellOf(op.s) });
         case "machineInt": {
           const t = fromMachineOrJsL({ k: "machine", m: op.m });
           return t.k === "int" ? emit(inst.result, inst.span, { op: "int", bits: t.bits, v: op.v }) : undefined;
@@ -311,12 +334,13 @@ const lowerFunc = (input: LowerInput, runtime: Runtime, func: HFunc0, errors: Lo
 export const lowerModule = (input: LowerInput): Result<WithStrings<LModule>, readonly LowerError[]> => {
   const errors: LowerError[] = [];
   const runtime = runtimeRegistry();
+  const cells = stringCells();
   const funcs = input.module.funcs.map((f): LFunc | null => {
     if (f.stage === "speculated") {
       errors.push({ k: "notYetImplemented", construct: "speculated function", span: f.span });
       return null;
     }
-    return lowerFunc(input, runtime, f, errors);
+    return lowerFunc(input, runtime, cells, f, errors);
   });
   if (errors.length > 0) return err(errors);
   const strings = [...input.strings];
@@ -334,7 +358,7 @@ export const lowerModule = (input: LowerInput): Result<WithStrings<LModule>, rea
       shapes: input.module.shapes,
       icSites: input.module.icSites,
       layouts: [],
-      staticCells: [],
+      staticCells: cells.cells(),
       runtimeFns,
       externals: [],
       resumePoints: [],
