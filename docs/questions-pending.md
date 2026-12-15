@@ -6,6 +6,53 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### TC3a. `newTarget` between the generic and direct entries (D249, D212)
+
+D249 makes `f.generic`'s `newTarget` owned, while D212 gave `f.direct` a borrowed `newTarget`. Under D239 an owned value cannot pass into a borrowed parameter at a tail call, so every generic-to-direct tail call fails L10.
+
+- **A. `f.direct`'s `newTarget` is owned too.** Cost: every direct call passes an owned `newTarget` (a retain where the caller keeps it; usually `undefined`, which costs nothing).
+- **B. `f.generic` keeps `newTarget` borrowed** (an exception within D249). A JS tail call's `new.target` is always `undefined`, an immediate, so passing it through costs nothing. Cost: the generic entry's parameters are no longer uniformly owned.
+- **C. D239 lets an owned value pass into a borrowed parameter.** Cost: the owned value is never released, a leak.
+
+Recommendation: **B**.
+
+### TC3b. The closure operand of a JS tail call (D249, D239)
+
+The `jsGeneric` callee's closure stays borrowed in both entries (9.3), so `return f(n - 1)` with `f` loaded from a variable cannot be `musttail` under D239: the loaded closure is not one of the caller's own borrowed parameters.
+
+- **A. The closure is owned in both entries,** and the callee releases it. Cost: a retain of the closure on every call through a closure, and a release in the callee.
+- **B. Exempt the tail-call closure from D239,** with the callee keeping it alive. Cost: a special case in L10; something must still own the closure while the callee runs.
+
+Recommendation: **A**.
+
+### BI1. Generating `tsnc-intrinsics.d.ts` when intrinsics and runtime are one tsc project (FA4, D205)
+
+FA4 has `packages/intrinsics` import the layout table from `packages/runtime`, and D205 builds a cycle as one tsc project. The declaration file that runtime source compiles against is generated from the intrinsics table, which is in the same project.
+
+- **A. Commit the generated file** and diff-check it in `npm test`, as the census is checked. Cost: a generated file in git, and a regenerate step after table changes.
+- **B. Generate it from the TS sources before `tsc -b`,** by running the generator under Node's type stripping. Cost: a build step before `tsc -b`, and the generator must not need compiled output.
+- **C. Two tsc passes.** Cost: breaks FA4's single project.
+
+Recommendation: **A**.
+
+### PT2a. Which shim calls return the result enum, and how errno reaches JS errors (D272, D250)
+
+- **A. Every shim call returns `tsm_result`** (`OK`, `NOT_MAPPED`, `OS`, `NO_PROGRESS`, `INVALID`), with the errno in an out parameter when it is `OS`. CV completions carry `(token, result, int64 value, int32 errno)`, so the runtime builds Node-style errors (`code`, `errno`, `syscall`) from them. Cost: an out parameter on every call.
+- **B. The enum for page calls only;** the CV calls keep `-errno`. Cost: two error conventions in one shim (principle 7).
+- **C. D272's three values only,** folding the other cases into `OS` plus errno. Cost: `NO_PROGRESS` and `INVALID` become errno values that do not mean that.
+
+Recommendation: **A**.
+
+### NIX3a. The dynamic linker for an unwrapped clang with a nix glibc sysroot (D275, NIX1)
+
+An unwrapped clang links Linux executables with the conventional interpreter path (`/lib64/ld-linux-x86-64.so.2`), which does not exist on NixOS; the nix glibc's own loader must be named.
+
+- **A. The Toolchain carries `interpreter`,** and `link()` passes `-Wl,--dynamic-linker=<path>`. Cost: one field per toolchain entry.
+- **B. Derive it from the sysroot** (find `ld-linux-*.so.*` under it). Cost: a search by file-name pattern, which differs per architecture.
+- **C. Link Linux executables statically.** Cost: against D22's shared libraries by default, and glibc does not support static linking well (NSS, `dlopen`).
+
+Recommendation: **A**.
+
 ### PK1. The shape of the per-package check settings (D248)
 
 D248 puts race-check, order-check and strict-race settings per package in the package.json `tsm` field, both checks on by default. Field names and form are open.
