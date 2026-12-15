@@ -1,11 +1,12 @@
-import type { HirDiagnostic, HirRule, HirWhy, Where } from "./diagnostic.js";
-import type { FrameState, HBlock, HFunc, HFunc0, HFuncS, HInst, HModule, HOp, HTerm, HType, PrimSet, ResumeLink, StateSlot } from "./hir.js";
+import type { HirDiagnostic, HirFuncDiagnostic, HirModuleDiagnostic, HirRule, HirTable, HirWhy, Where } from "./diagnostic.js";
+import type { FrameState, HBlock, HFunc, HFunc0, HFuncS, HInst, HModule, HOp, HTerm, HType, Key, PrimSet, ResumeLink, StateSlot } from "./hir.js";
 import type { IntrinsicDef } from "./tables.js";
+import { assumptionStrings, contractStrings, heapLocStrings, propKeyStrings, shapeStrings } from "./tables.js";
 import { effectsOf, hasEmpty, isSubtype, isValidType, operandUses, resultType, satisfies, T_BOOLEAN } from "./hirTypes.js";
 import { PRIM_EMPTY } from "./hir.js";
 import type { Use } from "./hirTypes.js";
 import { blockId, cfgOf, dominates, intFits } from "./skeleton.js";
-import type { BlockId, Cfg, FrameStateId, ValueId } from "./skeleton.js";
+import type { BlockId, Cfg, FrameStateId, StringId, ValueId } from "./skeleton.js";
 
 type Def =
   | { readonly k: "param" }
@@ -16,6 +17,8 @@ type Point = { readonly block: BlockId; readonly index: number };
 
 const CONST_OPS: ReadonlySet<HOp["op"]> = new Set(["undefined", "null", "empty", "bool", "number", "string", "bigint", "machineInt"]);
 const CANONICAL_NAN = 0x7ff8_0000_0000_0000n;
+const nanSlot = (slot: StateSlot): boolean =>
+  slot.k === "const" && slot.c.op === "number" && isNanBits(slot.c.bits) && slot.c.bits !== CANONICAL_NAN;
 const isNanBits = (bits: bigint): boolean => (bits & 0x7ff0_0000_0000_0000n) === 0x7ff0_0000_0000_0000n && (bits & 0x000f_ffff_ffff_ffffn) !== 0n;
 const CALL_OPS: ReadonlySet<HOp["op"]> = new Set(["call", "construct", "callKnown", "superCall", "maybeDirectEval"]);
 
@@ -130,11 +133,11 @@ const isStrict = (f: HFunc): boolean => {
 
 export type VerifyContext = { readonly strings: readonly string[]; readonly intrinsics: readonly IntrinsicDef[] };
 
-export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): readonly HirDiagnostic[] => {
+export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): readonly HirFuncDiagnostic[] => {
   const { strings, intrinsics } = ctx;
-  const out: HirDiagnostic[] = [];
+  const out: HirFuncDiagnostic[] = [];
   const report = <R extends HirRule>(rule: R, why: HirWhy[R], where: Where, values: readonly ValueId[] = []): void => {
-    out.push({ rule, why, func: func.id, where, values } as HirDiagnostic);
+    out.push({ rule, why, at: { k: "func", func: func.id, where }, values } as HirFuncDiagnostic);
   };
   const blocks: readonly HBlock[] = func.graph.blocks;
   const n = blocks.length;
@@ -248,17 +251,23 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
   const states: readonly FrameState[] = func.stage === "speculated" ? func.frameStates : [];
   const stateOk = (st: FrameStateId): boolean => st >= 0 && st < states.length;
   const stateUses: { state: FrameStateId; at: Point; where: Where }[] = [];
+  const strOk = (s: StringId): boolean => s >= 0 && s < strings.length;
+  if (!strOk(func.name)) report("H21", "badString", { k: "func" });
+  if (func.stage === "speculated") {
+    func.frameStates.forEach((fs, i) => {
+      if (!fs.slots.flatMap(slotStrings).every(strOk)) report("H21", "badString", { k: "frameState", state: i as FrameStateId });
+    });
+    func.virtualObjects.forEach((vo) => {
+      if (!vo.fields.flatMap(slotStrings).every(strOk)) report("H21", "badString", { k: "func" });
+    });
+  }
   const exits: (ResumeLink | null)[] = blocks.map(() => null);
   const linkOk = (link: ResumeLink): boolean => module.generic[link.func]?.resumePoints[link.resume] !== undefined;
 
   const checkRefs = (op: HOp, where: Where): void => {
     const shapeOk = (s: number): boolean => s >= 0 && s < module.shapes.length;
-    const strOk = (s: number): boolean => s >= 0 && s < strings.length;
     const bad = (() => {
       switch (op.op) {
-        case "string":
-        case "bigint":
-          return !strOk(op.s);
         case "guardShape":
           return !op.shapes.every(shapeOk);
         case "slotLoad":
@@ -321,6 +330,7 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
       const where: Where = { k: "inst", block: b, index: i };
       const at = { block: b, index: i };
       checkRefs(inst.op, where);
+      if (!hOpStrings(inst.op).every(strOk)) report("H21", "badString", where);
       if ((resultType(inst.op, typeOf, intrinsics) === null) !== (inst.result === null)) report("H4", "resultPresence", where);
       if (inst.hint !== null && !isValidType(inst.hint)) report("H4", "badType", where);
       checkUses(operandUses(inst.op, intrinsics), at, where);
@@ -338,6 +348,7 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
         vo.fields.forEach((f) => slotValues(f, func).forEach((v) => checkUse(v, at, where)));
       }
       if (inst.op.op === "number" && isNanBits(inst.op.bits) && inst.op.bits !== CANONICAL_NAN) report("H20", "nanNotCanonical", where);
+      if (inst.op.op === "materialize" && inst.op.obj.fields.some(nanSlot)) report("H20", "nanNotCanonical", where);
       if (inst.op.op === "intrinsic" && intrinsics[inst.op.id]?.result?.k === "never" && !(i === blk.insts.length - 1 && blk.term.t === "unreachable"))
         report("H4", "neverFollow", where);
       if (inst.op.op === "machineInt" && !intFits(Number(inst.op.m.slice(1)), inst.op.v)) report("H4", "constRange", where);
@@ -625,7 +636,69 @@ const verifyFrameStates = (
 
 };
 
+const keyStrings = (k: Key): readonly StringId[] => (k.k === "name" ? [k.s] : []);
+
+export const hOpStrings = (op: HOp): readonly StringId[] => {
+  switch (op.op) {
+    case "string":
+    case "bigint":
+      return [op.s];
+    case "regexp":
+      return [op.pattern, op.flags];
+    case "templateObject":
+      return [...op.cooked.flatMap((c) => (c === null ? [] : [c])), ...op.raw];
+    case "getProp":
+    case "setProp":
+    case "deleteProp":
+    case "hasProp":
+    case "defineProp":
+    case "getSuper":
+    case "setSuper":
+      return keyStrings(op.key);
+    case "copyDataProperties":
+      return op.excluded.flatMap(keyStrings);
+    case "checkInit":
+    case "dynLookup":
+    case "dynStore":
+    case "dynThis":
+    case "dynTypeof":
+    case "dynDelete":
+    case "globalLoad":
+    case "globalStore":
+      return [op.name];
+    case "globalDeclare":
+      return op.decls.map((d) => d.name);
+    case "kill":
+      return op.target.k === "prop" ? keyStrings(op.target.key) : op.target.k === "global" ? [op.target.name] : [];
+    case "materialize":
+      return op.obj.fields.flatMap(slotStrings);
+    default:
+      return [];
+  }
+};
+
+const slotStrings = (s: StateSlot): readonly StringId[] => (s.k === "const" && s.c.op === "string" ? [s.c.s] : []);
+
+export const verifyHirStrings = (module: HModule, strings: readonly string[]): readonly HirModuleDiagnostic[] => {
+  const ok = (s: StringId): boolean => s >= 0 && s < strings.length;
+  const check = (table: HirTable, rows: readonly (readonly StringId[])[]): HirModuleDiagnostic[] =>
+    rows.flatMap((ids, index): HirModuleDiagnostic[] =>
+      ids.every(ok) ? [] : [{ rule: "H21", why: "badString", at: { k: "module", table, index }, values: [] }],
+    );
+  return [
+    ...check("files", module.files.map((f) => [f.path, f.package, f.version])),
+    ...check("bindings", module.bindings.map((b) => [b.name])),
+    ...check("shapes", module.shapes.map(shapeStrings)),
+    ...check("icSites", module.icSites.map((ic) => (ic.key === null ? [] : propKeyStrings(ic.key)))),
+    ...check("envLayouts", module.envLayouts.map((e) => e.slots.map((sl) => sl.name))),
+    ...check("evalContracts", module.evalContracts.map(contractStrings)),
+    ...check("assumptions", module.assumptions.map(assumptionStrings)),
+    ...check("heapLocs", module.heapLocs.map(heapLocStrings)),
+  ];
+};
+
 export const verifyHirModule = (module: HModule, ctx: VerifyContext): readonly HirDiagnostic[] => [
+  ...verifyHirStrings(module, ctx.strings),
   ...module.generic.flatMap((f) => verifyHir(module, f, ctx)),
   ...module.funcs.flatMap((f) => (f.stage === "speculated" ? verifyHir(module, f, ctx) : [])),
 ];

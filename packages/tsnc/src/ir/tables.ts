@@ -219,3 +219,49 @@ export type EnvLayout = {
   readonly id: EnvLayoutId;
   readonly slots: readonly { readonly binding: BindingId; readonly name: StringId }[];
 };
+
+export const propKeyStrings = (k: PropKey): readonly StringId[] => (k.k === "string" ? [k.s] : []);
+
+export const shapeStrings = (s: Shape): readonly StringId[] => [
+  ...(s.proto.k === "builtin" ? [s.proto.name] : []),
+  ...s.props.flatMap((p) => propKeyStrings(p.key)),
+  ...(s.origin.k === "tsType" ? [s.origin.typeName] : s.origin.k === "transition" ? [s.origin.key] : s.origin.k === "builtin" ? [s.origin.name] : []),
+];
+
+const allocSiteStrings = (a: AllocSiteRef): readonly StringId[] => (a.k === "builtin" ? [a.name] : []);
+const staticObjectStrings = (o: StaticObject): readonly StringId[] => (o.k === "builtin" ? [o.name] : []);
+
+export const contractStrings = (c: EvalContract): readonly StringId[] => [
+  ...c.scopes.flatMap((sc) => sc.bindings.map((b) => b.name)),
+  ...c.privateNames.map((p) => p.name),
+];
+
+export const assumptionStrings = (a: Assumption): readonly StringId[] => {
+  switch (a.fact.k) {
+    case "holderShape":
+      return staticObjectStrings(a.fact.holder);
+    case "globalValue":
+      return [a.fact.name];
+    case "builtinIntact":
+      return [a.fact.builtin];
+    case "varExtensionEmpty":
+      return [];
+  }
+};
+
+export const heapLocStrings = (h: HeapLoc): readonly StringId[] => {
+  switch (h.k) {
+    case "prop":
+      return [...allocSiteStrings(h.site), ...propKeyStrings(h.key)];
+    case "propAny":
+    case "elem":
+    case "box":
+      return allocSiteStrings(h.site);
+    case "global":
+      return [h.name];
+    case "capture":
+    case "moduleEnv":
+    case "globalAny":
+      return [];
+  }
+};
