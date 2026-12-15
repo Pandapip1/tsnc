@@ -1,6 +1,7 @@
 {
   "sources": {
     "files": [
+      "harness/test262/fingerprint.ts",
       "harness/test262/frontmatter.ts",
       "harness/test262/negative-gap.ts",
       "packages/tsnc/src/diagnostic.ts",
@@ -9,6 +10,14 @@
       "packages/tsnc/src/early-errors/index.ts",
       "packages/tsnc/src/early-errors/lexical.ts",
       "packages/tsnc/src/early-errors/modules.ts",
+      "packages/tsnc/src/early-errors/regexp/early-errors.ts",
+      "packages/tsnc/src/early-errors/regexp/identifiers.ts",
+      "packages/tsnc/src/early-errors/regexp/index.ts",
+      "packages/tsnc/src/early-errors/regexp/parser.ts",
+      "packages/tsnc/src/early-errors/regexp/properties.ts",
+      "packages/tsnc/src/early-errors/regexp/static-semantics.ts",
+      "packages/tsnc/src/early-errors/regexp/syntax.ts",
+      "packages/tsnc/src/early-errors/regexp/unicode.ts",
       "packages/tsnc/src/early-errors/semantics.ts",
       "packages/tsnc/src/early-errors/statements.ts",
       "packages/tsnc/src/early-errors/types.ts",
@@ -18,7 +27,8 @@
       "packages/tsnc/src/negative-codes.ts"
     ],
     "typescript": "6.0.3",
-    "sha256": "193a954a0ee4cb5ad6be683584883e9ef03dcc5b801919e63e16de1dc4d7a88c"
+    "test262": "527ac46de7d6e31679329d2b0f07e5f42168eead",
+    "sha256": "0ffcd0aca4842a865fbf2c2a537aaa08e08c5339e17385179e96568b9b089471"
   },
   "decisions": {
     "D145": "valid tests of proposals listed under 'Proposed language features' in test262's features.txt are correct rejections: positives.proposalRejections",
@@ -34,289 +44,8 @@
   ],
   "tests": 4842,
   "variants": 8989,
-  "rejected": 8948,
-  "gaps": [
-    {
-      "test": "test/language/expressions/import.meta/syntax/goal-script.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/expressions/import.meta/syntax/goal-script.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/global-code/export.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/global-code/export.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/global-code/new.target-arrow.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/global-code/new.target-arrow.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/global-code/new.target.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/global-code/new.target.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/global-code/return.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/global-code/return.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/module-code/instn-iee-err-not-found-as.js",
-      "variant": "module",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/module-code/instn-iee-err-not-found.js",
-      "variant": "module",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/module-code/instn-named-err-not-found-as.js",
-      "variant": "module",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/module-code/instn-named-err-not-found-dflt.js",
-      "variant": "module",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/module-code/instn-named-err-not-found.js",
-      "variant": "module",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/module-code/instn-star-err-not-found.js",
-      "variant": "module",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/await-using/syntax/await-using-not-allowed-at-top-level-of-script.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/await-using/syntax/await-using-not-allowed-at-top-level-of-script.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T1.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T1.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T10.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T10.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T2.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T2.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T3.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T3.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T4.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T4.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T5.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T5.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T6.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T6.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T7.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T7.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T8.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T8.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T9.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/return/S12.9_A1_T9.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/using/syntax/using-not-allowed-at-top-level-of-script.js",
-      "variant": "sloppy",
-      "codes": [
-        "TS2318"
-      ]
-    },
-    {
-      "test": "test/language/statements/using/syntax/using-not-allowed-at-top-level-of-script.js",
-      "variant": "strict",
-      "codes": [
-        "TS2318"
-      ]
-    }
-  ],
+  "rejected": 8988,
+  "gaps": [],
   "unownedTableCodes": [],
   "invalidMetadata": [],
   "positives": {
@@ -338,10 +67,12 @@
       "language/function-code",
       "language/statements/variable",
       "language/statements/function",
-      "annexB/language/global-code",
-      "annexB/language/function-code"
+      "language/statements/with",
+      "language/literals/numeric",
+      "language/literals/string",
+      "annexB/language"
     ],
-    "variants": 11027,
+    "variants": 12022,
     "falsePositives": [
       {
         "test": "test/language/statements/for-of/dstr/array-elem-init-in.js",

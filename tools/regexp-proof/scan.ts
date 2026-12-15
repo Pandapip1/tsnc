@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import ts from "typescript";
 import { earlyErrors } from "../../packages/tsnc/dist/src/early-errors/index.js";
+import type { SourceKind } from "../../packages/tsnc/dist/src/goal.js";
 import { suiteRevision, walk } from "./corpus.ts";
 
 const [suiteArgument, ...rest] = process.argv.slice(2);
@@ -18,16 +19,18 @@ const files = directories.flatMap((directory) => walk(join(suite, directory), (n
 type Result = { readonly path: string; readonly negative: boolean; readonly parser: readonly string[]; readonly errors: readonly string[] };
 
 const results: readonly Result[] = files.map((path) => {
-  const text = readFileSync(path, "utf8");
-  const meta = /\/\*---([\s\S]*?)---\*\//.exec(text)?.[1] ?? "";
+  const source = readFileSync(path, "utf8");
+  const meta = /\/\*---([\s\S]*?)---\*\//.exec(source)?.[1] ?? "";
   const negative = /negative:\s*\n(\s*\w+:.*\n)*?\s*phase:\s*parse/.test(meta);
   const flags = /flags:\s*\[([^\]]*)\]/.exec(meta)?.[1] ?? "";
-  const strict = flags.includes("onlyStrict") || flags.includes("module");
-  const file = ts.createSourceFile(flags.includes("module") ? "t.mjs" : "t.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const module = flags.includes("module");
+  const text = flags.includes("onlyStrict") ? `"use strict";\n${source}` : source;
+  const kind: SourceKind = module ? { goal: "module" } : { goal: "script", strictness: "spec" };
+  const file = ts.createSourceFile(module ? "t.mjs" : "t.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const parser = (ts.transpileModule(text, { fileName: file.fileName, reportDiagnostics: true, compilerOptions: { allowJs: true } }).diagnostics ?? []).map(
     (diagnostic) => `TS${diagnostic.code}`,
   );
-  const errors = parser.length > 0 ? [] : earlyErrors(file, { alwaysStrict: strict, allowJs: true }).map((error) => `${error.clause.id}: ${error.message} @${error.start}`);
+  const errors = parser.length > 0 ? [] : earlyErrors(file, kind).map((error) => `${error.clause.id}: ${error.message} @${error.start}`);
   return { path: relative(suite, path), negative, parser, errors };
 });
 
