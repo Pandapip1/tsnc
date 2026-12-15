@@ -75,7 +75,7 @@ drop_queue() {
 
 job="9200-tsnc-merge-$(printf '%s' "$branch" | tr -c 'A-Za-z0-9\n' '-' | tr 'A-Z' 'a-z' | cut -c1-40)"
 {
-  printf '#!/bin/sh\n# QD_MEM_MB=3000\n# QD_THREADS=4\n# QD_EST_MIN=3\n# QD_LIMIT_MIN=15\nset -eu\n'
+  printf '#!/bin/sh\n# QD_MEM_MB=3000\n# QD_THREADS=4\n# QD_EST_MIN=3\n# QD_LIMIT_MIN=15\n# QD_PAUSE=rerun\nset -eu\n'
   printf 'remote=%s\nqueue=%s\ncommit=%s\n' "$(sq "$test_remote")" "$(sq "$queue")" "$commit"
   cat "$here/job.sh"
 } > "$work/job.sh"
