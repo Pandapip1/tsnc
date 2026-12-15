@@ -1,0 +1,28 @@
+{
+  "name": "tsnc-intrinsics",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The tsnc:intrinsics table and its Node implementation on a simulated heap",
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    "./def": "./dist/src/def.js",
+    "./table": "./dist/src/table.js",
+    "./declarations": "./dist/src/declarations.js",
+    "./node": "./dist/src/node.js",
+    "./heap": "./dist/src/heap.js",
+    "./rcword": "./dist/src/rcword.js",
+    "./memory": "./dist/src/memory.js",
+    "./tsnc-intrinsics.d.ts": "./dist/tsnc-intrinsics.d.ts"
+  },
+  "files": [
+    "dist/src",
+    "dist/tsnc-intrinsics.d.ts"
+  ],
+  "scripts": {
+    "generate": "node dist/src/gen.js"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
+}
