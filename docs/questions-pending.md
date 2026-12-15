@@ -6,6 +6,16 @@ Answered earlier and removed: CS1 to CS12, IG1 to IG5 and EE1 (DESIGN.md D115 to
 
 ## Open
 
+### TC3. How JS-to-JS tail calls keep D97 under TC2 (D239)
+
+From U1c. The generic entry takes `this`, `newTarget` and `a0` to `a3` borrowed (9.3, D61). Under TC2 (D239) a tail call may pass to a borrowed parameter only one of the caller's own borrowed parameters, passed through. So `return f(n - 1)` cannot be `musttail` (its argument is a new owned value), and neither can a plain call whose `this` and `newTarget` are a fresh `undefined`. Lowering these as "invoke, then return" would be a fallback, which D97 forbids.
+
+- **A. The generic convention takes `this`, `newTarget` and `a0` to `a3` owned,** and the callee releases them. Cost: every call through a closure transfers ownership (a retain where the caller keeps the value); the callee's releases move into the generic entry.
+- **B. A second generic entry with owned parameters,** used only as the target of tail calls. Cost: a third JS entry per function, and closures carry two code pointers.
+- **C. Accept calls that are not proper tail calls** where TC2 forbids `musttail`. Cost: unbounded tail recursion fails (D97); a fence that needs the user's explicit OK.
+
+Recommendation: **A**.
+
 ### RC5. The type of the rcword in D204
 
 D204 says `storeRcword(ref, raw)`. U1f built `loadRcword(ref): i64` and `storeRcword(ref, i64)`, because the rcword is an integer bit field (count, site id, flags; 3.2) and `raw` is an address.
