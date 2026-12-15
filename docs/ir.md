@@ -263,8 +263,10 @@ type HFunc = {
   id: FuncId;
   name: StringId;
   kind: FuncKind;
-  params: Param<HType>[];          // [closure, this, newTarget, ...declared params]; see 4.5
+  params: Param<HType>[];          // [closure, this, newTarget, ...declared params]; see 4.5. A direct-only function: [...captures, ...declared params]
   restParam: boolean;
+  entries: "both" | "direct";      // D219: "direct" for a direct-only function, which has no generic entry and is never a JS value
+  result: HType | null;            // value for "both"; a direct-only function's result type, null when it returns nothing
   graph: Graph<PhiJoin<HType>, HInst, HTerm, { handler: BlockId | null }>;
   frameStates: FrameState[];       // section 4.6
   virtualObjects: VirtualObject[]; // section 4.6
@@ -359,6 +361,8 @@ type HOp =
   | { op: "globalLoad"; name: StringId; typeofContext: boolean }
   | { op: "globalStore"; name: StringId; val: ValueId; strict: boolean }
   | { op: "globalDeclare"; decls: GlobalDecl[] }                     // GlobalDeclarationInstantiation
+  | { op: "globalLexLoad"; binding: BindingId }                      // D222: a script-level let/const/class; value or empty, then checkInit
+  | { op: "globalLexStore"; binding: BindingId; val: ValueId }       // D222: initialisation, or a write after globalLexLoad and checkInit
   // iteration
   | { op: "getIterator"; obj: ValueId; async: boolean }              // → iterRecord
   | { op: "iterNext"; rec: ValueId; arg: ValueId | null }            // → iterator result object (checked to be an object)
@@ -383,6 +387,7 @@ type HOp =
   | { op: "elemStore"; arr: ValueId; index: ValueId; val: ValueId; kind: ElemKind; state: FrameStateId }
   | { op: "arrayLength"; arr: ValueId }
   | { op: "stringLength"; s: ValueId } | { op: "stringConcat"; a: ValueId; b: ValueId }
+  | { op: "callDirect"; func: FuncId; args: ValueId[] }            // D219: a call of a direct-only function; args and result typed by its signature
   | { op: "callKnown"; func: FuncId; closure: ValueId; thisArg: ValueId; args: ValueId[]; assumes: AssumptionId[] }
   | { op: "kill"; target: KillTarget }                                // D71 (section 16)
   | { op: "materialize"; obj: VirtualObject }                        // escape analysis: object rebuilt only on deopt paths
@@ -444,6 +449,8 @@ Effects and results:
 | boxNew, envNew, dynEnvNew | box / env / dynEnv | | | x | | | |
 | boxLoad, envLoad | value | | | | e | | |
 | boxStore, envStore | none | | | | | e | |
+| globalLexLoad | value or empty | | | | e | | |
+| globalLexStore | none | | | | | e | |
 | checkInit | the operand, refined to exclude empty | x | | | | | |
 | dynLookup, dynStore, dynThis, dynTypeof, dynDelete | value / none | x | x | x | * | * | |
 | globalLoad, globalStore, globalDeclare | value / none | x | x | x | * | * | |
@@ -462,6 +469,7 @@ Effects and results:
 | arrayLength, stringLength | int32 or double | | | | o | | |
 | stringConcat | string | | | x | | | |
 | callKnown | value | x | x | x | * | * | |
+| callDirect | the callee's result, none when it is null | x | x | x | * | * | |
 | kill | none | | | | | the target location (stores `empty`, drops the old value) | |
 | materialize | object | | | x | | | |
 | caught, resumed | value | | | | | | |
@@ -473,7 +481,7 @@ Effects and results:
 ```ts
 type HTerm =
   | { t: "jump"; edge: HEdge }
-  | { t: "branch"; cond: ValueId; then: HEdge; else: HEdge }         // cond: boolean
+  | { t: "branch"; cond: ValueId; then: HEdge; else: HEdge }         // cond: boolean, or machine i1 in an intrinsic-using module (D218)
   | { t: "switch"; on: ValueId; cases: { lit: ValueId; edge: HEdge }[]; dflt: HEdge } // strict equality on constants only
   | { t: "return"; v: ValueId }
   | { t: "throw"; v: ValueId }
@@ -511,8 +519,13 @@ type BindingHome =
   | { k: "box" }                                          // captured and assigned after capture, or in a contract (D58)
   | { k: "captured"; index: number }                      // captured, never assigned after capture: copied into the closure
   | { k: "env"; layout: EnvLayoutId; slot: number }       // module bindings (live imports and exports)
-  | { k: "global" };                                      // script-level var/function: global object properties
+  | { k: "global" }                                       // script-level var/function: global object properties
+  | { k: "globalLexical" };                               // D222: script-level let/const/class, in the realm's global lexical environment
 ```
+
+A script-level `let`, `const` or `class` (D222) lives in the realm's global lexical environment, shared by every script of the realm and not a property of the global object. The declaring script's `globalDeclare` lists it with `fn: null`; its declaration initialises it with `globalLexStore`; every read is `globalLexLoad` followed by `checkInit`, and every write is `globalLexLoad`, `checkInit`, then `globalLexStore`, so TDZ is checked wherever the binding is reached, in any function of the module. Other scripts reach it by name through `globalLoad`/`globalStore`, which resolve the global lexical environment before the global object, as ECMA-262's global environment record does.
+
+A self- or mutually recursive function declaration (D220) cannot be copied into its own flat closure, since its value does not exist when the closure is made. Its binding has home `box`: the declaring function's prologue makes the box with `boxNew` of `empty`, creates the closures, each capturing the boxes it names, and then stores each closure into its box. A function declaration is recursive when it lies on a cycle of the "names in its own body" relation among the function declarations of one function body (itself included); every function of that body that names it captures its box. Reads are `boxLoad` then `checkInit`.
 
 Closures are flat (D52): `closure { func, captures }` copies each captured value into the function object. A captured binding that is never assigned after it is captured is copied by value (`captured`). A captured binding that is assigned after capture lives in a box, and the box is what gets captured; all reads and writes go through `boxLoad`/`boxStore`. TDZ for a boxed `let`/`const`/`class` is a box holding `empty`, checked with `checkInit`.
 
@@ -523,6 +536,8 @@ Environment records (`envNew`) exist only for module scopes: an exporting module
 Dynamic scopes: `with (o)` creates `dynEnvNew { kind: "with", obj: ToObject(o) }`; a sloppy function that contains a direct-eval site creates `dynEnvNew { kind: "varExtension" }` lazily populated by eval code that declares `var`s. Every identifier reference that a dynamic scope may shadow becomes `dynLookup`/`dynStore` with `fallback` naming the static binding, so the lookup order is decided at run time and the static binding is used when the dynamic scope does not have the name. Identifier references that no dynamic scope can shadow stay static.
 
 `this`, `new.target`, `super`, `arguments`: arrow functions capture them as ordinary captures from the enclosing non-arrow function. `arguments` is `argumentsObject`; in sloppy functions with simple parameter lists it is mapped: the parameters it maps are forced into boxes, and the arguments object holds those boxes, so the alias is real and not emulated.
+
+Direct-only functions (D219, NC1): a function declaration in a module that imports `tsnc:intrinsics`, whose parameter or return annotations name a machine type or `Cell<K>`, gets `entries: "direct"`: it has only a direct entry, its parameters and result are typed from the annotations (machine, cell or `value`), and it is never a JS value: no `closure` names it, and its name may only appear as a callee, where each call is `callDirect`. Its free variables are lambda-lifted (D241): every binding of an enclosing function it reads (parameters, `let`/`const`/`var` locals, and JS function declarations, whose closures are passed as values), directly or through the direct-only functions it calls, becomes a leading parameter (in source order of the declarations), and each caller passes the binding's current value. These bindings are the function's `captures`. Assigning one inside the direct-only function is a D126 error while NC2 (how such a write reaches the enclosing binding) is open. A direct-only sibling is never a value: naming one is a `callDirect`. It needs no box to be recursive, so D220 applies only to JS functions.
 
 Generators and async functions are HIR functions with `kind: generator | async`; the suspension points are `yield`/`await` terminators. The coroutine frame does not exist in HIR.
 
@@ -578,7 +593,7 @@ The verifier is a pure function `verifyHir(module, func) → Diagnostic[]`. Each
 | H2 | Every use is dominated by its definition; a phi's incoming value is a use at the end of the named predecessor. |
 | H3 | Every phi sits in the block's `join` (never among instructions); its `incoming` list has exactly one entry per predecessor edge, in predecessor order, each a subtype of the phi type; a block with one predecessor has no phis. |
 | H4 | Every operand has the type the op table requires; every result has the type the table gives. |
-| H5 | `branch.cond` is boolean; `switch` cases are distinct constants. |
+| H5 | `branch.cond` is boolean, or `machine i1` in a function compiled from a module that imports `tsnc:intrinsics` (D218); `switch` cases are distinct constants. |
 | H6 | A handler block has no phis, starts with `caught`, is not the entry block and is not the target of any normal edge; `caught` appears nowhere else. |
 | H7 | A handler sees only values defined in blocks that dominate the start of every block whose handler it is. |
 | H8 | `yield` appears only in generators; `await` only in async functions, async generators and modules with top-level await; their target blocks have no phis, start with `resumed`, and are not handlers; `resumed` appears nowhere else. |
@@ -587,14 +602,16 @@ The verifier is a pure function `verifyHir(module, func) → Diagnostic[]`. Each
 | H11 | Every frame state satisfies section 4.6: its slot count equals the resume point's `live` count; every slot's value is available at every use of the state; no W or J instruction lies between the state's resume point image and the guard (checked by the "current resume point" dataflow). |
 | H12 | `outer` chains are acyclic and end in a state of the function being verified; a `callResult` slot appears exactly once in every outer frame and never in the innermost frame, and the outer frame's resume point is the one right after the inlined call. |
 | H13 | Values of type `cell` appear only in functions compiled from modules that import `tsnc:intrinsics`, and never flow into JS ops or typed HIR ops; only an intrinsic's `ref` parameter, a phi or a frame state may take one (D157). Values of type `machine` appear only in functions compiled from modules that import `tsnc:intrinsics`, and never flow into JS ops; the one exception is a `finally` completion tag (section 7.4), which is an `i32` constant or phi used only by `switch` terminators and phis. |
-| H14 | Every binding with home `ssa` has no `boxNew`/`envStore` for it, and no binding named by a contract has home `ssa` or `captured`. |
-| H15 | The function is closed: every `closure` names an existing function whose capture count equals `captures.length`. |
+| H14 | Every binding with home `ssa` has no `boxNew`/`envStore` for it, no binding named by a contract has home `ssa` or `captured`, and `globalLexLoad`/`globalLexStore` name only bindings with home `globalLexical` (D222). |
+| H15 | The function is closed: every `closure` names an existing function with `entries: "both"` whose capture count equals `captures.length`; every `callDirect` names an existing function with `entries: "direct"` (D219). |
 | H16 | No block is unreachable from the entry (unreachable blocks are deleted by the pass that made them, not by a later cleanup). |
 | H17 | No operand of a JS op (generic or speculated) has `empty` in its type; only `checkInit`, `isEmpty`, `forInNext`'s consumers, `boxStore`/`envStore`/`boxNew`, phis and frame states may carry it. The `empty` constant never reaches a JS op: a test for `empty` is `isEmpty` (D158). |
 | H18 | (D55) For every instruction with `assumes` containing `a`: on every path to it, a `guardAssumption a` comes after the function entry (when `a` can be broken before the entry) and after the last instruction that can break `a` (its invalidation set, section 11.4); no `guardAssumption a` exists where neither holds. |
 | H19 | (D71) Every `kill` target is outside the future-read set right after the `kill` (section 16); the verifier recomputes that set independently of the pass that placed the kill. |
 | H20 | (D99, section 21.14) A `number` constant, including one in a frame-state slot, a virtual-object slot or a `materialize`'s fields, whose bits are a NaN is the canonical quiet NaN. |
 | H21 | (D128) Every `StringId` in a HIR module is in the global string table passed beside the module: in the tables, a `SourceFile`'s `path`, `package` and `version`; a binding's name; a shape's builtin prototype name, string property keys and origin names; an IC site's string key; an env layout slot's name; an eval contract's binding and private names; an assumption's builtin or global name; a heap location's builtin site name, string key or global name (each reported once per table row, at the module); in each function, its name, every `StringId` an op names (constants, regexp parts, template strings, name keys, binding and global names, string constants in a `materialize`'s fields) and string constants in frame-state and virtual-object slots (reported at the function). |
+| H22 | (D228) An `intrinsic` whose row lowers to an unbox template (`unboxInt32`, `unboxF64`, `unboxBool`, `unboxRef`) is dominated by a `branch` on an intrinsic whose row lowers to the matching `tagTest` on the same operand, on every path (L5's "proven tag" dataflow over the then-edge of each such branch; `int32` and `double` imply `number`); an `unboxRef` also needs its kinds proven, which only an unbox of every cell kind is until a kind test row exists. A type never proves a tag in HIR, since LIR's `value` would not keep that proof. |
+| H23 | (D219) A function with `entries: "both"` has result `value` and only JS (or captured box) parameters; a function with `entries: "direct"` is `kind: normal`, compiled from a module that imports `tsnc:intrinsics`, and its parameters and result are machine, cell or JS types (D240). A `callDirect` passes exactly the callee's parameter count, each argument of its parameter's type (H4), and a `return` gives a value of the function's result type, `undefined` when the result is null (H4). |
 
 H16 matters for principle 2: a pass leaves its output fully valid, so no "cleanup" pass ever has to run after it.
 
@@ -624,7 +641,7 @@ heapLocs []
 
 generic
 
-func fn0 stage=generic name=s"f" kind=normal(strict=true thisMode=strict constructorKind=none) restParam=false captures=[] span=@0:0..60 {
+func fn0 stage=generic name=s"f" kind=normal(strict=true thisMode=strict constructorKind=none) restParam=false captures=[] entries=both result=value span=@0:0..60 {
   params (%0: js(prims={} obj=callable), %1: value, %2: value, %3: value)
   resumePoints [
     (id=r0 block=b0 after=0 live=[%3])
@@ -643,7 +660,7 @@ b2: handler=none
 
 funcs
 
-func fn0 stage=speculated name=s"f" kind=normal(strict=true thisMode=strict constructorKind=none) restParam=false captures=[] span=@0:0..60 {
+func fn0 stage=speculated name=s"f" kind=normal(strict=true thisMode=strict constructorKind=none) restParam=false captures=[] entries=both result=value span=@0:0..60 {
   params (%0: js(prims={} obj=callable), %1: value, %2: value, %3: value)
   frameStates [
     (id=fs0 func=fn0 resume=r0 slots=[value(v=%3)] outer=none)
@@ -1005,6 +1022,8 @@ A pure pass over each source file computes, for every binding: its kind, whether
 | Condition | Home |
 |---|---|
 | script-level `var`/`function` in sloppy or strict scripts | global |
+| script-level `let`/`const`/`class` | globalLexical (D222) |
+| function declaration on a cycle of references among the function declarations of one body (D220) | box |
 | module top-level binding that is exported or imported | env (module env) |
 | in some eval contract as the frontend builds it (every name in scope at the site) | box (D58); section 8 step 5 narrows contracts (D72) and the boxes that no longer escape become SSA again |
 | captured and assigned after capture, or a mapped parameter | box |
@@ -1054,12 +1073,13 @@ A pure pass over each source file computes, for every binding: its kind, whether
 | `import("m")` | `dynamicImport` |
 | top-level `await` | the module function has `topLevelAwait: true` and is async |
 | `debugger` | nothing |
+| a CommonJS file (D221) | the top-level function is Node's wrapper body: `kind: normal` (strict by D147's rules), declared parameters `exports, require, module, __filename, __dirname`, its top-level declarations are function locals, and top-level `return` is an ordinary return; `require` is an ordinary parameter (loading other modules through it is U10) |
 | calls in tail position (strict) | `tailCall` terminator |
 | `import { f } from "tsnc:intrinsics"` + `f(...)` | `intrinsic` (D8) |
 
 ### 7.3 Hints
 
-Each instruction that reads a value whose TS type is known gets `hint`. Hints come from the checker (`checker.getTypeAtLocation`) mapped to `HType`: `number` → `{int32, double}`, a `number` the checker proves integer-valued from literal types → `{int32}`, `string` → `{string}`, an interface or class type → `obj: shapes [predicted]` once U3 predicts shapes, and until then `obj: anyObject` with 4.1's `array` and `callable` facts where the TS type says so (D259), unions → joins, `any`/`unknown` → no hint. D28's own inference (section 8) adds hints where TS has none.
+Each instruction that reads a value whose TS type is known gets `hint`. Hints come from the checker (`checker.getTypeAtLocation`) mapped to `HType`: `number` → `{int32, double}`, a `number` the checker proves integer-valued from literal types → `{int32}`, `string` → `{string}`, an interface or class type → `obj: shapes [predicted]` once U3 predicts shapes, and until then `obj: anyObject` with 4.1's `array` and `callable` facts where the TS type says so (D259), unions → joins, `any`/`unknown` → no hint. `{}`, `Object` and every object type that a primitive is assignable to (an interface whose members all exist on primitives) → every primitive kind plus `anyObject` (D224). Reads of `globalLexical` and `box` bindings carry the hint on their load and on its `checkInit`. D28's own inference (section 8) adds hints where TS has none.
 
 ### 7.4 `finally` and completion records
 
@@ -1944,7 +1964,7 @@ type BindingId = Brand<number, "BindingId">;
 
 ### 21.5 Binding links (D99)
 
-`boxNew`, `envNew` slots and `ContractBinding` carry `binding: BindingId` (globals carry their name). `HFuncBase` gains `captures: BindingId[]`, so H15 checks `closure.captures.length === captures.length` of the target.
+`boxNew`, `envNew` slots and `ContractBinding` carry `binding: BindingId` (globals carry their name). `HFuncBase` gains `captures: BindingId[]`, so H15 checks `closure.captures.length === captures.length` of the target. For a function with `entries: "direct"` (D219), `captures` lists its lifted bindings (D241), which arrive as its leading parameters; no closure carries them.
 
 ### 21.6 Intrinsic modules and the machine constant (D99)
 
@@ -1952,7 +1972,7 @@ type BindingId = Brand<number, "BindingId">;
 type SourceFile = { id: FileId; path: StringId; importsIntrinsics: boolean; package: StringId; version: StringId };  // package name and version for mangling and symbol versions (13.6)
 ```
 
-H13 and L11 check the function's `span.file`. A new HIR op, `{ op: "machineInt"; m: "i1" | "i8" | "i16" | "i32" | "i64"; v: bigint }`, makes machine constants, including the `finally` tag. It is pure. A `machineInt` fits its width: 0 or 1 for `i1` (D197), the signed range for `i8` and up (D166); checked under H4 `constRange`. An intrinsic whose result is `{ k: "never" }` does not return (D201): its call has no result value, and it is the last instruction of its block, followed by `unreachable` in HIR and `trap` in LIR (checked under H4 and L4).
+H13 and L11 check the function's `span.file`. `SourceFile.path` is the file's path relative to its package root, so HIR text does not depend on the build directory, and a file's top-level function is named `""` (empty), so its symbol carries the module path once (D223). A new HIR op, `{ op: "machineInt"; m: "i1" | "i8" | "i16" | "i32" | "i64"; v: bigint }`, makes machine constants, including the `finally` tag; a numeric literal (optionally negated) whose checker type is one of `tsnc:intrinsics`'s machine integer types, as in `1 as i32`, becomes one, and a literal that is not an integer of that width is an error (D217). It is pure. A `machineInt` fits its width: 0 or 1 for `i1` (D197), the signed range for `i8` and up (D166); checked under H4 `constRange`. An intrinsic whose result is `{ k: "never" }` does not return (D201): its call has no result value, and it is the last instruction of its block, followed by `unreachable` in HIR and `trap` in LIR (checked under H4 and L4).
 
 ### 21.7 Effects relative to HIR₀ (D99, D129, D160)
 
