@@ -16,6 +16,7 @@ Not running yet: no compiled output.
 
 Questions in docs/questions-pending.md, each with options and a recommendation:
 
+- TC3a, TC3b tail-call ownership of newTarget and the closure; BI1 the generated intrinsics declarations; PT2a the shim's result enum and errno; NIX3a the dynamic linker with a nix sysroot.
 - PK1 to PK3 per-package check settings, reporting and conformance runs (D248).
 - CV9 the shape of a helper subpackage (D251, D252).
 - ND2 to ND7 synchronous non-determinism (D246).
