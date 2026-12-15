@@ -712,7 +712,11 @@ const declareFunc = (ctx: Ctx, f: LFunc): llvm.Function => {
   return fn;
 };
 
-export const emitObject = (input: EmitInput, target: Target): Result<Emitted, readonly EmitError[]> => {
+const withModule = <T>(
+  input: EmitInput,
+  target: Target,
+  finish: (module: llvm.Module, machine: llvm.TargetMachine, ir: string) => T,
+): Result<T, readonly EmitError[]> => {
   const machine = createTargetMachine(target);
   const context = new llvm.LLVMContext();
   const module = new llvm.Module(input.module.files[0] === undefined ? "tsnc" : (input.strings[input.module.files[0].path] ?? "tsnc"), context);
@@ -727,10 +731,15 @@ export const emitObject = (input: EmitInput, target: Target): Result<Emitted, re
     if (ctx.errors.length > 0) return err(ctx.errors);
     const ir = module.print();
     if (llvm.verifyModule(module)) throw new Error(`llvm emission internal error: LLVM's verifier rejects the module\n${ir}`);
-    return ok({ ir, object: machine.emitToBuffer(module, llvm.CodeGenFileType.Object) });
+    return ok(finish(module, machine, ir));
   } finally {
     module.dispose();
     context.dispose();
     machine.dispose();
   }
 };
+
+export const emitIr = (input: EmitInput, target: Target): Result<string, readonly EmitError[]> => withModule(input, target, (_module, _machine, ir) => ir);
+
+export const emitObject = (input: EmitInput, target: Target): Result<Emitted, readonly EmitError[]> =>
+  withModule(input, target, (module, machine, ir) => ({ ir, object: machine.emitToBuffer(module, llvm.CodeGenFileType.Object) }));
