@@ -80,7 +80,8 @@ export type LopTemplate =
   | { readonly op: "storeRawOwned"; readonly ptr: ArgIndex; readonly offset: number; readonly val: ArgIndex }
   | { readonly op: "boxInt32" | "boxF64" | "boxBool" | "boxRef" | "unboxInt32" | "unboxF64" | "unboxBool" | "loadShape"; readonly a: ArgIndex }
   | { readonly op: "unboxRef"; readonly a: ArgIndex; readonly kinds: readonly CellKind[] }
-  | { readonly op: "tagTest"; readonly a: ArgIndex; readonly test: TagTest };
+  | { readonly op: "tagTest"; readonly a: ArgIndex; readonly test: TagTest }
+  | { readonly op: "kindTest"; readonly a: ArgIndex; readonly kinds: readonly CellKind[] };
 
 export type IntrinsicLowering =
   | { readonly k: "lop"; readonly template: LopTemplate }
@@ -122,3 +123,4 @@ export const TRUE_BITS = FALSE_BITS | 1n;
 export const UNDEFINED_BITS = OTHER_TAG | UNDEFINED_TAG;
 export const CANONICAL_NAN_BITS = 0x7ff8_0000_0000_0000n;
 export const CANONICAL_NAN32_BITS = 0x7fc0_0000n;
+export const SHAPE_KIND_OFFSET = 16n;

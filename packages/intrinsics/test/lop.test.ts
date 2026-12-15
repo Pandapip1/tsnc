@@ -1,7 +1,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type { IntrinsicDef, IntrinsicResult, LTypeTemplate } from "../src/def.js";
-import { paramConv, paramType } from "../src/def.js";
+import { CELL_KINDS, paramConv, paramType, SHAPE_KIND_OFFSET } from "../src/def.js";
 import { SimHeap } from "../src/heap.js";
 import { SimMemory } from "../src/memory.js";
 import { count, siteId } from "../src/rcword.js";
@@ -51,6 +51,7 @@ const indices = (def: IntrinsicDef): readonly number[] => {
     case "unboxRef":
     case "loadShape":
     case "tagTest":
+    case "kindTest":
       return [t.a];
   }
 };
@@ -64,7 +65,7 @@ describe("lop rows", () => {
     assert.equal(GROUPS.memory.length, 4 * 2);
     assert.equal(GROUPS.pointers.length, 2);
     assert.equal(GROUPS.tagging.length, 8 + 6);
-    assert.equal(GROUPS.references.length, Object.keys(KIND_SETS).length * 5);
+    assert.equal(GROUPS.references.length, Object.keys(KIND_SETS).length * 6);
   });
 
   test("names follow <op><bits>, <op><From>To<To> and the f prefix", () => {
@@ -91,7 +92,7 @@ describe("lop rows", () => {
         assert.equal(paramConv(p), "owned", d.name);
       }
       if (t.op === "storeRaw") assert.equal(d.result, null, d.name);
-      if (t.op === "icmp" || t.op === "fcmp" || t.op === "tagTest") assert.deepEqual(d.result, { k: "machine", m: "i1" }, d.name);
+      if (t.op === "icmp" || t.op === "fcmp" || t.op === "tagTest" || t.op === "kindTest") assert.deepEqual(d.result, { k: "machine", m: "i1" }, d.name);
       if (t.op === "iarith" || t.op === "farith") d.params.forEach((p) => assert.deepEqual(p, d.result, d.name));
     });
   });
@@ -99,7 +100,7 @@ describe("lop rows", () => {
   test("only memory and header rows read or write, and none throws", () => {
     INTRINSICS.filter((d) => d.lower.k === "lop").forEach((d) => {
       const t = d.lower.k === "lop" ? d.lower.template.op : null;
-      assert.equal(d.effects.reads, t === "loadRaw" || t === "loadRawOwned" || t === "loadShape", d.name);
+      assert.equal(d.effects.reads, t === "loadRaw" || t === "loadRawOwned" || t === "loadShape" || t === "kindTest", d.name);
       assert.equal(d.effects.writes, t === "storeRaw" || t === "storeRawOwned", d.name);
       assert.equal(d.effects.throws || d.effects.allocates, false, d.name);
     });
@@ -300,6 +301,20 @@ describe("Node build of tagging, references and C rows (D198, D199, D201)", () =
     assert.equal(f("unboxRefObject")(cell), cell);
     assert.equal(f("loadShapeObject")(cell), 0x5_0000n);
     assert.throws(() => f("boxRefObject")(cell + 8n), RangeError);
+  });
+
+  test("a kind test reads the kind byte at the start of the shape's body (AB4)", () => {
+    const shape = heap.memory.map(32);
+    heap.memory.store(shape + SHAPE_KIND_OFFSET, 1, BigInt(CELL_KINDS.indexOf("stringRope")));
+    const cell = heap.memory.map(32);
+    heap.setRcWord(cell, { count: count(1n), site: siteId(7), colour: "black", buffered: false, static: false });
+    heap.setShape(cell, shape);
+    assert.equal(f("isKindString")(cell), 1);
+    assert.equal(f("isKindStringRope")(cell), 1);
+    assert.equal(f("isKindStringFlat8")(cell), 0);
+    assert.equal(f("isKindObject")(cell), 0);
+    heap.memory.store(shape + SHAPE_KIND_OFFSET, 1, BigInt(CELL_KINDS.length));
+    assert.throws(() => f("isKindObject")(cell), RangeError);
   });
 
   test("storeRef moves the reference into raw memory and loadRef retains it (D167, D199)", () => {

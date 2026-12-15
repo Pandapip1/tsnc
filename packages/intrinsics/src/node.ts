@@ -1,5 +1,5 @@
 import type { ConvOp, FCmpOp, IArithOp, ICmpOp, IntrinsicDef, LTypeTemplate, LopTemplate, MachineOrJs, MachineType, TagTest } from "./def.js";
-import { BOOL_TAG, CANONICAL_NAN_BITS, DOUBLE_OFFSET, NUMBER_TAG, OTHER_TAG, paramType, UNDEFINED_TAG } from "./def.js";
+import { BOOL_TAG, CANONICAL_NAN_BITS, CELL_KINDS, DOUBLE_OFFSET, NUMBER_TAG, OTHER_TAG, paramType, SHAPE_KIND_OFFSET, UNDEFINED_TAG } from "./def.js";
 import type { SimHeap } from "./heap.js";
 import { CELL_ALIGN, MIN_CELL, bitsF32, bitsF64, f32Bits, f64Bits, type Bytes } from "./memory.js";
 
@@ -401,6 +401,12 @@ const lop = (def: IntrinsicDef, t: LopTemplate, heap: SimHeap): NodeFn => {
       return (v) => expect("cell", toBits({ k: "js" }, v));
     case "loadShape":
       return (c) => heap.shape(toBits({ k: "cell" }, c));
+    case "kindTest":
+      return (c) => {
+        const kind = CELL_KINDS[Number(heap.memory.load(heap.shape(toBits({ k: "cell" }, c)) + SHAPE_KIND_OFFSET, 1))];
+        if (kind === undefined) throw new RangeError("the shape's kind byte names no cell kind");
+        return i1(t.kinds.includes(kind));
+      };
   }
 };
 

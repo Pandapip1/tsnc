@@ -23,6 +23,7 @@ export const templateConsumes = (t: LopTemplate): readonly ArgIndex[] => {
     case "loadShape":
     case "unboxRef":
     case "tagTest":
+    case "kindTest":
       return [];
   }
 };

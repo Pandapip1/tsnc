@@ -25,6 +25,7 @@ export const fillLop = (template: LopTemplate, args: readonly ValueId[]): LOp =>
     case "loadShape":
     case "unboxRef":
     case "tagTest":
+    case "kindTest":
       return { ...template, a: v(template.a) };
     case "loadRaw":
     case "loadRawOwned":

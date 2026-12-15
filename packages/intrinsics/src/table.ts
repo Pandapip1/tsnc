@@ -6,6 +6,7 @@ import {
   ICMP_OPS,
   INT_BITS,
   TAG_TESTS,
+  CELL_KINDS,
   argIndex,
   intrinsicId,
   type ConvOp,
@@ -136,6 +137,7 @@ export const KIND_SETS = {
   StringRope: ["stringRope"],
   Object: ["object"],
   Shape: ["shape"],
+  Cell: CELL_KINDS,
 } as const satisfies Record<string, readonly CellKind[]>;
 
 const refRows = ([set, kinds]: readonly [string, readonly CellKind[]]): readonly Row[] => {
@@ -144,6 +146,7 @@ const refRows = ([set, kinds]: readonly [string, readonly CellKind[]]): readonly
     rowOf(`boxRef${set}`, [ref], JS, PURE, { k: "lop", template: { op: "boxRef", a: a0 } }),
     rowOf(`unboxRef${set}`, [JS], ref, PURE, { k: "lop", template: { op: "unboxRef", a: a0, kinds } }),
     rowOf(`loadShape${set}`, [ref], m("ptr"), READS, { k: "lop", template: { op: "loadShape", a: a0 } }),
+    rowOf(`isKind${set}`, [{ k: "ref", kinds: CELL_KINDS }], m("i1"), READS, { k: "lop", template: { op: "kindTest", a: a0, kinds } }),
     rowOf(`loadRef${set}`, [m("ptr")], ref, READS, { k: "lop", template: { op: "loadRawOwned", ptr: a0, offset: 0, ty: { k: "ref", kinds } } }),
     rowOf(`storeRef${set}`, [m("ptr"), { k: "owned", of: { k: "ref", kinds } }], null, WRITES, { k: "lop", template: { op: "storeRawOwned", ptr: a0, offset: 0, val: a1 } }),
   ];

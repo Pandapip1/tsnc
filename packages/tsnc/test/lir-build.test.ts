@@ -605,6 +605,7 @@ describe("lop intrinsics fill their template (D164)", () => {
   %18 = intrinsic ${intr("boxInt32")} args=[%5] @0:8..9
   %19 = intrinsic ${intr("boxBool")} args=[%6] @0:8..9
   %20 = intrinsic ${intr("boxF64")} args=[%8] @0:8..9
+  %21 = intrinsic ${intr("isKindObject")} args=[%14] @0:8..9
   return %16`,
           ),
         ],
@@ -638,6 +639,7 @@ b1(): normal
   %19 = boxInt32 %6 @0:8..9
   %20 = boxBool %7 @0:8..9
   %21 = boxF64 %9 @0:8..9
+  %22 = kindTest %15 kinds=[object] @0:8..9
   return %17`,
           ),
         ],
