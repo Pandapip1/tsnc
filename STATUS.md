@@ -21,6 +21,7 @@ Questions in docs/questions-pending.md, each with options and a recommendation:
 - CV7 Windows under the condvar interface; CV8 libc calls that block.
 - WA1 wasm32 against D63 and D97.
 - TC3 JS-to-JS tail calls under D239; RA2 and RA2b ownership in runtime rows; HT2 object hints until U3; PC1, PC2 Perceus reuse and edge copies; PT1 to PT4 the page table.
+- ND1 to ND7 synchronous non-determinism (D246); RS2 to RS4 module machine state; FA2, FA3 string and tail layouts; LE1a export visibility.
 - EM1 stage output names; EG1 when e2e joins the merge gate; RC5 the rcword's type in D204.
 - AB1 allocation-site ids; AB2 allocation rows; AB3 barrier rows; AB4 shape cell layout and CellKind numbering; AB5 count-overflow rows.
 
@@ -31,7 +32,7 @@ Questions in docs/questions-pending.md, each with options and a recommendation:
 | U1a intrinsics | landed; follow-ups for D204, D217, D227 rows and the D243, D244 rows (D245 loader) | nothing |
 | U1b frontend to HIR₀ | a3e542b, held on HT2; MS1 and NC1 now answered (D240, D241), unblocked | HT2 |
 | U1c HIR₀ to LIR-pre | `u1c-lir-follow` 0ccc67f: 309/309, held on RA2 and an EMPTY_BITS fix | RA2 (RA2b), TC3 |
-| U1d Perceus | `u1d-perceus` 76a0eeb: 328/328, in review, held on PC1 and PC2 | PC1, PC2 |
+| U1d Perceus | `u1d-perceus` 26e5514 passed review (340/340), held on PC1, PC2 and U1c | PC1, PC2, U1c |
 | U1e LLVM emission | running | WA1 (wasm32 only), AB1 to AB5 (allocation, barrier, shapes) |
 | U1f runtime core | 12c7851 passed review, held on RC5; RS1, RW2, FA1, NB1 now answered (D242 to D245), unblocked; `u1f-pages` raised PT1 to PT4 | RC5, PT1 to PT4, AB2 to AB5 |
 | U1g collector | ready (RW2, FA1 answered: D243, D244) | nothing |
