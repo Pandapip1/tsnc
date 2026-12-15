@@ -321,6 +321,8 @@ const lOps: LOpSamples = {
   loadSlot: { op: "loadSlot", obj: v(0), slot: v(1) },
   storeSlot: { op: "storeSlot", obj: v(0), slot: v(1), val: v(2) },
   loadShape: { op: "loadShape", a: v(0) },
+  loadRcword: { op: "loadRcword", a: v(0) },
+  storeRcword: { op: "storeRcword", a: v(0), val: v(1) },
   loadRaw: { op: "loadRaw", ptr: v(0), offset: -8, ty: { k: "ref", kinds: ["code"] } },
   storeRaw: { op: "storeRaw", ptr: v(0), offset: 16, val: v(1) },
   loadRawOwned: { op: "loadRawOwned", ptr: v(0), offset: 24, ty: { k: "value" } },

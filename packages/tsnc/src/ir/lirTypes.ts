@@ -75,6 +75,7 @@ const isFloat = is((t) => t.k === "float");
 const isValue = is((t) => t.k === "value");
 const isRaw = is((t) => t.k === "raw");
 const isCellLike = is((t) => t.k === "ref" || t.k === "value" || t.k === "stack");
+const isRef = is((t) => t.k === "ref");
 
 export const typeLOp = (
   op: LOp,
@@ -202,6 +203,10 @@ export const typeLOp = (
       return { checks: [{ v: op.obj, ok: isCellLike }, { v: op.slot, ok: isInt }], result: null };
     case "loadShape":
       return { checks: [{ v: op.a, ok: isCellLike }], result: L_RAW };
+    case "loadRcword":
+      return { checks: [{ v: op.a, ok: isRef }], result: { k: "int", bits: 64 } };
+    case "storeRcword":
+      return { checks: [{ v: op.a, ok: isRef }, { v: op.val, ok: (t) => t.k === "int" && t.bits === 64 }], result: null };
     case "loadRaw":
       return { checks: [{ v: op.ptr, ok: isRaw }], result: op.ty.k === "tuple" ? "bad" : op.ty };
     case "storeRaw":

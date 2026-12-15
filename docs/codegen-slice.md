@@ -59,7 +59,7 @@ Two answers reshape U1. **D221 (HB5): the e2e programs are CommonJS**, so the Co
 
 | Part | What the answers change | State | Still waits on |
 | --- | --- | --- | --- |
-| U1a intrinsics | `loadRcword`/`storeRcword` rows (D204); conversion intrinsics and `machineInt` literals (D217); the package may form a cycle with tsnc, built as one tsc project (D205) | landed (`u1a-intrinsics`); the D204 and D217 rows are follow-up work, unblocked | nothing |
+| U1a intrinsics | `loadRcword`/`storeRcword` rows (D204); conversion intrinsics and `machineInt` literals (D217); the package may form a cycle with tsnc, built as one tsc project (D205) | landed (`u1a-intrinsics`); the D204 rows and their LIR ops on `u1f-runtime-core`; the D217 rows are follow-up work, unblocked | nothing |
 | U1b frontend to HIR₀ (`u1b-hir-build` 0dcf166) | NM1 and PM1 answered (D223 fixed top-level name, D225 AVL map kept, moved to `packages/tsnc/src/persistent.ts` with tests); CommonJS goal in U1 (D221); `globalLexical` home (D222); `branch` on `i1` (D218); machine signatures (D219); recursive functions boxed (D220); hints (D224) | unblocked | TP1 for unbox intrinsics; GL1 only for `.js` inputs (U1's programs are `.ts`) |
 | U1c HIR₀ to LIR-pre (`u1c-lir-build` 8ecc507) | ABI table rows in the intrinsics vocabulary (D211); generic-to-direct tail call and `newTarget` (D212); `tagTest true` (D213); `funcAddr` (D214); symbols with the FuncId and `v` (D215) | unblocked except external calls | EX1 |
 | U1d Perceus | L10's generic-to-own-direct case (D212); boxed recursive bindings (D220) | can start once U1c lands its LIR | nothing |
