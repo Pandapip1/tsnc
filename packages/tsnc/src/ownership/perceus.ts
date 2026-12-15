@@ -173,7 +173,7 @@ const visitOp = (op: LOp, module: LModule, intrinsics: readonly IntrinsicDef[], 
 
 const visitCall = (callee: Callee, args: readonly ValueId[], module: LModule, f: Visit): { callee: Callee; args: ValueId[] } => {
   const decl = calleeDecl(callee, module);
-  const c: Callee = callee.k === "jsGeneric" ? { k: "jsGeneric", closure: f(callee.closure, "borrow") } : callee;
+  const c: Callee = callee.k === "jsGeneric" ? { k: "jsGeneric", closure: f(callee.closure, "consume") } : callee;
   return { callee: c, args: args.map((v, i) => f(v, decl !== undefined && convOf(decl.sig, i) === "owned" ? "consume" : "borrow")) };
 };
 

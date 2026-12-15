@@ -26,7 +26,7 @@ const PURE = "mayThrow=false mayCallJs=false allocates=false reads=false writes=
 const BOX = "(ty=ref(kinds=[box]) conv=owned)";
 const CELLS =
   "object, array, function, boundFunction, proxy, arguments, stringFlat8, stringFlat16, stringRope, symbol, bigint, box, env, dynEnv, generator, asyncFunction, promise, iterRecord, forInIter, arrayBuffer, typedArray, regexp, code, shape";
-const CLOSURE = `(ty=ref(kinds=[${CELLS}]) conv=borrowed)`;
+const CLOSURE = `(ty=ref(kinds=[${CELLS}]) conv=owned)`;
 
 const header = `lir
 strings [s"f"]
@@ -35,7 +35,8 @@ shapes []
 icSites []
 layouts [
   (id=layout0 kind=box fields=[(ty=value offset=16)] tail=none),
-  (id=layout1 kind=env fields=[(ty=value offset=16), (ty=value offset=24)] tail=none)
+  (id=layout1 kind=env fields=[(ty=value offset=16), (ty=value offset=24)] tail=none),
+  (id=layout2 kind=env fields=[(ty=ref(kinds=[${CELLS}]) offset=16)] tail=none)
 ]
 staticCells [string(s=s"f")]
 runtimeFns [
@@ -339,7 +340,7 @@ describe("Perceus: tail calls (D97, D212, D239)", () => {
     assert.equal(count(m, "retain", 1), 0);
     assert.equal(count(m, "release", 1), 4);
   });
-  test("a tail call through a borrowed closure parameter consumes computed owned arguments and retains borrowed ones", () => {
+  test("a tail call through the caller's owned closure moves it and consumes computed owned arguments, retaining borrowed ones (TC3a)", () => {
     const m = counted(
       fn(
         0,
@@ -355,6 +356,30 @@ describe("Perceus: tail calls (D97, D212, D239)", () => {
     assert.ok(terms(m).some((x) => x.t === "tailCall"));
     assert.equal(count(m, "retain"), 1);
     assert.equal(count(m, "release"), 2);
+  });
+});
+
+describe("Perceus: closures at generic calls (TC3a)", () => {
+  test("a closure loaded from an environment is a borrow, retained before the jsGeneric invoke that consumes it", () => {
+    const m = counted(
+      fn(
+        0,
+        `b0(%0: ref(kinds=[env])): normal
+  %1 = loadField %0, layout2, 0${sp}
+  %2 = valueConst 10${sp}
+  %3 = int i32, 0${sp}
+  invoke callee=jsGeneric(closure=%1) args=[%2, %2, %3, %2, %2, %2, %2, %2] normal=b1() unwind=none
+b1(%4: value): normal
+  return %4`,
+        `sig=(params=[(ty=ref(kinds=[env]) conv=owned)] ${RET})`,
+      ),
+    );
+    const inv = terms(m).find((t) => t.t === "invoke");
+    assert.ok(inv?.t === "invoke" && inv.callee.k === "jsGeneric");
+    const closure = inv.callee.closure;
+    const insts = m.funcs[0]!.graph.blocks[0]!.insts;
+    const load = insts.find((i) => i.op.op === "loadField")!.result;
+    assert.ok(insts.some((i) => i.result === closure && i.op.op === "retain" && i.op.a === load));
   });
 });
 
