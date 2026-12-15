@@ -45,7 +45,9 @@ int main(void) {
     printf("\n");
     printf("roundtrip %" PRId32 " %" PRId32 " %" PRId32 " %" PRId32 "\n", tsnc_roundtrip_int32(-2147483647 - 1), tsnc_roundtrip_int32(7),
            tsnc_roundtrip_bool(0), tsnc_roundtrip_bool(1));
-    const double inputs[] = {0.0, -0.0, 1.9, -1.9, 2147483648.0, 4294967301.0, -4294967297.0, 1e20, 1.0 / 0.0, 0.0 / 0.0};
+    const double inputs[] = {0.0, -0.0, 1.9, -1.9, 2147483648.0, -2147483648.0, 2147483647.0, 4294967296.0, -4294967296.0, 4294967301.0,
+                             -4294967297.0, 9007199254740993.0, 9007199254740994.0, -9007199254740994.0, 1e20, 1e308, -1e308,
+                             1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0};
     printf("to_int32");
     for (unsigned i = 0; i < sizeof inputs / sizeof inputs[0]; i++) {
         printf(" %" PRId32, tsnc_to_int32(inputs[i]));
