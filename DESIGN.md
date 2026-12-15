@@ -296,7 +296,7 @@ Recommendations taken (the recommended option of each question as written in doc
 - **D170 (LC1).** When e2e programs also run under Node, `liveCells` checks never reach output; the Node build returns a constant from both intrinsics.
 - **D171 (CS13).** RegExp: one pattern-to-bytecode compiler and one backtracking interpreter, for literals and `new RegExp` alike.
 - **D172 (EE2).** A TypeScript table or ambiguous diagnostic nests under the innermost tsnc early error whose span contains it.
-- **D173 (EE4).** Early errors in modules reached only through `import()` compile to a stub whose evaluation rejects with the SyntaxError; the compiler reports a warning.
+- **D173 (EE4).** Early errors in modules reached only through `import()` compile to a stub whose evaluation rejects with the SyntaxError; the compiler reports a warning. Note (lead, 2026-12-14): this covers linking errors (ResolveExport, InitializeEnvironment) in modules reached only through `import()` too, since the spec rejects `import()` for them the same way; reported to the user for confirmation.
 - **D174 (EE5).** A file's goal follows Node's rules: `.mjs`/`.cjs` by extension, `.js` by the nearest package.json `type`, ESM syntax detection as Node 26 does.
 - **D175 (MAC1).** tsnc's minimum macOS version is the toolchain's deployment target (MACOSX_DEPLOYMENT_TARGET).
 - **D176 (NIX1).** The flake overrides `llvmPackages_23` with a patch file kept in tsnc (`nix/llvm/coro-frame-maps.patch`, exported from Pandapip1/llvm-project `ours`); a binary cache on edamame comes later.
