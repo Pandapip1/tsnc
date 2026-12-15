@@ -20,6 +20,8 @@ import {
   type LTypeTemplate,
   type MachineOrJs,
   type MachineType,
+  type ModulePath,
+  type ModulePaths,
 } from "./def.js";
 
 type Row = Omit<IntrinsicDef, "id">;
@@ -159,12 +161,15 @@ const references: readonly Row[] = Object.entries(KIND_SETS).flatMap(refRows);
 
 const C_CALL: Effects = { ...PURE, reads: true, writes: true };
 
-const cRow = (symbol: string, params: readonly MachineType[], result: IntrinsicResult): Row =>
-  rowOf(symbol, params.map(m), result, C_CALL, { k: "c", symbol });
+export const PAGE_TABLE_MODULE: ModulePath = { package: "tsnc-runtime", path: "src/pages.ts" };
+const PAGE_TABLE_ONLY: ModulePaths = [PAGE_TABLE_MODULE];
+
+const cRow = (symbol: string, params: readonly MachineType[], result: IntrinsicResult, restrictedTo?: ModulePaths): Row =>
+  rowOf(symbol, params.map(m), result, C_CALL, restrictedTo === undefined ? { k: "c", symbol } : { k: "c", symbol, restrictedTo });
 
 const cCalls: readonly Row[] = [
-  cRow("tsm_pages_map", ["i64"], m("ptr")),
-  cRow("tsm_pages_unmap", ["ptr", "i64"], m("i32")),
+  cRow("tsm_pages_map", ["i64"], m("ptr"), PAGE_TABLE_ONLY),
+  cRow("tsm_pages_unmap", ["ptr", "i64"], m("i32"), PAGE_TABLE_ONLY),
   cRow("tsm_init", ["i32", "ptr"], m("ptr")),
   cRow("tsm_loop_run", [], m("i32")),
   cRow("tsm_loop_close", [], m("i32")),

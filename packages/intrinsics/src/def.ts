@@ -81,7 +81,10 @@ export type IntrinsicLowering =
   | { readonly k: "lop"; readonly template: LopTemplate }
   | { readonly k: "llvm"; readonly name: string }
   | { readonly k: "runtime"; readonly name: string }
-  | { readonly k: "c"; readonly symbol: string };
+  | { readonly k: "c"; readonly symbol: string; readonly restrictedTo?: ModulePaths };
+
+export type ModulePath = { readonly package: string; readonly path: string };
+export type ModulePaths = readonly [ModulePath, ...ModulePath[]];
 
 export type IntrinsicResult = MachineOrJs | { readonly k: "never" } | null;
 
