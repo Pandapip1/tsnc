@@ -11,10 +11,9 @@ type MBlock = { join: Param<LType>[]; insts: LInst[]; term: LTerm; extra: LBlock
 
 type Origin =
   | { readonly k: "owned" }
-  | { readonly k: "borrowed"; readonly base: ValueId | null; readonly load: boolean };
+  | { readonly k: "borrowed"; readonly base: ValueId | null };
 
 const LOADS: ReadonlySet<LOp["op"]> = new Set(["loadField", "loadSlot", "loadRaw"]);
-const OWNED_RESULTS: ReadonlySet<LOp["op"]> = new Set(["alloc", "allocVar", "allocReuse", "exnValue", "loadRawOwned", "retain", "callNT"]);
 const INVALIDATES_LOADS: ReadonlySet<LOp["op"]> = new Set([
   "alloc",
   "allocVar",
@@ -26,6 +25,69 @@ const INVALIDATES_LOADS: ReadonlySet<LOp["op"]> = new Set([
   "storeRaw",
   "storeRawOwned",
 ]);
+
+const ALWAYS: Origin = { k: "borrowed", base: null };
+const OWNED: Origin = { k: "owned" };
+
+const resultOrigin = (op: LOp, operand: (v: ValueId) => Origin | undefined, rc: (v: ValueId) => boolean): Origin | "notRc" => {
+  switch (op.op) {
+    case "alloc":
+    case "allocVar":
+    case "allocReuse":
+    case "retain":
+    case "loadRawOwned":
+    case "callNT":
+    case "exnValue":
+      return OWNED;
+    case "boxRef":
+    case "unboxRef":
+      return operand(op.a)?.k === "owned" ? OWNED : { k: "borrowed", base: op.a };
+    case "loadField":
+      return { k: "borrowed", base: rc(op.base) ? op.base : null };
+    case "loadSlot":
+      return { k: "borrowed", base: rc(op.obj) ? op.obj : null };
+    case "loadRaw":
+    case "staticCell":
+    case "valueConst":
+    case "boxInt32":
+    case "boxF64":
+    case "boxBool":
+      return ALWAYS;
+    case "int":
+    case "float":
+    case "iarith":
+    case "iarithOvf":
+    case "extract":
+    case "icmp":
+    case "farith":
+    case "fcmp":
+    case "conv":
+    case "select":
+    case "unboxInt32":
+    case "unboxF64":
+    case "unboxBool":
+    case "tagTest":
+    case "kindTest":
+    case "storeField":
+    case "initField":
+    case "storeSlot":
+    case "loadShape":
+    case "storeRaw":
+    case "storeRawOwned":
+    case "icRead":
+    case "clearField":
+    case "clearSlot":
+    case "allocStack":
+    case "funcAddr":
+    case "release":
+    case "releaseReuse":
+    case "intrinsic":
+    case "coroResume":
+    case "coroDone":
+    case "coroPromise":
+      return "notRc";
+  }
+};
 
 const visitOp = (op: LOp, module: LModule, f: Visit): LOp => {
   const b = (v: ValueId): ValueId => f(v, "borrow");
@@ -268,10 +330,10 @@ export const perceusFunc = (module: LModule, func: LFunc, intrinsics: readonly I
   const origin = new Map<ValueId, Origin>();
   func.sig.params.forEach((p, i) => {
     const id = entryParams[i]?.id;
-    if (id !== undefined && isRc(p.ty)) origin.set(id, p.conv === "owned" ? { k: "owned" } : { k: "borrowed", base: null, load: false });
+    if (id !== undefined && isRc(p.ty)) origin.set(id, p.conv === "owned" ? OWNED : ALWAYS);
   });
   blocks.forEach((blk, bi) => {
-    if (bi !== 0) blk.join.forEach((p) => isRc(p.ty) && origin.set(p.id, { k: "owned" }));
+    if (bi !== 0) blk.join.forEach((p) => isRc(p.ty) && origin.set(p.id, OWNED));
   });
   {
     const cfg = cfgNow();
@@ -279,13 +341,9 @@ export const perceusFunc = (module: LModule, func: LFunc, intrinsics: readonly I
       for (const inst of blocks[b]!.insts) {
         const r = inst.result;
         if (r === null || !rc(r)) continue;
-        const op = inst.op;
-        if (OWNED_RESULTS.has(op.op)) origin.set(r, { k: "owned" });
-        else if (op.op === "boxRef" || op.op === "unboxRef")
-          origin.set(r, origin.get(op.a)?.k === "owned" ? { k: "owned" } : { k: "borrowed", base: op.a, load: false });
-        else if (op.op === "loadField") origin.set(r, { k: "borrowed", base: rc(op.base) ? op.base : null, load: true });
-        else if (op.op === "loadSlot") origin.set(r, { k: "borrowed", base: rc(op.obj) ? op.obj : null, load: true });
-        else origin.set(r, { k: "borrowed", base: null, load: op.op === "loadRaw" });
+        const o = resultOrigin(inst.op, (v) => origin.get(v), rc);
+        if (o === "notRc") throw new Error(`perceus internal error: ${inst.op.op} has an RC result, which verified LIR-pre never has`);
+        origin.set(r, o);
       }
   }
   const owned = (v: ValueId): boolean => origin.get(v)?.k === "owned";
@@ -413,19 +471,15 @@ export const perceusFunc = (module: LModule, func: LFunc, intrinsics: readonly I
     const newEdges = plans.map(({ e, args, consumed, offset }): LEdge => {
       const drops = ownAfter.filter((v) => !consumed.has(v) && !liveIn[e.to]!.has(v)).sort((x, y) => x - y);
       if (drops.length === 0) return { to: e.to, args };
-      if (blk.term.t === "jump" || blk.term.t === "catchRet" || blk.term.t === "throw") {
-        edgePre.push(...drops.map(release));
-        return { to: e.to, args };
-      }
       if (incoming[e.to] === 1 && e.to !== 0) {
         prefix[e.to]!.push(...drops);
         return { to: e.to, args };
       }
       const target = blocks[e.to]!;
-      if (e.via === "unwind") {
-        const x = freshOf(L_EXN);
-        const split = addBlock({ join: [{ id: x, ty: L_EXN }], insts: drops.map(release), term: { t: "jump", edge: { to: e.to, args: [x] } }, extra: { k: "cleanup" } });
-        return { to: split, args: [] };
+      if (target.extra.k !== "normal") {
+        const join = target.join.map((p) => ({ id: freshOf(p.ty), ty: p.ty }));
+        const split = addBlock({ join, insts: drops.map(release), term: { t: "jump", edge: { to: e.to, args: join.map((p) => p.id) } }, extra: { k: "cleanup" } });
+        return { to: split, args: e.via === "unwind" ? [] : args };
       }
       const join = target.join.slice(0, offset).map((p) => ({ id: freshOf(p.ty), ty: p.ty }));
       const split = addBlock({
@@ -487,7 +541,6 @@ const reuse = (blocks: MBlock[], module: LModule): void => {
   const fixed = (l: LayoutId): boolean => module.layouts[l]?.tail.k === "none";
   const meet = (v: ValueId, l: LayoutId | null): boolean => {
     const cur = layoutOf.get(v);
-    if (cur === undefined && layoutOf.has(v)) return false;
     const merged = cur === undefined ? l : cur === l ? cur : null;
     if (layoutOf.has(v) && merged === cur) return false;
     layoutOf.set(v, merged);
@@ -533,19 +586,17 @@ const reuse = (blocks: MBlock[], module: LModule): void => {
   let next = 1 + Math.max(-1, ...blocks.flatMap((b) => [...b.join.map((p) => p.id), ...b.insts.flatMap((i) => (i.result === null ? [] : [i.result]))]));
   blocks.forEach((blk, bi) => {
     const insts = [...blk.insts];
-    const pending = new Map<LayoutId, number[]>();
+    const pending = new Map<LayoutId, { readonly at: number; readonly a: ValueId }[]>();
     insts.forEach((inst, i) => {
       const op = inst.op;
       if (op.op === "release") {
         const l = known(op.a);
-        if (l !== null) pending.set(l, [...(pending.get(l) ?? []), i]);
+        if (l !== null) pending.set(l, [...(pending.get(l) ?? []), { at: i, a: op.a }]);
       } else if (op.op === "alloc") {
-        const at = pending.get(op.layout)?.pop();
-        if (at === undefined) return;
-        const rel = insts[at]!;
-        const a = (rel.op as { readonly a: ValueId }).a;
+        const rel = pending.get(op.layout)?.pop();
+        if (rel === undefined) return;
         const mem = valueId(next++);
-        insts[at] = { result: mem, span: rel.span, op: { op: "releaseReuse", a, layout: op.layout } };
+        insts[rel.at] = { result: mem, span: insts[rel.at]!.span, op: { op: "releaseReuse", a: rel.a, layout: op.layout } };
         insts[i] = { ...inst, op: { op: "allocReuse", mem, layout: op.layout, shape: op.shape } };
       }
     });

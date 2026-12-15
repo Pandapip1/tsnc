@@ -7,13 +7,14 @@ How Perceus insertion (section 10.3) can break, and what this file checks:
 - a load used after an instruction that may free it, in its own block or in a later one;
 - a tail call whose owned arguments are not owned, or that leaves something owned behind (L10, D239);
 - an owned value passed to a call both owned and borrowed, freed by the callee while still borrowed;
-- drop-reuse pairing a release with an allocation of another layout, or across blocks.
+- drop-reuse pairing a release with an allocation of another layout, or a cell whose layout is not proven
+  (reuse across blocks is question PC1; only same-block reuse is built and tested).
 Each case is hand-written LIR-pre that passes verifyLir; the pass's output must pass every L rule, L13 included.
 */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { parseLir, printLir, verifyLirCountedModule, verifyLirModule } from "../src/ir/index.js";
-import type { LModule, LOp, LTerm, VerifyContext } from "../src/ir/index.js";
+import type { IntrinsicDef, IntrinsicId, LModule, LOp, LTerm, VerifyContext } from "../src/ir/index.js";
 import { perceusModule } from "../src/ownership/index.js";
 
 const ctx: VerifyContext = { strings: ["f"], intrinsics: [] };
@@ -58,16 +59,27 @@ const SIG_GENERIC = `sig=(params=[${CLOSURE}, ${B}, ${B}, (ty=i32 conv=borrowed)
 const fn = (id: number, body: string, sig: string, kind = "jsEntry(entry=direct)"): string =>
   `\nfunc fn${id} name=(mangled="f${id}") linkage=internal ${sig} kind=${kind} span=@0:0..1 {\n${body}\n}\n`;
 
-const parse = (...funcs: string[]): LModule => parseLir(header + funcs.join("")).module;
+const intrinsicHeader = header.replace("importsIntrinsics=false", "importsIntrinsics=true");
 
-const counted = (...funcs: string[]): LModule => {
-  const pre = parse(...funcs);
-  assert.deepStrictEqual(verifyLirModule(pre, ctx), [], "the fixture is valid LIR-pre");
-  const out = perceusModule(pre, []);
-  const diags = verifyLirCountedModule(out, ctx);
-  assert.deepStrictEqual(diags, [], printLir(ctx.strings, out));
+const LOAD_RCWORD: IntrinsicDef = {
+  id: 0 as IntrinsicId,
+  name: "loadRcword",
+  params: [{ k: "ref", kinds: ["box"] }],
+  result: { k: "machine", m: "i64" },
+  effects: { throws: false, callsJs: false, allocates: false, reads: true, writes: false },
+  lower: { k: "llvm", name: "loadRcword" },
+};
+const intrinsicCtx: VerifyContext = { strings: ["f"], intrinsics: [LOAD_RCWORD] };
+
+const countedIn = (head: string, c: VerifyContext, funcs: readonly string[]): LModule => {
+  const pre = parseLir(head + funcs.join("")).module;
+  assert.deepStrictEqual(verifyLirModule(pre, c), [], "the fixture is valid LIR-pre");
+  const out = perceusModule(pre, c.intrinsics);
+  assert.deepStrictEqual(verifyLirCountedModule(out, c), [], printLir(c.strings, out));
   return out;
 };
+const counted = (...funcs: string[]): LModule => countedIn(header, ctx, funcs);
+const countedIntrinsic = (...funcs: string[]): LModule => countedIn(intrinsicHeader, intrinsicCtx, funcs);
 
 const ops = (m: LModule, f = 0): readonly LOp[] => m.funcs[f]!.graph.blocks.flatMap((b) => b.insts.map((i) => i.op));
 const terms = (m: LModule, f = 0): readonly LTerm[] => m.funcs[f]!.graph.blocks.map((b) => b.term);
@@ -123,6 +135,39 @@ b3(%5: value): normal
   test("a static string cell passed to an owned parameter is retained (D150, D153)", () => {
     const m = counted(fn(0, `b0(%0: value): normal\n  %1 = staticCell static0${sp}\n  invoke callee=runtime(fn=rt1) args=[%1] normal=b1() unwind=none\nb1(%2: value): normal\n  return %2`, SIG_B));
     assert.equal(count(m, "retain"), 1);
+  });
+});
+
+describe("Perceus: borrowed producers (D131, D150, D167, D204)", () => {
+  test("a box result is a static borrow, retained before a consuming use (D131)", () => {
+    const m = counted(fn(0, `b0(%0: value): normal\n  %1 = int i32, 7${sp}\n  %2 = boxInt32 %1${sp}\n  invoke callee=runtime(fn=rt1) args=[%2] normal=b1() unwind=none\nb1(%3: value): normal\n  return %3`, SIG_B));
+    assert.equal(count(m, "retain"), 1);
+    assert.equal(count(m, "release"), 0);
+  });
+  test("loadRawOwned gives an owned reference and storeRawOwned consumes one (D167)", () => {
+    const m = countedIntrinsic(
+      fn(
+        0,
+        `b0(%0: ref(kinds=[box])): normal
+  %1 = loadShape %0${sp}
+  %2 = loadRawOwned %1, 0 ty=value${sp}
+  %3 = valueConst 10${sp}
+  storeRawOwned %1, 8, %3${sp}
+  storeRawOwned %1, 16, %2${sp}
+  %4 = boxRef %0${sp}
+  return %4`,
+        SIG_BOX,
+      ),
+    );
+    assert.equal(count(m, "retain"), 1);
+    assert.equal(count(m, "release"), 0);
+  });
+  test("a header intrinsic borrows its ref operand, which is released after its last use (D204)", () => {
+    const m = countedIntrinsic(fn(0, `b0(%0: ref(kinds=[box])): normal\n  %1 = intrinsic intr0 args=[%0]${sp}\n  %2 = valueConst 10${sp}\n  return %2`, SIG_BOX));
+    assert.deepStrictEqual(
+      ops(m).map((o) => o.op),
+      ["intrinsic", "release", "valueConst", "retain"],
+    );
   });
 });
 
@@ -192,7 +237,6 @@ b2(%3: value): normal
 b1(%2: value, %3: value, %4: value): normal
   invoke callee=runtime(fn=rt0) args=[%2, %3] normal=b2() unwind=none
 b2(%5: value): normal
-  release %4${sp}
   return %5`,
         SIG_O,
       ),
@@ -217,6 +261,25 @@ b2(): normal
 });
 
 describe("Perceus: calls", () => {
+  test("an invoke's normal edge into a join that must drop a value gets an edge block carrying the result", () => {
+    const m = counted(
+      fn(
+        0,
+        `b0(%0: value, %1: value): normal
+  %2 = tagTest %0, int32${sp}
+  branch %2, b1(), b2(), none
+b1(): normal
+  invoke callee=runtime(fn=rt0) args=[%0, %1] normal=b3() unwind=none
+b2(): normal
+  jump b3(%0)
+b3(%3: value): normal
+  return %3`,
+        SIG_OO,
+      ),
+    );
+    const blocks = m.funcs[0]!.graph.blocks;
+    assert.ok(blocks.slice(4).some((b) => b.extra.k === "normal" && b.join.length === 1 && b.term.t === "jump" && b.term.edge.to === 3 && b.term.edge.args[0] === b.join[0]!.id));
+  });
   test("an owned argument still used after the call is retained; a borrowed argument at its last use is released after the call", () => {
     counted(
       fn(
@@ -357,6 +420,22 @@ b1(%7: value): normal
     const after = ops(m).flatMap((o, i, all) => (o.op === "loadField" ? [all[i + 1]!.op] : []));
     assert.deepStrictEqual(after, ["callNT", "retain"]);
   });
+  test("a load used after a store to its field is retained right after the load", () => {
+    const m = counted(
+      fn(
+        0,
+        `b0(%0: ref(kinds=[box])): normal
+  %1 = loadField %0, layout0, 0${sp}
+  %2 = valueConst 10${sp}
+  storeField %0, layout0, 0, %2${sp}
+  invoke callee=runtime(fn=rt0) args=[%1, %1] normal=b1() unwind=none
+b1(%3: value): normal
+  return %3`,
+        SIG_BOX,
+      ),
+    );
+    assert.deepStrictEqual(ops(m).slice(0, 2).map((o) => o.op), ["loadField", "retain"]);
+  });
   test("a load used in a later block is retained after the load", () => {
     counted(
       fn(
@@ -414,7 +493,24 @@ describe("Perceus: drop-reuse (10.3)", () => {
     assert.equal(count(m, "releaseReuse"), 1);
     assert.equal(count(m, "allocReuse"), 1);
   });
-  test("no reuse across layouts or for a cell of unknown layout", () => {
+  test("no reuse for a released cell whose layout is not proven by its origin", () => {
+    const m = counted(
+      fn(
+        0,
+        `b0(%0: ref(kinds=[box])): normal
+  %1 = loadShape %0${sp}
+  %2 = alloc layout0, %1${sp}
+  %3 = valueConst 10${sp}
+  initField %2, layout0, 0, %3${sp}
+  %4 = boxRef %2${sp}
+  return %4`,
+        SIG_BOX,
+      ),
+    );
+    assert.equal(count(m, "releaseReuse"), 0);
+    assert.equal(count(m, "release"), 1);
+  });
+  test("no reuse across layouts", () => {
     const m = counted(
       fn(
         0,
