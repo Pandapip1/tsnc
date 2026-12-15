@@ -157,3 +157,42 @@ From U1h. libuv has no bare-metal port and does not support wasi (uvwasi is a WA
 - **C. No I/O loop on those targets:** timers or I/O are a D126-style compile error there, console output through a write hook. Cost: a fence with no planned end (principle 3), needing the user's OK.
 
 Recommendation: **A**. This supersedes BM1's options if the user prefers to answer both together.
+
+### LW1. The runtime ABI table's form (D122)
+
+From U1c (`u1c-lir-build` ce8da0b). LIR building reads runtime functions by name as LIR `RuntimeFn` signatures (21.3). D122 says typed TS tables in `packages/runtime`, checked against the compiled bodies, but not in which vocabulary.
+
+- **A. Rows are LIR signatures directly.** Cost: the runtime package depends on LIR's types.
+- **B. Rows in the intrinsics table's vocabulary** (`MachineOrJs`, as D163), converted to LIR signatures and checked against the compiled bodies. Cost: one conversion function.
+- **C. Rows derived from the compiled bodies only.** Cost: the table only exists after the runtime is compiled, so LIR building cannot start from it.
+
+Recommendation: **B**.
+
+### LW2. Generic entry to direct entry under D97 tail calls (D61)
+
+From U1c. L10 allows `tailCall` only to a generic entry, so `f.generic` cannot musttail its own `f.direct` after adapting arguments.
+
+- **A. L10 also allows `f.generic` to tail-call its own `f.direct`** with every argument owned. Cost: one more L10 case.
+- **B. The generic entry invokes the direct entry.** Cost: a frame per JS tail call; unbounded tail recursion through generic calls breaks D97.
+- **C. The body lives in the generic entry and the direct entry tail-calls it.** Cost: defeats D61's fast direct entry.
+
+Recommendation: **A**. Sub-question: 9.3's direct entry has no `newTarget`, so a direct body reads it as undefined; recommendation: add `newTarget: value borrowed` after `this` so constructs keep `new.target` from generic to direct.
+
+### LW3. Branching on a JS boolean in LIR
+
+From U1c. L5 requires a `tagTest` proof before `unboxBool`, and a LIR `value` cannot carry HIR₀'s "boolean" type.
+
+- **A. `tagTest bool`, a cold `trap`, then `unboxBool`.** Cost: a run-time check that never fails.
+- **B. A new tag test `true`** (`v == 0x7`, like the `undefined` and `null` tests), giving the i1 in one compare. Cost: an IR change.
+- **C. `callRuntimeNT rt_isTrue`.** Cost: a call per branch.
+
+Recommendation: **B**.
+
+### LW4. A function's code address in LIR (closures, 9.4)
+
+From U1c. `initField code = f.generic` needs a function's address as `raw`, and no LIR op gives one; `alloc` also needs the function shape's address (a static cell, D150).
+
+- **A. A LIR op `funcAddr f` returning `raw`,** shapes from D150's static cells. Cost: one op.
+- **B. Function cells for every function are static cells (D150) built by the compiler,** and closures copy them. Cost: a static cell per function even when never closed over.
+
+Recommendation: **A**. Owned by U4, but needed in U1 if the runtime creates closures.
