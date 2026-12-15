@@ -322,6 +322,8 @@ const lOps: LOpSamples = {
   loadShape: { op: "loadShape", a: v(0) },
   loadRaw: { op: "loadRaw", ptr: v(0), offset: -8, ty: { k: "ref", kinds: ["code"] } },
   storeRaw: { op: "storeRaw", ptr: v(0), offset: 16, val: v(1) },
+  loadRawOwned: { op: "loadRawOwned", ptr: v(0), offset: 24, ty: { k: "value" } },
+  storeRawOwned: { op: "storeRawOwned", ptr: v(0), offset: 24, val: v(1) },
   icRead: { op: "icRead", site: icSiteId(0), entry: 3, field: "holder" },
   clearField: { op: "clearField", base: v(0), layout: L, field: 0 },
   clearSlot: { op: "clearSlot", obj: v(0), slot: v(1) },

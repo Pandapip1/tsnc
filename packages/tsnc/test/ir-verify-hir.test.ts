@@ -415,6 +415,11 @@ b2: handler=none
     expectRule(diagnose(typed, { intrinsics, importsIntrinsics: true }), "H13", "cellIntoJs");
     assert.ok(!diagnose(typed, { intrinsics, importsIntrinsics: true }).some((d) => d.rule === "H4"));
   });
+  test("H4 an i1 machine constant is 0 or 1 (D197)", () => {
+    const k = (v: string) => body(`b0: handler=none\n  %4 = machineInt i1, ${v}${sp}\n  return %1`);
+    assert.ok(!diagnose(k("1"), { importsIntrinsics: true }).some((d) => d.rule === "H4"));
+    expectRule(diagnose(k("2"), { importsIntrinsics: true }), "H4", "constRange");
+  });
   test("H14 boxed binding whose home is ssa", () => {
     const text = body(`b0: handler=none\n  %4 = boxNew %1, bind0${sp}\n  return %1`);
     expectRule(diagnose(text, { bindings: '(id=bind0 name=s"x" kind=let home=ssa)' }), "H14", "ssaBoxed");

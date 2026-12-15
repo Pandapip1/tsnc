@@ -520,7 +520,7 @@ b3(%3: exn): cleanup
     expectRule(pre(text), "L8", "tailCallInHandler");
   });
   test("L11 raw conversion outside an intrinsic-using module", () => {
-    expectRule(pre(one(`b0(%0: value): normal\n  %1 = loadShape %0${sp}\n  %2 = conv bitcast, %1 to=i64${sp}\n  %3 = retain %0${sp}\n  return %3`)), "L11", "notIntrinsicModule");
+    expectRule(pre(one(`b0(%0: value): normal\n  %1 = loadShape %0${sp}\n  %2 = conv ptrToInt, %1 to=i64${sp}\n  %3 = retain %0${sp}\n  return %3`)), "L11", "notIntrinsicModule");
   });
   test("L4 generic call through a closure that is not a ref", () => {
     const text = one(`b0(%0: value): normal
@@ -643,8 +643,8 @@ b3(): normal
     assert.ok(!verifyLirModule(m, [def({ k: "machine", m: "i64" })]).some((d) => d.why === "rcResult"));
   });
   test("L11 a conv to or from raw is raw arithmetic, allowed only in intrinsic-using modules (D162)", () => {
-    const toRaw = one(`b0(%0: value): normal\n  %1 = int i64, 16${sp}\n  %2 = conv bitcast, %1 to=raw${sp}\n  %3 = retain %0${sp}\n  return %3`);
-    const fromRaw = one(`b0(%0: value): normal\n  %1 = loadShape %0${sp}\n  %2 = conv bitcast, %1 to=i64${sp}\n  %3 = retain %0${sp}\n  return %3`);
+    const toRaw = one(`b0(%0: value): normal\n  %1 = int i64, 16${sp}\n  %2 = conv intToPtr, %1 to=raw${sp}\n  %3 = retain %0${sp}\n  return %3`);
+    const fromRaw = one(`b0(%0: value): normal\n  %1 = loadShape %0${sp}\n  %2 = conv ptrToInt, %1 to=i64${sp}\n  %3 = retain %0${sp}\n  return %3`);
     const intToInt = one(`b0(%0: value): normal\n  %1 = int i32, 16${sp}\n  %2 = conv zext, %1 to=i64${sp}\n  %3 = retain %0${sp}\n  return %3`);
     expectRule(pre(toRaw), "L11", "notIntrinsicModule");
     expectRule(pre(fromRaw), "L11", "notIntrinsicModule");
@@ -653,5 +653,53 @@ b3(): normal
       verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, []);
     assert.deepStrictEqual(intrinsicModule(toRaw), []);
     assert.deepStrictEqual(intrinsicModule(fromRaw), []);
+  });
+  test("L4 bitcast never takes or makes raw; ptrToInt and intToPtr are 64-bit (D196)", () => {
+    const intrinsicModule = (text: string) =>
+      verifyLirModule(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, []);
+    const conv = (body: string, next: number) =>
+      one(`b0(%0: value): normal\n  %1 = loadShape %0${sp}\n${body}\n  %${next} = retain %0${sp}\n  return %${next}`);
+    expectRule(intrinsicModule(conv(`  %2 = conv bitcast, %1 to=i64${sp}`, 3)), "L4", "operandType");
+    expectRule(intrinsicModule(conv(`  %2 = int i64, 8${sp}\n  %3 = conv bitcast, %2 to=raw${sp}`, 4)), "L4", "badRef");
+    expectRule(intrinsicModule(conv(`  %2 = conv ptrToInt, %1 to=i32${sp}`, 3)), "L4", "badRef");
+    expectRule(intrinsicModule(conv(`  %2 = int i32, 8${sp}\n  %3 = conv intToPtr, %2 to=raw${sp}`, 4)), "L4", "operandType");
+    assert.deepStrictEqual(intrinsicModule(conv(`  %2 = conv ptrToInt, %1 to=i64${sp}\n  %3 = conv intToPtr, %2 to=raw${sp}`, 4)), []);
+  });
+  test("L4 an i1 constant or i1 switch case is 0 or 1 (D197)", () => {
+    const k = (v: string) => one(`b0(%0: value): normal\n  %1 = int i1, ${v}${sp}\n  %2 = retain %0${sp}\n  return %2`);
+    assert.deepStrictEqual(pre(k("1")), []);
+    expectRule(pre(k("2")), "L4", "constRange");
+    expectRule(pre(k("-1")), "L4", "constRange");
+    const sw = (c: string) =>
+      one(`b0(%0: value): normal
+  %1 = int i1, 1${sp}
+  switchInt %1 cases=[(v=${c} edge=b1())] dflt=b1()
+b1(): normal
+  %2 = retain %0${sp}
+  return %2`);
+    assert.deepStrictEqual(pre(sw("0")), []);
+    expectRule(pre(sw("2")), "L4", "constRange");
+  });
+  test("loadRawOwned and storeRawOwned: intrinsic code only, RC-typed, owned in the balance check (D199)", () => {
+    const im = (text: string, check = verifyLirCountedModule) =>
+      check(parseLir(swap(lir(text), "importsIntrinsics=false", "importsIntrinsics=true")).module, []);
+    const roundTrip = one(`b0(%0: value): normal
+  %1 = loadShape %0${sp}
+  %2 = loadRawOwned %1, 0 ty=value${sp}
+  storeRawOwned %1, 8, %2${sp}
+  %3 = retain %0${sp}
+  return %3`);
+    assert.deepStrictEqual(im(roundTrip), []);
+    expectRule(pre(roundTrip), "L11", "notIntrinsicModule");
+    expectRule(im(swap(roundTrip, `  storeRawOwned %1, 8, %2${sp}\n`, "")), "L13", "leakAtExit");
+    expectRule(im(swap(roundTrip, `  storeRawOwned %1, 8, %2${sp}\n`, `  storeRawOwned %1, 8, %0${sp}\n  release %2${sp}\n`)), "L13", "consumedNotOwned");
+    expectRule(im(swap(roundTrip, "loadRawOwned %1, 0 ty=value", "loadRawOwned %1, 0 ty=i64"), verifyLirModule), "L4", "badRef");
+    const intVal = one(`b0(%0: value): normal
+  %1 = loadShape %0${sp}
+  %2 = int i64, 1${sp}
+  storeRawOwned %1, 8, %2${sp}
+  %3 = retain %0${sp}
+  return %3`);
+    expectRule(im(intVal, verifyLirModule), "L4", "operandType");
   });
 });

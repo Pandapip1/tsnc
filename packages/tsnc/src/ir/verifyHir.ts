@@ -338,6 +338,7 @@ export const verifyHir = (module: HModule, func: HFunc, ctx: VerifyContext): rea
         vo.fields.forEach((f) => slotValues(f, func).forEach((v) => checkUse(v, at, where)));
       }
       if (inst.op.op === "number" && isNanBits(inst.op.bits) && inst.op.bits !== CANONICAL_NAN) report("H20", "nanNotCanonical", where);
+      if (inst.op.op === "machineInt" && inst.op.m === "i1" && inst.op.v !== 0n && inst.op.v !== 1n) report("H4", "constRange", where);
       if (inst.op.op === "envLoad" || inst.op.op === "envStore") {
         const t = typeOf(inst.op.env);
         const layout = t?.k === "env" ? module.envLayouts[t.layout] : undefined;

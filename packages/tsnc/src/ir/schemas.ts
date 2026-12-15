@@ -412,7 +412,7 @@ export const lTypeSch: Sch<LType> = {
 export const LOP_NAMES = [
   "int", "float", "valueConst", "staticCell", "iarith", "iarithOvf", "extract", "icmp", "farith", "fcmp", "conv", "select",
   "boxInt32", "boxF64", "boxBool", "boxRef", "unboxInt32", "unboxF64", "unboxBool", "unboxRef", "tagTest", "kindTest",
-  "loadField", "storeField", "initField", "loadSlot", "storeSlot", "loadShape", "loadRaw", "storeRaw", "icRead", "clearField",
+  "loadField", "storeField", "initField", "loadSlot", "storeSlot", "loadShape", "loadRaw", "storeRaw", "loadRawOwned", "storeRawOwned", "icRead", "clearField",
   "clearSlot", "alloc", "allocVar", "allocStack", "retain", "release", "releaseReuse", "allocReuse", "callRuntimeNT",
   "intrinsic", "coroResume", "coroDone", "coroPromise", "exnValue",
 ] as const;
@@ -430,7 +430,7 @@ export const lOpSch: SumSch<LOp> = S.sum(
   c("icmp", f("o", S.enum("eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge")), f("a", V), f("b", V)),
   c("farith", f("o", S.enum("add", "sub", "mul", "div", "rem", "neg")), f("a", V), f("b", S.opt(V))),
   c("fcmp", f("o", S.enum("oeq", "one", "olt", "ole", "ogt", "oge", "ueq", "une", "uno")), f("a", V), f("b", V)),
-  c("conv", f("o", S.enum("zext", "sext", "trunc", "sitofp", "uitofp", "fptosi", "fpext", "fptrunc", "bitcast", "toInt32")), f("a", V), f("to", lTypeSch)),
+  c("conv", f("o", S.enum("zext", "sext", "trunc", "sitofp", "uitofp", "fptosi", "fpext", "fptrunc", "bitcast", "toInt32", "ptrToInt", "intToPtr")), f("a", V), f("to", lTypeSch)),
   c("select", f("c", V), f("a", V), f("b", V)),
   c("boxInt32", f("a", V)),
   c("boxF64", f("a", V)),
@@ -450,6 +450,8 @@ export const lOpSch: SumSch<LOp> = S.sum(
   c("loadShape", f("a", V)),
   c("loadRaw", f("ptr", V), f("offset", int), f("ty", lTypeSch)),
   c("storeRaw", f("ptr", V), f("offset", int), f("val", V)),
+  c("loadRawOwned", f("ptr", V), f("offset", int), f("ty", lTypeSch)),
+  c("storeRawOwned", f("ptr", V), f("offset", int), f("val", V)),
   c("icRead", f("site", S.id("ic", icSiteId)), f("entry", int), f("field", S.enum("shape", "slot", "holder", "accessor"))),
   c("clearField", f("base", V), f("layout", layout), f("field", int)),
   c("clearSlot", f("obj", V), f("slot", V)),
