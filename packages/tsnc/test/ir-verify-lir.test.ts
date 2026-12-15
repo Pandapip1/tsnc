@@ -437,6 +437,20 @@ b2(%6: value): normal
     expectRule(diags(true), "L4", "badRef");
     assert.ok(!diags(false).some((d) => d.rule === "L4"));
   });
+  test("L3a a tuple type never has an RC or tuple element, wherever it appears (XR1)", () => {
+    const where = (diags: readonly LirDiagnostic[]) =>
+      diags.filter((d) => d.rule === "L3a" && d.why === "tupleElem").map((d) => (d.at.k === "module" ? d.at.table : d.at.where.k));
+    const ext = (ret: string) =>
+      `externals [(sym=(mangled="t") sig=(params=[] ret=(ty=${ret} conv=owned)) mayThrow=false mayCallJs=false allocates=false reads=false writes=false)]`;
+    const call = one(`b0(%0: value): normal\n  %1 = callNT callee=external(sym=(mangled="t")) args=[]${sp}\n  return %0`);
+    const check = (ret: string) => verifyLirModule(parseLir(swap(lir(call), "externals []", ext(ret))).module, lctx([]));
+    assert.deepStrictEqual(where(check("tuple(elems=[i32, i1])")), []);
+    assert.deepStrictEqual(where(check("tuple(elems=[i32, value])")), ["externals", "inst"]);
+    const param = one(`b0(%0: value): normal\n  return %0\nb1(%1: tuple(elems=[ref(kinds=[object])])): normal\n  return %0`);
+    assert.deepStrictEqual(where(pre(param)), ["join"]);
+    const sig = one(`b0(%0: value, %1: tuple(elems=[value])): normal\n  return %0`, "sig=(params=[(ty=value conv=borrowed), (ty=tuple(elems=[value]) conv=borrowed)] ret=(ty=value conv=owned))");
+    assert.ok(where(pre(sig)).includes("func"));
+  });
   test("L4 callNT of a runtime function that may throw", () => {
     expectRule(pre(one(`b0(%0: value): normal\n  %1 = callNT callee=runtime(fn=rt0) args=[%0, %0]${sp}\n  return %1`)), "L4", "callForm");
   });

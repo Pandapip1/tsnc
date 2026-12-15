@@ -1,7 +1,7 @@
 import { CANONICAL_NAN32_BITS, CANONICAL_NAN_BITS, EMPTY_BITS, FALSE_BITS, NULL_BITS, TRUE_BITS, UNDEFINED_BITS } from "tsnc-intrinsics/def";
 import type { LirDiagnostic, LirFuncDiagnostic, LirModuleDiagnostic, LirRule, LirWhy, Where } from "./diagnostic.js";
 import type { VerifyContext } from "./verifyHir.js";
-import type { LBlock, LFunc, LModule, LOp, LTerm, LType, StaticSlot, TagTest } from "./lir.js";
+import type { LBlock, LFunc, LModule, LOp, LSig, LTerm, LType, StaticSlot, TagTest } from "./lir.js";
 import type { CellKind, IntrinsicDef } from "./tables.js";
 import { propKeyStrings, shapeStrings } from "./tables.js";
 import { CELL_KINDS } from "./tables.js";
@@ -189,7 +189,7 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
     blk.join.forEach((p, i) => {
       define(p.id, { k: "param", block: b }, { k: "join", block: b, index: i });
       types.set(p.id, p.ty);
-      if (p.ty.k === "tuple" && !p.ty.elems.every((e) => e.k !== "tuple" && !isRc(e))) report("L3a", "tupleElem", { k: "join", block: b, index: i }, [p.id]);
+      if (badTuple(p.ty)) report("L3a", "tupleElem", { k: "join", block: b, index: i }, [p.id]);
     });
     blk.insts.forEach((inst, i) => {
       if (inst.result !== null) define(inst.result, { k: "inst", block: b, index: i, op: inst.op }, { k: "inst", block: b, index: i });
@@ -297,6 +297,8 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
       if (inst.op.op === "intrinsic" && intrinsics[inst.op.id]?.result?.k === "never" && !(i === blk.insts.length - 1 && blk.term.t === "trap"))
         report("L4", "neverFollow", where);
       if (inst.op.op === "int" && !intFits(inst.op.bits, inst.op.v)) report("L4", "constRange", where);
+      const resultType = inst.result === null ? undefined : types.get(inst.result);
+      if (inst.result !== null && resultType !== undefined && badTuple(resultType)) report("L3a", "tupleElem", where, [inst.result]);
       if (inst.result !== null && isRcType(types.get(inst.result)) && !RC_PRODUCERS.has(inst.op.op))
         report("L15", "rcProducer", where, [inst.result]);
       if (inst.op.op === "intrinsic" && inst.result !== null && isRcType(types.get(inst.result))) report("L4", "rcResult", where);
@@ -428,6 +430,7 @@ export const verifyLir = (module: LModule, func: LFunc, intrinsics: readonly Int
     }
   });
 
+  if (badSig(func.sig)) report("L3a", "tupleElem", { k: "func" });
   if (func.kind.k === "jsEntry" && func.kind.entry.k === "generic") {
     const direct = module.funcs[func.kind.entry.direct];
     if (direct === undefined || direct.kind.k !== "jsEntry" || direct.kind.entry.k !== "direct") report("L10", "badDirect", { k: "func" });
@@ -568,6 +571,24 @@ const checkStackAcrossSuspend = (func: LFunc, cfg: Cfg, typeOf: (v: ValueId) => 
   });
 };
 
+const badTuple = (t: LType): boolean => t.k === "tuple" && !t.elems.every((e) => e.k !== "tuple" && !isRc(e));
+const badSig = (sig: LSig): boolean => sig.params.some((p) => badTuple(p.ty)) || (sig.ret !== null && badTuple(sig.ret.ty));
+
+export const verifyTupleTypes = (module: LModule): readonly LirModuleDiagnostic[] => {
+  const diag = (table: "layouts" | "runtimeFns" | "externals" | "resumePoints", index: number): LirModuleDiagnostic => ({
+    rule: "L3a",
+    why: "tupleElem",
+    at: { k: "module", table, index },
+    values: [],
+  });
+  return [
+    ...module.layouts.flatMap((l, i) => (l.fields.some((f) => badTuple(f.ty)) || (l.tail.k === "array" && badTuple(l.tail.elem)) ? [diag("layouts", i)] : [])),
+    ...module.runtimeFns.flatMap((r, i) => (badSig(r.sig) ? [diag("runtimeFns", i)] : [])),
+    ...module.externals.flatMap((e, i) => (badSig(e.sig) ? [diag("externals", i)] : [])),
+    ...module.resumePoints.flatMap((r, i) => (r.live.some((l) => badTuple(l.ty)) ? [diag("resumePoints", i)] : [])),
+  ];
+};
+
 export const verifyResumeTable = (module: LModule): readonly LirModuleDiagnostic[] => {
   const sigs = module.resumePoints;
   const order: LirModuleDiagnostic[] = sigs.flatMap((r, i): LirModuleDiagnostic[] => {
@@ -654,6 +675,7 @@ export const verifyStringRefs = (module: LModule, strings: readonly string[]): r
 };
 
 export const verifyLirModule = (module: LModule, ctx: VerifyContext): readonly LirDiagnostic[] => [
+  ...verifyTupleTypes(module),
   ...verifyResumeTable(module),
   ...verifyStaticCells(module),
   ...verifyStringRefs(module, ctx.strings),
@@ -666,6 +688,7 @@ export const verifyLirCounted = (module: LModule, func: LFunc, intrinsics: reado
 ];
 
 export const verifyLirCountedModule = (module: LModule, ctx: VerifyContext): readonly LirDiagnostic[] => [
+  ...verifyTupleTypes(module),
   ...verifyResumeTable(module),
   ...verifyStaticCells(module),
   ...verifyStringRefs(module, ctx.strings),

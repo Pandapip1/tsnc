@@ -90,6 +90,12 @@ export type LirFuncDiagnostic = {
 
 export type LirModuleDiagnostic =
   | {
+      readonly rule: "L3a";
+      readonly why: "tupleElem";
+      readonly at: { readonly k: "module"; readonly table: "layouts" | "runtimeFns" | "externals" | "resumePoints"; readonly index: number };
+      readonly values: readonly ValueId[];
+    }
+  | {
       readonly rule: "L12";
       readonly why: "resumeSigOrder" | "resumeSigConflict";
       readonly at: { readonly k: "module"; readonly table: "resumePoints"; readonly index: number };
