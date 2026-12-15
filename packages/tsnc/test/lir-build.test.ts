@@ -36,7 +36,7 @@ const RUNTIME_ROWS: Readonly<Record<string, string>> = {
 
 const declOf = (row: string): RuntimeDecl => {
   const { module } = parseLir(
-    `lir strings [s"x"] files [] shapes [] icSites [] layouts [] runtimeFns [(id=rt0 name=s"x" ${row})] externals [] resumePoints []`,
+    `lir strings [s"x"] files [] shapes [] icSites [] layouts [] staticCells [] runtimeFns [(id=rt0 name=s"x" ${row})] externals [] resumePoints []`,
   );
   const { id: _id, name: _name, ...decl } = module.runtimeFns[0]!;
   return decl;
@@ -82,7 +82,7 @@ ${body}
 
 const hirModule = (funcs: readonly string[], importsIntrinsics = false, strings: readonly string[] = ["f"]): string => `hir
 strings [${strings.map((s) => `s${JSON.stringify(s)}`).join(", ")}]
-files [(id=file0 path=s"f" importsIntrinsics=${importsIntrinsics})]
+files [(id=file0 path=s"f" importsIntrinsics=${importsIntrinsics} package=s"f" version=s"f")]
 bindings []
 shapes []
 icSites []
@@ -97,10 +97,11 @@ ${funcs.join("")}`;
 
 const lirModule = (runtimeNames: readonly string[], funcs: readonly string[], importsIntrinsics = false): string => `lir
 strings [${["f", ...runtimeNames].map((s) => `s${JSON.stringify(s)}`).join(", ")}]
-files [(id=file0 path=s"f" importsIntrinsics=${importsIntrinsics})]
+files [(id=file0 path=s"f" importsIntrinsics=${importsIntrinsics} package=s"f" version=s"f")]
 shapes []
 icSites []
 layouts []
+staticCells []
 runtimeFns [${runtimeNames.map((n, i) => `(id=rt${i} name=s"${n}" ${RUNTIME_ROWS[n]!})`).join(", ")}]
 externals []
 resumePoints []
@@ -136,7 +137,7 @@ const lowersTo = (hir: string, lir: string): void => {
   const r = lower(hir);
   assert.equal(r.kind, "ok", r.kind === "err" ? JSON.stringify(r.error) : "");
   if (r.kind !== "ok") return;
-  assert.deepEqual(verifyLirModule(r.value.module, INTRINSICS), []);
+  assert.deepEqual(verifyLirModule(r.value.module, { strings: r.value.strings, intrinsics: INTRINSICS }), []);
   assert.deepEqual(r.value, parseLir(lir));
 };
 

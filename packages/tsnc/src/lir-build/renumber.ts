@@ -50,8 +50,10 @@ const opValues = (op: LOp, v: (x: ValueId) => ValueId): LOp => {
     case "storeSlot":
       return { ...op, obj: v(op.obj), slot: v(op.slot), val: v(op.val) };
     case "loadRaw":
+    case "loadRawOwned":
       return { ...op, ptr: v(op.ptr) };
     case "storeRaw":
+    case "storeRawOwned":
       return { ...op, ptr: v(op.ptr), val: v(op.val) };
     case "alloc":
       return { ...op, shape: v(op.shape) };

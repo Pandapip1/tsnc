@@ -334,6 +334,7 @@ export const lowerModule = (input: LowerInput): Result<WithStrings<LModule>, rea
       shapes: input.module.shapes,
       icSites: input.module.icSites,
       layouts: [],
+      staticCells: [],
       runtimeFns,
       externals: [],
       resumePoints: [],
