@@ -13,7 +13,7 @@ How the LIR verifier and the refcount-balance check can break, and what this fil
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { swap } from "./ir-swap.js";
-import { fileId, icSiteId, parseLir, ParseError, shapeId, stringId, verifyLirCountedModule, verifyLirModule } from "../src/ir/index.js";
+import { fileId, icSiteId, intrinsicId, parseLir, ParseError, shapeId, stringId, verifyLirCountedModule, verifyLirModule } from "../src/ir/index.js";
 import type { IntrinsicDef, LirDiagnostic, LirRule, LirWhy, VerifyContext } from "../src/ir/index.js";
 
 const lctx = (intrinsics: readonly IntrinsicDef[]): VerifyContext => ({ strings: ["f"], intrinsics });
@@ -402,6 +402,20 @@ b2(%6: value): normal
   test("L4 invoke of a runtime function that cannot throw or call JS", () => {
     const text = one(`b0(%0: value): normal\n  invoke callee=runtime(fn=rt1) args=[] normal=b1() unwind=none\nb1(): normal\n  %1 = retain %0${sp}\n  return %1`);
     expectRule(pre(text), "L4", "callForm");
+  });
+  test("L4 an intrinsic op whose row may call JS is rejected (EX1)", () => {
+    const row = (callsJs: boolean): IntrinsicDef => ({
+      id: intrinsicId(0),
+      name: "x",
+      params: [],
+      result: { k: "machine", m: "i32" },
+      effects: { throws: false, callsJs, allocates: false, reads: false, writes: false },
+      lower: { k: "llvm", name: "x" },
+    });
+    const text = one(`b0(%0: value): normal\n  %1 = intrinsic intr0 args=[]${sp}\n  return %0`);
+    const diags = (callsJs: boolean) => verifyLirModule(parseLir(lir(text)).module, lctx([row(callsJs)]));
+    expectRule(diags(true), "L4", "badRef");
+    assert.ok(!diags(false).some((d) => d.rule === "L4"));
   });
   test("L4 callNT of a runtime function that may throw", () => {
     expectRule(pre(one(`b0(%0: value): normal\n  %1 = callNT callee=runtime(fn=rt0) args=[%0, %0]${sp}\n  return %1`)), "L4", "callForm");
@@ -803,8 +817,10 @@ b1(): normal
     for (const raw of invalid)
       assert.deepStrictEqual(withShape(`object(shape=shape0 slots=[immediate(raw=${raw})])`), [["L17", "notImmediate"]], `invalid ${raw.toString(16)}`);
     assert.deepStrictEqual(withShape("array(shape=shape0 elems=[cell(cell=static4)])"), [["L17", "badRef"]]);
-    assert.deepStrictEqual(withShape("array(shape=shape0 elems=[hole, immediate(raw=10), hole])"), []);
-    assert.deepStrictEqual(withShape("array(shape=shape0 elems=[immediate(raw=0)])"), [["L17", "notImmediate"]]);
+    assert.deepStrictEqual(withShape("array(shape=shape0 elems=[immediate(raw=0), immediate(raw=10), immediate(raw=0)])"), []);
+    assert.deepStrictEqual(withShape("object(shape=shape0 slots=[immediate(raw=0)])"), [["L17", "notImmediate"]]);
+    assert.deepStrictEqual(withShape("function(shape=shape0 runs=rt0 slots=[immediate(raw=0)])"), [["L17", "notImmediate"]]);
+    assert.deepStrictEqual(withShape("array(shape=shape0 elems=[immediate(raw=4)])"), [["L17", "notImmediate"]]);
   });
   test("L4 a staticCell op names an existing entry (D150)", () => {
     const text = one(`b0(%0: value): normal\n  %1 = staticCell static0${sp}\n  %2 = retain %1${sp}\n  return %2`);

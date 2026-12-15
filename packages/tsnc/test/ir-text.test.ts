@@ -378,7 +378,7 @@ const lModule = (): LModule => ({
     { k: "templateObject", cooked: [{ k: "string", cell: staticCellId(0) }, { k: "undefined" }], raw: [staticCellId(0)] },
     { k: "object", shape: shapeId(0), slots: [{ k: "immediate", raw: 0xan }, { k: "cell", cell: staticCellId(0) }] },
     { k: "function", shape: shapeId(0), runs: runtimeFnId(0), slots: [] },
-    { k: "array", shape: shapeId(0), elems: [{ k: "immediate", raw: 0xfffe_0000_0000_0007n }, { k: "hole" }] },
+    { k: "array", shape: shapeId(0), elems: [{ k: "immediate", raw: 0xfffe_0000_0000_0007n }, { k: "immediate", raw: 0n }] },
   ],
   resumePoints: [
     { func: funcId(0), resume: resumeId(0), live: [{ v: v(0), ty: { k: "value" } }, { v: v(3), ty: { k: "int", bits: 32 } }] },
